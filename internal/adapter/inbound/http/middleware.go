@@ -16,7 +16,10 @@ import (
 
 const (
 	// RoleOperator is the Keycloak role that grants access to operator endpoints.
-	RoleOperator       = "platform_operator"
+	RoleOperator = "platform_operator"
+	// RoleTenantOwner and RoleTenantAdmin may read their own tenant's entitlements (ENT-T1).
+	RoleTenantOwner    = "tenant_owner"
+	RoleTenantAdmin    = "tenant_admin"
 	headerServiceToken = "x-service-token"
 	headerServiceName  = "x-service-name"
 	headerXFCC         = "X-Forwarded-Client-Cert"
@@ -99,6 +102,35 @@ func tenantIDGate() gin.HandlerFunc {
 			return
 		}
 		c.Set(contextKeyTenantID, tenantID)
+		c.Next()
+	}
+}
+
+// tenantAccessRequired gates tenant-scoped routes (ENT-T1, LLD §5.2/§5.3): the
+// caller's x-tenant-id must equal the path :id AND x-tenant-roles must contain
+// tenant_owner or tenant_admin; otherwise 403 "forbidden" (§17). It must run
+// after ProtectedMiddlewares (which build the request context from the gateway
+// headers) and after tenantIDGate (so a non-UUID :id is still a 400). A missing
+// request context is a 401, as ProtectedMiddlewares would have answered.
+func tenantAccessRequired() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		rc, ok := gincommon.RequestContext(c)
+		if !ok {
+			gincommon.AbortWithProblem(c, problem.NewUnauthorizedError("Missing or invalid authentication headers."))
+			return
+		}
+		pathTenant := tenantIDFromContext(c)
+		callerTenant, err := uuid.Parse(rc.TenantID)
+		if err != nil || pathTenant == uuid.Nil || callerTenant != pathTenant {
+			gincommon.AbortWithProblem(c, problem.NewForbiddenError("x-tenant-id does not match the tenant in the path.").
+				WithCode(domain.ErrForbidden.Error()))
+			return
+		}
+		if !hasRole(rc.Roles, RoleTenantOwner) && !hasRole(rc.Roles, RoleTenantAdmin) {
+			gincommon.AbortWithProblem(c, problem.NewForbiddenError("This endpoint requires the tenant_owner or tenant_admin role.").
+				WithCode(domain.ErrForbidden.Error()))
+			return
+		}
 		c.Next()
 	}
 }

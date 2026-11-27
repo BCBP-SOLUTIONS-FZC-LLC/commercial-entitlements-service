@@ -151,6 +151,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	tenantRoutes := api.Group("/tenants/:id")
 	tenantRoutes.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
 	tenantRoutes.Use(tenantIDGate())
+	tenantRoutes.Use(tenantAccessRequired()) // D-015: x-tenant-id == :id and tenant_owner/tenant_admin
 	{
 		tenantRoutes.GET("/entitlements", cfg.EntitlementHandler.GetEffectiveSetTenant) // ENT-T1
 	}

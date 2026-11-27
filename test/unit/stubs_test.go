@@ -670,6 +670,10 @@ func (r *fakeTrialRepo) ListOverrides(_ context.Context, tenantID uuid.UUID) ([]
 func (r *fakeTrialRepo) DeleteOverride(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, ok := r.overrides[ovKey{tenantID, limitKey}]; !ok {
+		// Same contract as postgres.TrialRepository.DeleteOverride (0 rows → not found).
+		return domain.ErrTrialOverrideNotFound
+	}
 	delete(r.overrides, ovKey{tenantID, limitKey})
 	return nil
 }

@@ -110,6 +110,9 @@ func (s *TrialService) SetTrialOverride(ctx context.Context, req port.SetTrialOv
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return nil, err
 	}
+	if err := validateRPSNotUnlimited(req.LimitKey, req.Value); err != nil {
+		return nil, err
+	}
 
 	now := time.Now().UTC()
 	ov := &domain.TrialEntitlementOverride{
@@ -149,6 +152,10 @@ func (s *TrialService) RemoveTrialOverride(ctx context.Context, req port.RemoveT
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		return s.trials.DeleteOverride(txCtx, req.TenantID, req.LimitKey)
 	})
+	if errors.Is(txErr, domain.ErrTrialOverrideNotFound) {
+		// LLD ENT-O4 DELETE / §17: no trial override for (tenant_id, key) → 404 override_not_found.
+		return domain.NewError(domain.ErrOverrideNotFound, "trial override not found")
+	}
 	if txErr != nil {
 		return txErr
 	}

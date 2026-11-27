@@ -144,13 +144,20 @@ func (r *TrialRepository) ListOverrides(ctx context.Context, tenantID uuid.UUID)
 	return out, err
 }
 
-// DeleteOverride removes a single trial override.
+// DeleteOverride removes a single trial override. It returns
+// domain.ErrTrialOverrideNotFound when no row matched (D-033).
 func (r *TrialRepository) DeleteOverride(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) error {
 	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
-		_, err := tx.Exec(ctx,
+		tag, err := tx.Exec(ctx,
 			`DELETE FROM trial_entitlement_overrides WHERE tenant_id=$1 AND limit_key=$2`,
 			tenantID, string(limitKey))
-		return err
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return domain.ErrTrialOverrideNotFound
+		}
+		return nil
 	})
 }
 

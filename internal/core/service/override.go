@@ -58,6 +58,9 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 	if req.Reason == "" {
 		return nil, domain.NewError(domain.ErrReasonRequired, "reason is required when setting an override")
 	}
+	if err := validateRPSNotUnlimited(req.LimitKey, req.Value); err != nil {
+		return nil, err
+	}
 	// LLD §5.4 ENT-O1 / §17: a numeric value must be > 0 (null = unlimited is allowed).
 	if req.Value != nil && *req.Value <= 0 {
 		return nil, domain.NewError(domain.ErrInvalidValue, "value must be greater than 0")
@@ -119,6 +122,15 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 	}
 
 	return ov, nil
+}
+
+// validateRPSNotUnlimited enforces LLD §5.4 ENT-O1/ENT-O4 and §17: api_rate_limit_rps
+// cannot be unlimited (value null). Every other limit key accepts null.
+func validateRPSNotUnlimited(key domain.LimitKey, value *int64) error {
+	if key == domain.LimitKeyAPIRateLimitRPS && value == nil {
+		return domain.NewError(domain.ErrRPSCannotBeUnlimited, "api_rate_limit_rps cannot be unlimited (value null)")
+	}
+	return nil
 }
 
 // RemoveOverride deletes an existing override and triggers a recomputation.

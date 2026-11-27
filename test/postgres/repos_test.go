@@ -788,6 +788,20 @@ func TestP5Trial005_GetOverrideNotFound(t *testing.T) {
 
 // Test Case ID:      P5-TRIAL-006
 // Module:            commercial-entitlements · Persistence
+// Feature:           trial_entitlement_overrides · DeleteOverride (D-033)
+// Scenario:          Delete a key that has no trial override
+// Expected Result:   ErrTrialOverrideNotFound (0 rows affected), nothing else changes
+func TestP5Trial006b_DeleteOverride_Missing_NotFound(t *testing.T) {
+	t.Parallel()
+	appPool, _, _, tenantID := setupTestDB(t)
+	ctx := withTenant(context.Background(), tenantID)
+	repo := pgadapter.NewTrialRepository(appPool)
+
+	err := repo.DeleteOverride(ctx, tenantID, domain.LimitKeyTenderLimit)
+	assert.ErrorIs(t, err, domain.ErrTrialOverrideNotFound)
+}
+
+// Module:            commercial-entitlements · Persistence
 // Feature:           trial_entitlement_overrides · DeleteOverride
 // Scenario:          Upsert two overrides, delete one; only the other remains
 // Expected Result:   GetOverride on deleted key returns ErrTrialOverrideNotFound

@@ -1,0 +1,115 @@
+package unit_test
+
+// Fix A (D-029, D-032, D-033): service-level validation for subscription and
+// trial overrides, judged against LLD §17.
+//   - api_rate_limit_rps with value null → 400 rps_cannot_be_unlimited (ENT-O1/O4)
+//   - DELETE of a trial override that does not exist → 404 override_not_found (ENT-O4 DELETE)
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
+)
+
+func requireDomainCode(t *testing.T, err error, sentinel error) {
+	t.Helper()
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, sentinel), "want %v, got %v", sentinel, err)
+	var de *domain.DomainError
+	require.True(t, errors.As(err, &de), "want a DomainError, got %T: %v", err, err)
+	assert.Equal(t, sentinel.Error(), de.Code)
+}
+
+// ── A1 (D-029): subscription override ────────────────────────────────────
+
+func TestFixA_SetOverride_RPSNull_RPSCannotBeUnlimited(t *testing.T) {
+	svc, overrides, _ := newOverrideService()
+	tenantID := uuid.New()
+	_, err := svc.SetOverride(context.Background(), port.SetOverrideRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyAPIRateLimitRPS,
+		Value: nil, Reason: "qa rps unlimited", SetBy: uuid.New(),
+	})
+	requireDomainCode(t, err, domain.ErrRPSCannotBeUnlimited)
+	_, getErr := overrides.Get(context.Background(), tenantID, domain.LimitKeyAPIRateLimitRPS)
+	assert.Error(t, getErr, "nothing may be written")
+}
+
+func TestFixA_SetOverride_RPSNonNull_StillAllowed(t *testing.T) {
+	svc, _, _ := newOverrideService()
+	ov, err := svc.SetOverride(context.Background(), port.SetOverrideRequest{
+		TenantID: uuid.New(), LimitKey: domain.LimitKeyAPIRateLimitRPS,
+		Value: i64ptr(50), Reason: "qa rps 50", SetBy: uuid.New(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(50), *ov.Value)
+}
+
+func TestFixA_SetOverride_OtherKeysNull_StillAllowed(t *testing.T) {
+	for _, key := range []domain.LimitKey{
+		domain.LimitKeyLLMTokenQuotaMonthly, domain.LimitKeyAPIRequestBudgetMonthly,
+		domain.LimitKeyWorkflowTemplateLimit, domain.LimitKeyTenderLimit,
+	} {
+		svc, _, _ := newOverrideService()
+		_, err := svc.SetOverride(context.Background(), port.SetOverrideRequest{
+			TenantID: uuid.New(), LimitKey: key, Value: nil, Reason: "qa unlimited", SetBy: uuid.New(),
+		})
+		assert.NoError(t, err, "%s: null (unlimited) stays allowed", key)
+	}
+}
+
+// ── A2 (D-032): trial override ───────────────────────────────────────────
+
+func TestFixA_SetTrialOverride_RPSNull_RPSCannotBeUnlimited(t *testing.T) {
+	svc, trials, _ := newTrialService()
+	tenantID := uuid.New()
+	_, err := svc.SetTrialOverride(context.Background(), port.SetTrialOverrideRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyAPIRateLimitRPS, Value: nil, SetBy: uuid.New(),
+	})
+	requireDomainCode(t, err, domain.ErrRPSCannotBeUnlimited)
+	_, getErr := trials.GetOverride(context.Background(), tenantID, domain.LimitKeyAPIRateLimitRPS)
+	assert.Error(t, getErr, "nothing may be written")
+}
+
+func TestFixA_SetTrialOverride_OtherKeysNull_StillAllowed(t *testing.T) {
+	for _, key := range []domain.LimitKey{
+		domain.LimitKeyLLMTokenQuotaMonthly, domain.LimitKeyAPIRequestBudgetMonthly,
+		domain.LimitKeyWorkflowTemplateLimit, domain.LimitKeyTenderLimit,
+	} {
+		svc, _, _ := newTrialService()
+		_, err := svc.SetTrialOverride(context.Background(), port.SetTrialOverrideRequest{
+			TenantID: uuid.New(), LimitKey: key, Value: nil, SetBy: uuid.New(),
+		})
+		assert.NoError(t, err, "%s: null (unlimited) stays allowed", key)
+	}
+}
+
+// ── A3 (D-033): trial override DELETE of a missing key ───────────────────
+
+func TestFixA_RemoveTrialOverride_Missing_OverrideNotFound(t *testing.T) {
+	svc, _, _ := newTrialService()
+	err := svc.RemoveTrialOverride(context.Background(), port.RemoveTrialOverrideRequest{
+		TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit,
+	})
+	requireDomainCode(t, err, domain.ErrOverrideNotFound)
+}
+
+func TestFixA_RemoveTrialOverride_Existing_StillRemoved(t *testing.T) {
+	svc, trials, _ := newTrialService()
+	tenantID := uuid.New()
+	_, err := svc.SetTrialOverride(context.Background(), port.SetTrialOverrideRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(5), SetBy: uuid.New(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, svc.RemoveTrialOverride(context.Background(), port.RemoveTrialOverrideRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit,
+	}))
+	_, getErr := trials.GetOverride(context.Background(), tenantID, domain.LimitKeyTenderLimit)
+	assert.True(t, errors.Is(getErr, domain.ErrTrialOverrideNotFound))
+}

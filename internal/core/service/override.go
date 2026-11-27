@@ -58,6 +58,10 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 	if req.Reason == "" {
 		return nil, domain.NewError(domain.ErrReasonRequired, "reason is required when setting an override")
 	}
+	// LLD §5.4 ENT-O1 / §17: a numeric value must be > 0 (null = unlimited is allowed).
+	if req.Value != nil && *req.Value <= 0 {
+		return nil, domain.NewError(domain.ErrInvalidValue, "value must be greater than 0")
+	}
 	if req.ExpiresAt != nil && req.ExpiresAt.Before(time.Now().UTC()) {
 		return nil, domain.NewError(domain.ErrExpiresAtInPast, "expires_at must be in the future")
 	}

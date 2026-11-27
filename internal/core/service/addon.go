@@ -257,6 +257,10 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 	if req.TokensConsumed <= 0 {
 		return nil, domain.NewError(domain.ErrTokensRequired, "tokens_consumed must be positive")
 	}
+	// LLD §5.4 ENT-I3 / §17: period_start must be the first day of a UTC calendar month.
+	if req.PeriodStart.UTC().Day() != 1 {
+		return nil, domain.NewError(domain.ErrInvalidPeriodStart, "period_start must be the first day of a UTC month")
+	}
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return nil, err
 	}

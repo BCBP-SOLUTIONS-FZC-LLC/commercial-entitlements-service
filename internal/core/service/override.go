@@ -105,11 +105,38 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 		CreatedAt: now,
 	}
 
+	action := "create"
+	if existing != nil {
+		action = "update"
+	}
+	meta := map[string]any{
+		"limit_key":  string(req.LimitKey),
+		"old_value":  auditValue(oldVal),
+		"new_value":  auditValue(req.Value),
+		"expires_at": auditTime(req.ExpiresAt),
+	}
+	putAuditReason(meta, req.Reason)
+
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.overrides.Upsert(txCtx, ov); err != nil {
 			return fmt.Errorf("upsert override: %w", err)
 		}
-		return s.overrides.InsertHistory(txCtx, hist)
+		if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
+			return err
+		}
+		// LLD ENT-O1 AL-5 entry (1438-1443), same transaction as the write (D-037).
+		recordAudit(txCtx, s.log, "override", port.AuditEntry{
+			TenantID:        &req.TenantID,
+			EntryType:       "config.entitlement_override.set",
+			Action:          action,
+			SourceEventType: "EntitlementOverrideSet",
+			Actor:           operatorAuditActor(req.SetBy),
+			Target:          &port.AuditTarget{Type: "entitlement_override", ID: string(req.LimitKey)},
+			OccurredAt:      now,
+			Metadata:        meta,
+			IdempotencyKey:  overrideAuditKey("set", req.TenantID, req.LimitKey, ov.RecordVersion, ov.UpdatedAt),
+		})
+		return nil
 	})
 	if txErr != nil {
 		return nil, txErr
@@ -158,11 +185,32 @@ func (s *OverrideService) RemoveOverride(ctx context.Context, req port.RemoveOve
 		CreatedAt: now,
 	}
 
+	meta := map[string]any{
+		"limit_key": string(req.LimitKey),
+		"old_value": auditValue(existing.Value),
+	}
+	putAuditReason(meta, req.Reason)
+
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.overrides.Delete(txCtx, req.TenantID, req.LimitKey); err != nil {
 			return fmt.Errorf("delete override: %w", err)
 		}
-		return s.overrides.InsertHistory(txCtx, hist)
+		if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
+			return err
+		}
+		// LLD ENT-O2 AL-5 entry (1458), same transaction as the delete (D-037).
+		recordAudit(txCtx, s.log, "override", port.AuditEntry{
+			TenantID:        &req.TenantID,
+			EntryType:       "config.entitlement_override.removed",
+			Action:          "delete",
+			SourceEventType: "EntitlementOverrideRemoved",
+			Actor:           operatorAuditActor(req.RemovedBy),
+			Target:          &port.AuditTarget{Type: "entitlement_override", ID: string(req.LimitKey)},
+			OccurredAt:      now,
+			Metadata:        meta,
+			IdempotencyKey:  overrideAuditKey("removed", req.TenantID, req.LimitKey, existing.RecordVersion, existing.UpdatedAt),
+		})
+		return nil
 	})
 	if txErr != nil {
 		return txErr
@@ -223,7 +271,27 @@ func (s *OverrideService) ExpireOverrides(ctx context.Context) (int, error) {
 			if err := s.overrides.Delete(txCtx, ov.TenantID, ov.LimitKey); err != nil {
 				return err
 			}
-			return s.overrides.InsertHistory(txCtx, hist)
+			if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
+				return err
+			}
+			// Override expiry AL-5 entry (D-037). Audit Log's taxonomy name
+			// config.entitlement_override.expired (the LLD, line 2172, says config.override.expired).
+			recordAudit(txCtx, s.log, "override", port.AuditEntry{
+				TenantID:        &ov.TenantID,
+				EntryType:       "config.entitlement_override.expired",
+				Action:          "expire",
+				SourceEventType: "EntitlementOverrideExpired",
+				Actor:           commercialSystemAuditActor(),
+				Target:          &port.AuditTarget{Type: "entitlement_override", ID: string(ov.LimitKey)},
+				OccurredAt:      now,
+				Metadata: map[string]any{
+					"limit_key":  string(ov.LimitKey),
+					"old_value":  auditValue(ov.Value),
+					"expires_at": auditTime(ov.ExpiresAt),
+				},
+				IdempotencyKey: overrideAuditKey("expired", ov.TenantID, ov.LimitKey, ov.RecordVersion, ov.UpdatedAt),
+			})
+			return nil
 		})
 		if txErr != nil {
 			s.logger().Warn("expire override failed",

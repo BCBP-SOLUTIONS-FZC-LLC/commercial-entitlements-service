@@ -170,11 +170,13 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 			return fmt.Errorf("insert addon: %w", err)
 		}
 		recordAddonAudit(txCtx, s.log, port.AuditEntry{
-			TenantID:   &req.TenantID,
-			EntryType:  "billing.token_addon.granted",
-			Actor:      port.AuditActor{Type: "platform_operator", ID: req.GrantedBy.String()},
-			Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-			OccurredAt: now,
+			TenantID:        &req.TenantID,
+			EntryType:       "billing.token_addon.granted",
+			Action:          "create",
+			SourceEventType: "QuotaAddonGranted",
+			Actor:           operatorAuditActor(req.GrantedBy),
+			Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+			OccurredAt:      now,
 			Metadata: map[string]any{
 				"limit_key":    string(req.LimitKey),
 				"total_tokens": req.TotalTokens,
@@ -238,11 +240,13 @@ func (s *AddonService) RemoveAddon(ctx context.Context, req port.RemoveAddonRequ
 			return err
 		}
 		recordAddonAudit(txCtx, s.log, port.AuditEntry{
-			TenantID:   &req.TenantID,
-			EntryType:  "billing.token_addon.revoked",
-			Actor:      port.AuditActor{Type: "platform_operator", ID: req.RemovedBy.String()},
-			Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-			OccurredAt: now,
+			TenantID:        &req.TenantID,
+			EntryType:       "billing.token_addon.revoked",
+			Action:          "delete",
+			SourceEventType: "QuotaAddonRevoked",
+			Actor:           operatorAuditActor(req.RemovedBy),
+			Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+			OccurredAt:      now,
 			Metadata: map[string]any{
 				"limit_key": string(a.LimitKey),
 				"reason":    req.Reason,
@@ -560,11 +564,13 @@ func (s *AddonService) ExpireAddons(ctx context.Context) (int, error) {
 				return err
 			}
 			recordAddonAudit(txCtx, s.log, port.AuditEntry{
-				TenantID:   &a.TenantID,
-				EntryType:  "billing.token_addon.expired",
-				Actor:      port.AuditActor{Type: "system", ID: "commercial-entitlements"},
-				Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-				OccurredAt: now,
+				TenantID:        &a.TenantID,
+				EntryType:       "billing.token_addon.expired",
+				Action:          "expire",
+				SourceEventType: "QuotaAddonExpired",
+				Actor:           commercialSystemAuditActor(),
+				Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+				OccurredAt:      now,
 				Metadata: map[string]any{
 					"limit_key":        string(a.LimitKey),
 					"forfeited_tokens": forfeited,
@@ -822,18 +828,5 @@ func addonAuditKey(addonID uuid.UUID, recordVersion int64, updatedAt time.Time) 
 // If no AuditRecorder is in ctx the call is a no-op — audit failures never
 // block the business write (AUDIT-CALLER-1).
 func recordAddonAudit(ctx context.Context, log port.Logger, entry port.AuditEntry) {
-	rec, ok := port.AuditRecorderFromContext(ctx)
-	if !ok {
-		if log != nil {
-			log.Warn("addon audit: recorder not in context, skipping",
-				map[string]interface{}{"entry_type": entry.EntryType})
-		}
-		return
-	}
-	if err := rec.Record(ctx, entry); err != nil {
-		if log != nil {
-			log.Warn("addon audit: record failed",
-				map[string]interface{}{"entry_type": entry.EntryType, "error": err.Error()})
-		}
-	}
+	recordAudit(ctx, log, "addon", entry)
 }

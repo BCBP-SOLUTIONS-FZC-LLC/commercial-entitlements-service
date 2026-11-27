@@ -107,8 +107,9 @@ func (h *AddonHandler) Remove(c *gin.Context) {
 		return
 	}
 
+	// Reason is validated by AddonService.RemoveAddon (ErrReasonRequired → 400 reason_required).
 	var body struct {
-		Reason string `json:"reason" binding:"required"`
+		Reason string `json:"reason"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		gincommon.AbortWithProblem(c, gincommon.BindingError(err))

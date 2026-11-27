@@ -32,19 +32,22 @@ func HandleError(c *gin.Context, err error) {
 }
 
 // domainErrorToProblem converts a DomainError to a *problem.Error.
+// Every mapped problem carries the domain code (LLD §17 snake_case, e.g.
+// "reason_required") as its errorCode, instead of the generic type code (D-012).
+// Unmapped errors stay a plain 500 with the generic INTERNAL_ERROR code.
 func domainErrorToProblem(de *domain.DomainError) *problem.Error {
 	status := statusForCode(de.Code)
 	switch status {
 	case http.StatusNotFound:
-		return problem.NewNotFoundError(de.Message)
+		return problem.NewNotFoundError(de.Message).WithCode(de.Code)
 	case http.StatusForbidden:
-		return problem.NewForbiddenError(de.Message)
+		return problem.NewForbiddenError(de.Message).WithCode(de.Code)
 	case http.StatusBadRequest:
-		return problem.NewBadRequestError(de.Message)
+		return problem.NewBadRequestError(de.Message).WithCode(de.Code)
 	case http.StatusConflict:
-		return problem.NewConflictError(de.Message)
+		return problem.NewConflictError(de.Message).WithCode(de.Code)
 	case http.StatusServiceUnavailable:
-		return problem.NewServiceUnavailableError(de.Message)
+		return problem.NewServiceUnavailableError(de.Message).WithCode(de.Code)
 	default:
 		return problem.NewInternalError(de)
 	}

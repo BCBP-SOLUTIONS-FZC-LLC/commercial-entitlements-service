@@ -9,6 +9,8 @@ import (
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 )
 
 const (
@@ -25,7 +27,7 @@ func operatorRequired() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		rc, ok := gincommon.RequestContext(c)
 		if !ok || !hasRole(rc.Roles, RoleOperator) {
-			gincommon.AbortWithProblem(c, problem.NewForbiddenError("This endpoint requires the platform_operator role."))
+			gincommon.AbortWithProblem(c, problem.NewForbiddenError("This endpoint requires the platform_operator role.").WithCode(domain.ErrOperatorRoleRequired.Error()))
 			return
 		}
 		c.Next()

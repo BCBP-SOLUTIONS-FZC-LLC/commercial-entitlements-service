@@ -69,8 +69,10 @@ func addonEligibilityToResponse(m map[string]domain.AddonResourceEligibility) ma
 // ── Override ──────────────────────────────────────────────────────────────
 
 type SetOverrideBody struct {
-	Value     *int64     `json:"value"` // null = unlimited
-	Reason    string     `json:"reason" binding:"required"`
+	Value *int64 `json:"value"` // null = unlimited
+	// Reason is validated by the service (ErrReasonRequired → 400 reason_required,
+	// LLD §17); no binding tag, so a missing reason is not a generic VALIDATION_FAILED.
+	Reason    string     `json:"reason"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
@@ -135,10 +137,11 @@ func overrideHistoryToResponse(h domain.OverrideHistory) OverrideHistoryResponse
 // ── Addon ─────────────────────────────────────────────────────────────────
 
 type AddAddonBody struct {
-	LimitKey    string     `json:"limit_key" binding:"required"`
-	TotalTokens int64      `json:"total_tokens" binding:"required,gt=0"`
-	Reason      string     `json:"reason" binding:"required"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	LimitKey    string `json:"limit_key" binding:"required"`
+	TotalTokens int64  `json:"total_tokens" binding:"required,gt=0"`
+	// Reason is validated by AddonService.AddAddon (ErrReasonRequired → 400 reason_required).
+	Reason    string     `json:"reason"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 type AddonResponse struct {

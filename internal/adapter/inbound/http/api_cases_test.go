@@ -787,12 +787,15 @@ func TestSetOverride_MissingReason_400(t *testing.T) {
 
 func TestSetOverride_EmptyReason_400(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewOverrideHandler(&fakeOverrideSvc{})
+	// D-012: the binding tag on reason is gone, so the empty reason now reaches
+	// the service, which returns ErrReasonRequired.
+	h := NewOverrideHandler(&fakeOverrideSvc{setErr: domain.NewError(domain.ErrReasonRequired, "reason is required")})
 	c, w := newHandlerCtx(http.MethodPut, "/", tenantID, map[string]any{"value": 50, "reason": ""})
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Set(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "reason_required", problemErrorCode(t, w))
 }
 
 func TestSetOverride_ExpiresAtInPast_400(t *testing.T) {
@@ -1292,13 +1295,16 @@ func TestAddAddon_ZeroTokens_400(t *testing.T) {
 
 func TestAddAddon_MissingReason_400(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewAddonHandler(&fakeAddonSvc{})
+	// D-012: reason is no longer a binding rule; the request reaches the service,
+	// which returns ErrReasonRequired (AddonService.AddAddon) → 400 reason_required.
+	h := NewAddonHandler(&fakeAddonSvc{addErr: domain.NewError(domain.ErrReasonRequired, "reason is required")})
 	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{
 		"limit_key": "llm_token_quota_monthly", "total_tokens": int64(100_000),
 	})
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Add(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "reason_required", problemErrorCode(t, w))
 }
 
 func TestRemoveAddon_Unused_StatusRevoked(t *testing.T) {

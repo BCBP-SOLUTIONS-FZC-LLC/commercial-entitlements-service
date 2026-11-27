@@ -88,6 +88,9 @@ env:
 
   # IAM Catalog client — read by internal/adapter/outbound/iamclient.
   IAM_CATALOG_BASE_URL: ""
+  # IAM Org Membership client (I-17 plan-context) — read by internal/adapter/outbound/iamclient.
+  # Required: the server aborts at startup if unset.
+  IAM_ORG_BASE_URL: ""
   # Per-request HTTP timeout for IAM catalog calls (default "10s").
   # Increase for slow IAM or high-concurrency addon-expiry reconciler runs.
   IAM_CATALOG_TIMEOUT: "10s"

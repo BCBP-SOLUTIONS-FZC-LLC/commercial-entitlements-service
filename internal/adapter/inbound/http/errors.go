@@ -28,7 +28,42 @@ func HandleError(c *gin.Context, err error) {
 		gincommon.AbortWithProblem(c, prob)
 		return
 	}
+	logUnexpectedError(c, err)
 	gincommon.AbortWithProblem(c, problem.NewInternalError(err))
+}
+
+// contextKeyErrorLogger is the gin context key under which the router stores
+// the service logger for HandleError (D-038).
+const contextKeyErrorLogger = "ce.errorLogger"
+
+// errorLoggerMiddleware makes the configured logger available to HandleError.
+func errorLoggerMiddleware(l gincommon.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if l != nil {
+			c.Set(contextKeyErrorLogger, l)
+		}
+		c.Next()
+	}
+}
+
+// logUnexpectedError writes the cause of a generic 500 to the server log only
+// (D-038). The response body stays the generic internal-error problem.
+func logUnexpectedError(c *gin.Context, err error) {
+	v, ok := c.Get(contextKeyErrorLogger)
+	if !ok {
+		return
+	}
+	l, ok := v.(gincommon.Logger)
+	if !ok || l == nil {
+		return
+	}
+	l.Error("unhandled error: responding 500", map[string]interface{}{
+		"error":      err.Error(),
+		"request_id": gincommon.RequestIDFromContext(c),
+		"trace_id":   gincommon.TraceIDFromContext(c),
+		"method":     c.Request.Method,
+		"route":      c.FullPath(),
+	})
 }
 
 // domainErrorToProblem converts a DomainError to a *problem.Error.

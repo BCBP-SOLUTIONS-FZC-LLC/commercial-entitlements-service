@@ -77,6 +77,27 @@ func (r *RefundRepository) GetForTenant(ctx context.Context, tenantID, billingRe
 	return &ref, nil
 }
 
+// sumByAddonSQL / sumByAddonArgs are the SumByAddon statement and its
+// arguments, kept separate so the argument encoding can be tested without a
+// database (the pool runs the simple protocol in PgBouncer mode, where pgx
+// encodes every argument client-side).
+const sumByAddonSQL = `
+			SELECT addon_id, sum(tokens_removed)::bigint
+			FROM quota_addon_refunds
+			WHERE tenant_id=$1 AND addon_id = ANY($2::uuid[])
+			GROUP BY addon_id`
+
+// sumByAddonArgs passes the addon ids as []string (D-034): pgx cannot encode a
+// []uuid.UUID for an unknown OID in the simple protocol ("cannot find encode
+// plan"), while []string encodes as a text[] literal that $2::uuid[] casts.
+func sumByAddonArgs(tenantID uuid.UUID, addonIDs []uuid.UUID) []any {
+	ids := make([]string, len(addonIDs))
+	for i, id := range addonIDs {
+		ids[i] = id.String()
+	}
+	return []any{tenantID, ids}
+}
+
 // SumByAddon returns the refunded tokens per addon (ledger is the system of
 // record for refunded amounts, ENT-D16).
 func (r *RefundRepository) SumByAddon(ctx context.Context, tenantID uuid.UUID, addonIDs []uuid.UUID) (map[uuid.UUID]int64, error) {
@@ -85,11 +106,7 @@ func (r *RefundRepository) SumByAddon(ctx context.Context, tenantID uuid.UUID, a
 		return out, nil
 	}
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT addon_id, sum(tokens_removed)::bigint
-			FROM quota_addon_refunds
-			WHERE tenant_id=$1 AND addon_id = ANY($2)
-			GROUP BY addon_id`, tenantID, addonIDs)
+		rows, err := tx.Query(ctx, sumByAddonSQL, sumByAddonArgs(tenantID, addonIDs)...)
 		if err != nil {
 			return err
 		}

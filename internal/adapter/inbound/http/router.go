@@ -77,6 +77,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	// request timeout. Must be first so all other handlers are traced.
 	obsMiddlewares := gincommon.ObservabilityMiddlewares(cfg.GinConfig)
 	engine.Use(obsMiddlewares...)
+	engine.Use(errorLoggerMiddleware(cfg.GinConfig.Logger)) // D-038: HandleError logs 500 causes server-side
 
 	// ── Health / readiness ───────────────────────────────────────────────
 	engine.GET("/healthz", func(c *gin.Context) {

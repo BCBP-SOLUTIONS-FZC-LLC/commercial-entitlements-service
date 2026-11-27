@@ -71,6 +71,44 @@ func TestNewClient_EmptyAddress_NoPanic(t *testing.T) {
 	assert.NotPanics(t, func() { newClient("") })
 }
 
+// D-002: a bare host:port whose host is "redis" must not be parsed as a URL.
+// Dialer is not asserted: go-redis fills a default Dialer when none is set,
+// so it cannot tell the host:port and URL paths apart.
+func TestNewClient_RedisHostPort_UsesHostPortPath(t *testing.T) {
+	opts := newClient("redis:6379").Options()
+	// Pre-fix code read "redis:" as a URL scheme and passed the input to
+	// redis.ParseURL, which found no host and produced "localhost:6379".
+	assert.Equal(t, "redis:6379", opts.Addr, "host must stay 'redis', not fall back to localhost")
+	assert.Nil(t, opts.TLSConfig)
+}
+
+func TestNewClient_RedisURL_UsesURLPath(t *testing.T) {
+	opts := newClient("redis://redis:6379").Options()
+	assert.Equal(t, "redis:6379", opts.Addr)
+	assert.Nil(t, opts.TLSConfig)
+}
+
+func TestNewClient_RedissURL_UsesURLPathWithTLS(t *testing.T) {
+	opts := newClient("rediss://h:6379").Options()
+	assert.Equal(t, "h:6379", opts.Addr)
+	assert.NotNil(t, opts.TLSConfig, "rediss:// enables TLS")
+}
+
+func TestIsRedisURL(t *testing.T) {
+	cases := map[string]bool{
+		"redis://redis:6379": true,
+		"rediss://h:6379":    true,
+		"redis:6379":         false,
+		"rediss:6379":        false,
+		"localhost:6379":     false,
+		"":                   false,
+		"http://redis:6379":  false,
+	}
+	for in, want := range cases {
+		assert.Equal(t, want, isRedisURL(in), in)
+	}
+}
+
 // ── New / WithLogger ──────────────────────────────────────────────────────
 
 func TestNew_ReturnsNonNil(t *testing.T) {

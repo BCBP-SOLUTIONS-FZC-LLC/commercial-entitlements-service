@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,9 +59,17 @@ func (c *Cache) logger() port.Logger {
 	return port.NopLogger{}
 }
 
+// isRedisURL reports whether address is a redis:// or rediss:// URL.
+// A bare "host:port" whose host happens to be "redis" or "rediss" (for example
+// the compose service address "redis:6379") is NOT a URL: url.Parse would read
+// "redis" as the scheme and redis.ParseURL would then fall back to localhost (D-002).
+func isRedisURL(address string) bool {
+	return strings.HasPrefix(address, "redis://") || strings.HasPrefix(address, "rediss://")
+}
+
 // newClient builds a redis.Client from an address or URL.
 func newClient(address string) *redis.Client {
-	if u, err := url.Parse(address); err == nil && (u.Scheme == "redis" || u.Scheme == "rediss") {
+	if isRedisURL(address) {
 		opts, err := redis.ParseURL(address)
 		if err == nil {
 			opts.DialTimeout = dialTimeout

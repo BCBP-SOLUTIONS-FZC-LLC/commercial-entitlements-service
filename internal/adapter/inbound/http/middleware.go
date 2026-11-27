@@ -41,7 +41,9 @@ func operatorRequired() gin.HandlerFunc {
 
 // internalServiceRequired gates service-to-service internal endpoints.
 //
-// A caller is admitted when either:
+// The router runs gincommon.ProtectedMiddlewares before this gate (D-016), so
+// every caller reaching it has already sent valid x-user-id / x-tenant-id
+// identity headers. On top of that identity, a caller is admitted when either:
 //   - it sends x-service-token (a shared secret validated at the ingress/
 //     sidecar layer; here only presence is enforced so the slot is real and
 //     can be hardened without changing handlers); or

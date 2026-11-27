@@ -106,10 +106,13 @@ func TestBillingPrincipal_Disabled_NotAdmitted(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-// x-service-token callers keep full internal access.
+// x-service-token callers keep full internal access (with gateway identity
+// headers, required on internal routes since D-016).
 func TestServiceTokenCaller_InternalRoutes_Unaffected(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/"+uuid.NewString()+"/plans/current", nil)
 	req.Header.Set(headerServiceToken, "t")
+	req.Header.Set("x-user-id", uuid.NewString())
+	req.Header.Set("x-tenant-id", uuid.NewString())
 	w := httptest.NewRecorder()
 	billingRouter().Handler().ServeHTTP(w, req)
 	assert.NotEqual(t, http.StatusUnauthorized, w.Code)

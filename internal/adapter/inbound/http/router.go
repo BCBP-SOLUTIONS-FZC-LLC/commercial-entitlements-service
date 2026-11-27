@@ -136,6 +136,10 @@ func NewRouter(cfg RouterConfig) *Router {
 	// internalServiceRequired admits x-service-token callers and Billing by its
 	// mTLS principal; billingReadOnly confines Billing to GET ENT-I1.
 	internal := api.Group("/internal")
+	// D-016: gateway identity (x-user-id + x-tenant-id) is required first, so a
+	// bare x-service-token (or Billing principal) without identity headers is a
+	// 401 before anything is processed (LLD §5.2).
+	internal.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
 	internal.Use(internalServiceRequired(cfg.BillingPrincipal))
 	internal.Use(billingReadOnly(cfg.BillingPrincipal))
 	{

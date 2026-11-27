@@ -186,9 +186,14 @@ func unmarshalBody(t *testing.T, body []byte, v any) {
 	require.NoError(t, json.Unmarshal(body, v))
 }
 
-// serviceHeaders returns headers for internal service routes.
+// serviceHeaders returns headers for internal service routes: the service
+// token plus gateway identity headers, required on internal routes since D-016.
 func serviceHeaders() map[string]string {
-	return map[string]string{"x-service-token": e2eServiceToken}
+	return map[string]string{
+		"x-service-token": e2eServiceToken,
+		"x-user-id":       "00000000-0000-4000-8000-00000000e2e1",
+		"x-tenant-id":     "00000000-0000-4000-8000-00000000e2e2",
+	}
 }
 
 // operatorHeaders returns gincommon identity headers for operator routes.

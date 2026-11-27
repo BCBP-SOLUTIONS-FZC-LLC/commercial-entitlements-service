@@ -145,6 +145,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	{
 		internalTenant := internal.Group("/tenants/:id")
 		internalTenant.Use(tenantIDGate())
+		internalTenant.Use(tenantRLSContext())                                                 // D-013: RLS tenant = path :id
 		internalTenant.GET("/entitlements", cfg.EntitlementHandler.GetEffectiveSetInternal)    // ENT-I1
 		internalTenant.POST("/entitlements/recompute", cfg.EntitlementHandler.Recompute)       // ENT-I1b
 		internalTenant.GET("/plans/current", cfg.PlansHandler.GetCurrentPlan)                  // ENT-I2
@@ -156,6 +157,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	tenantRoutes.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
 	tenantRoutes.Use(tenantIDGate())
 	tenantRoutes.Use(tenantAccessRequired()) // D-015: x-tenant-id == :id and tenant_owner/tenant_admin
+	tenantRoutes.Use(tenantRLSContext())     // D-013: RLS tenant = path :id
 	{
 		tenantRoutes.GET("/entitlements", cfg.EntitlementHandler.GetEffectiveSetTenant) // ENT-T1
 	}
@@ -167,6 +169,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	{
 		opTenant := operator.Group("/tenants/:id")
 		opTenant.Use(tenantIDGate())
+		opTenant.Use(tenantRLSContext()) // D-013: RLS tenant = path :id
 
 		// Overrides (ENT-O1, ENT-O2).
 		opOverrides := opTenant.Group("/entitlements/overrides")

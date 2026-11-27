@@ -10,6 +10,8 @@ import (
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
+	pgdomain "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 )
@@ -133,6 +135,40 @@ func tenantAccessRequired() gin.HandlerFunc {
 				WithCode(domain.ErrForbidden.Error()))
 			return
 		}
+		c.Next()
+	}
+}
+
+// tenantRLSContext puts the RLS identity on the request context (D-013) so
+// pgcommon injects app.tenant_id / app.user_id / app.tenant_roles for every
+// query the handler runs (GUCProvider = pgcommon.GUCSetFromContext; in
+// PgBouncer mode transaction-locally). The tenant is the path :id — the tenant
+// being acted on, already validated by tenantIDGate — not the caller's own
+// x-tenant-id; user id and roles come from the gateway request context.
+// It must run after ProtectedMiddlewares, tenantIDGate and the route's access
+// gates. Handlers must pass c.Request.Context() to services.
+func tenantRLSContext() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		rc, ok := gincommon.RequestContext(c)
+		if !ok {
+			gincommon.AbortWithProblem(c, problem.NewUnauthorizedError("Missing or invalid authentication headers."))
+			return
+		}
+		tenantID := tenantIDFromContext(c)
+		if tenantID == uuid.Nil {
+			gincommon.AbortWithProblem(c, problem.NewBadRequestError("Path parameter :id must be a valid UUID."))
+			return
+		}
+		ctx, err := pgcommon.WithValidatedGUCSet(c.Request.Context(), pgdomain.GUCSet{
+			TenantID:    tenantID.String(),
+			UserID:      rc.UserID,
+			TenantRoles: rc.Roles,
+		})
+		if err != nil {
+			gincommon.AbortWithProblem(c, problem.NewBadRequestError("Request identity cannot be used for tenant isolation."))
+			return
+		}
+		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
 }

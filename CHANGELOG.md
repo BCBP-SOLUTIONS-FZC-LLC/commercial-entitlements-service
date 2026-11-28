@@ -6,6 +6,11 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — refunds for unknown tenants without a pack; quota-ceiling TTL docs
+
+- **A refund whose purchase never arrived dead-lettered even when the tenant was gone.** `ApplyBillingRefund` returned `addon not found` and retried forever. When no pack exists, it now asks Core (I-17): on `TENANT_NOT_FOUND` the refund is dropped with a warning and the event acked, because no purchase will come for an offboarded or purged tenant. For a known tenant, or when Core cannot be reached, it keeps retrying (the purchase may be late). Unit tests plus a Postgres test through the real inbox transaction.
+- **Docs: `quota:tenant:*` TTL is 32 days** (`quotaCeilingTTL`), not 90 s (LLD) or 330 s (ARCHITECTURE.md, `cache-strategy.mmd`). LLD §6.3 now gives the real staleness bound (the next recompute that writes a snapshot) and notes that the key is not refreshed on no-ops or deleted at purge. LLD rev 1.27.
+
 ### Fixed — purged-tenant add-on events; cache TTL docs (open-items hand-off T-1, T-2)
 
 - **T-1 A Billing add-on event for a purged tenant dead-lettered.** `ApplyBillingPurchase` and `ApplyBillingRefund` returned "recompute failed, event will retry" when I-17 no longer knew the tenant, so an event Billing committed before an offboarding or purge (outbox retry, refund) and delivered after it ended in the DLQ. Now, on I-17 `tenant_not_found`, a purchase forfeits **this event's pack** in the same transaction (status `forfeited`, AL-5 `billing.token_addon.revoked`, reason `tenant_purged`; other packs are left to the purge, E-9) and acks with a warning; a refund is recorded and acked. Any other recompute error still retries. Unit tests, plus a Postgres test through the real inbox transaction.

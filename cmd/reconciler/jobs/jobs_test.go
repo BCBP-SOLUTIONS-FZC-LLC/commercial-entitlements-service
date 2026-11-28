@@ -113,6 +113,8 @@ func (i *stubInbox) Prune(_ context.Context, _ time.Duration, _ int) (int64, err
 type stubCache struct {
 	deleteN   int64
 	deleteErr error
+	ceilings  map[uuid.UUID]*int64
+	ceilErrOn uuid.UUID
 }
 
 func (c *stubCache) GetEffectiveSet(_ context.Context, _ uuid.UUID) (*domain.EffectiveSet, error) {
@@ -122,7 +124,21 @@ func (c *stubCache) SetEffectiveSet(_ context.Context, _ uuid.UUID, _ *domain.Ef
 	return nil
 }
 func (c *stubCache) InvalidateEffectiveSet(_ context.Context, _ uuid.UUID) error { return nil }
-func (c *stubCache) SetQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ *int64) error {
+func (c *stubCache) RefreshQuotaCeiling(ctx context.Context, tenantID uuid.UUID, k domain.LimitKey, v *int64) error {
+	if _, ok := c.ceilings[tenantID]; ok && tenantID != c.ceilErrOn {
+		return nil // existing value is never replaced
+	}
+	return c.SetQuotaCeiling(ctx, tenantID, k, v)
+}
+
+func (c *stubCache) SetQuotaCeiling(_ context.Context, tenantID uuid.UUID, _ domain.LimitKey, v *int64) error {
+	if tenantID == c.ceilErrOn && tenantID != uuid.Nil {
+		return errJobStorage
+	}
+	if c.ceilings == nil {
+		c.ceilings = map[uuid.UUID]*int64{}
+	}
+	c.ceilings[tenantID] = v
 	return nil
 }
 func (c *stubCache) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {

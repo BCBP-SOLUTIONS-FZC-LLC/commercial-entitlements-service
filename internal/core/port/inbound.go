@@ -46,6 +46,13 @@ type AddonService interface {
 	AddonForfeiter
 }
 
+// TenantForgetter drops a tenant Core no longer knows (F1): deletes its
+// snapshot and cached state. Consumers call it after an offboard or purge
+// event whose recompute got I-17 TENANT_NOT_FOUND.
+type TenantForgetter interface {
+	ForgetTenant(ctx context.Context, tenantID uuid.UUID) error
+}
+
 // AddonForfeiter forfeits a purged tenant's add-on balance (E-9, CD-55,
 // HLD v0.69 P-5a). Consumers of TenantMembershipsPurged depend on this
 // narrow interface only.

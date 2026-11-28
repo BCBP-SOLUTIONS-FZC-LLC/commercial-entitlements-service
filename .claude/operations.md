@@ -95,7 +95,7 @@ Dispatched by `cmd/reconciler --job=<name>` as Kubernetes CronJobs (`deploy/helm
 | `addon-expiry` | `commercial-entitlements-addon-expiry` | Sweep `quota_addons` where `status='active'` and `expires_at <= now`, mark `status='expired'` | Postgres (sysPool) |
 | `outbox-prune` | `commercial-entitlements-outbox-prune` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` (default 8 days) | Postgres (sysPool) |
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` (default 8 days) | Postgres (sysPool) |
-| `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{prev_period}` at billing period rollover (ENT-D13) | Valkey (`VALKEY_URL`) |
+| `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{prev_period}` at billing period rollover (ENT-D13), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) | Valkey (`VALKEY_URL`), Postgres (BYPASSRLS reconciler pool) |
 
 All reconciler jobs use the **system pool** (`SYSTEM_DATABASE_URL`, `BYPASSRLS`) for cross-tenant sweeps. `SYSTEM_DATABASE_URL` is required in non-dev environments.
 

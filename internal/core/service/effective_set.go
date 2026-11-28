@@ -268,6 +268,14 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 			if noopOut != nil {
 				*noopOut = true
 			}
+			// R-1: refresh the ENT-D13 ceiling's 32-day TTL (restoring the key
+			// if missing, never replacing a newer value) when nothing changed.
+			// Skipped inside a transaction (inbox join mode): the snapshot read
+			// there may be the transaction's own uncommitted write (ENT-RISK-3);
+			// those tenants are covered by the monthly quota-reset refresh.
+			if _, inTx := port.TxFromContext(ctx); !inTx {
+				s.refreshQuotaCeiling(ctx, tenantID, existingSnap.Limits)
+			}
 			existing := snapToEffectiveSet(existingSnap)
 			return existing, nil
 		}
@@ -382,6 +390,42 @@ func limitValEqual(a, b domain.LimitValue) bool {
 	return *a.Value == *b.Value
 }
 
+// ForgetTenant drops a tenant Core no longer knows (offboarded or purged; I-17
+// TENANT_NOT_FOUND): deletes its snapshot in the caller's transaction (LLD §7.2,
+// §15.2) so the monthly ceiling refresh never sees it again (F1), then removes
+// its cached effective set and ceiling. The cache deletes happen before an
+// inbox transaction commits, which is safe in this direction: a rollback only
+// causes a cache miss that falls back to Postgres (CACHE-1). No event is
+// emitted for a gone tenant.
+func (s *EffectiveSetService) ForgetTenant(ctx context.Context, tenantID uuid.UUID) error {
+	if err := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
+		return s.snapshots.Delete(txCtx, tenantID)
+	}); err != nil {
+		return fmt.Errorf("forget tenant: delete snapshot: %w", err)
+	}
+	if s.cache != nil {
+		_ = s.cache.InvalidateEffectiveSet(ctx, tenantID)
+		_ = s.cache.SetQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, nil) // nil = delete key
+	}
+	return nil
+}
+
+// refreshQuotaCeiling extends (or restores) the ENT-D13 ceiling key without
+// overwriting a newer value (R-1). Best-effort (CACHE-1).
+func (s *EffectiveSetService) refreshQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limits map[domain.LimitKey]domain.LimitValue) {
+	if s.cache == nil {
+		return
+	}
+	lv, ok := limits[domain.LimitKeyLLMTokenQuotaMonthly]
+	if !ok {
+		return
+	}
+	if err := s.cache.RefreshQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, lv.Value); err != nil {
+		s.logger().Warn("R-1: failed to refresh quota ceiling",
+			map[string]interface{}{"tenant_id": tenantID, "error": err.Error()})
+	}
+}
+
 // tenantUnknownToCore reports whether I-17 answers TENANT_NOT_FOUND (the
 // IAM client returns ErrTenantNotFound only for Core's own problem body).
 func (s *EffectiveSetService) tenantUnknownToCore(ctx context.Context, tenantID uuid.UUID) bool {
@@ -391,6 +435,9 @@ func (s *EffectiveSetService) tenantUnknownToCore(ctx context.Context, tenantID 
 
 // writeQuotaCeiling writes ENT-D13 quota ceiling key to Valkey.
 func (s *EffectiveSetService) writeQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limits map[domain.LimitKey]domain.LimitValue) {
+	if s.cache == nil {
+		return
+	}
 	for key, lv := range limits {
 		if key == domain.LimitKeyLLMTokenQuotaMonthly {
 			if err := s.cache.SetQuotaCeiling(ctx, tenantID, key, lv.Value); err != nil {

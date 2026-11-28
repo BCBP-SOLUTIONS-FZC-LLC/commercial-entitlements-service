@@ -33,6 +33,8 @@ func (s *stubSnapshotRepo) Upsert(ctx context.Context, snap *domain.EntitlementS
 	return true, nil
 }
 
+func (s *stubSnapshotRepo) Delete(_ context.Context, _ uuid.UUID) error { return nil }
+
 func (s *stubSnapshotRepo) GetLatest(ctx context.Context, tenantID uuid.UUID) (*domain.EntitlementSnapshot, error) {
 	if s.getFn != nil {
 		return s.getFn(ctx, tenantID)
@@ -220,6 +222,8 @@ type plainSnapshotRepo struct{}
 func (p *plainSnapshotRepo) Upsert(_ context.Context, _ *domain.EntitlementSnapshot) (bool, error) {
 	return true, nil
 }
+func (p *plainSnapshotRepo) Delete(_ context.Context, _ uuid.UUID) error { return nil }
+
 func (p *plainSnapshotRepo) GetLatest(_ context.Context, _ uuid.UUID) (*domain.EntitlementSnapshot, error) {
 	return nil, nil
 }

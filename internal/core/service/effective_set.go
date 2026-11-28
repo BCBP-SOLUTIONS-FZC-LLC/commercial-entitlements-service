@@ -382,6 +382,13 @@ func limitValEqual(a, b domain.LimitValue) bool {
 	return *a.Value == *b.Value
 }
 
+// tenantUnknownToCore reports whether I-17 answers TENANT_NOT_FOUND (the
+// IAM client returns ErrTenantNotFound only for Core's own problem body).
+func (s *EffectiveSetService) tenantUnknownToCore(ctx context.Context, tenantID uuid.UUID) bool {
+	_, err := s.iamClient.FetchTenantSubscription(ctx, tenantID)
+	return errors.Is(err, domain.ErrTenantNotFound)
+}
+
 // writeQuotaCeiling writes ENT-D13 quota ceiling key to Valkey.
 func (s *EffectiveSetService) writeQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limits map[domain.LimitKey]domain.LimitValue) {
 	for key, lv := range limits {

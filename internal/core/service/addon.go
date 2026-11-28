@@ -733,6 +733,13 @@ func (s *AddonService) ApplyBillingPurchase(ctx context.Context, req port.ApplyB
 	return nil
 }
 
+// tenantUnknownToCore reports whether I-17 answers TENANT_NOT_FOUND for the
+// tenant. A plain read: no snapshot, outbox or cache write. Any other answer
+// (known tenant, Core unreachable) is false, so the caller keeps retrying.
+func (s *AddonService) tenantUnknownToCore(ctx context.Context, tenantID uuid.UUID) bool {
+	return s.effectSvc.tenantUnknownToCore(ctx, tenantID)
+}
+
 // forfeitPurchasedPack forfeits the pack granted for billingRef if it is still
 // active (T-1). A replay finds it already forfeited and does nothing.
 func (s *AddonService) forfeitPurchasedPack(ctx context.Context, tenantID uuid.UUID, billingRef string) error {
@@ -862,6 +869,16 @@ func (s *AddonService) ApplyBillingRefund(ctx context.Context, req port.ApplyBil
 		return s.addons.Update(txCtx, a)
 	})
 	if txErr != nil {
+		if errors.Is(txErr, domain.ErrAddonNotFound) && s.tenantUnknownToCore(ctx, req.TenantID) {
+			// T-1 follow-up: a refund for a tenant Core no longer knows whose
+			// purchase never reached us. There is no pack to reduce and none
+			// will come (the tenant is offboarded or purged). Ack instead of
+			// retrying into the DLQ. A known tenant keeps the retry: its
+			// purchase event may simply not have arrived yet.
+			s.logger().Warn("billing refund: no pack and tenant unknown to Core; refund dropped and event acked",
+				map[string]interface{}{"tenant_id": req.TenantID, "billing_ref": req.BillingRef, "purchase_ref": req.PurchaseRef})
+			return nil
+		}
 		return txErr
 	}
 

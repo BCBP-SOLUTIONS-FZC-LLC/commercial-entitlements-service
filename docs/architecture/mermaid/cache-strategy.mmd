@@ -2,7 +2,7 @@ flowchart TD
     subgraph keys["Valkey Key Namespace"]
         K1["ent:tenant:{tenantID}\nEffective set for a tenant\nTTL 300s\nWritten by: RecomputeEntitlements\nRead by: GetEffectiveSet\nInvalidated by: any override/addon/trial mutation"]
         K2["ent:plans:{planCode}\nPlan definition from IAM Catalog\nTTL 600s\nWritten by: catalog-refresh binary\nRead by: RecomputeEntitlements\nInvalidated by: catalog-refresh"]
-        K3["quota:tenant:{tenantID}:{limitKey}\nComputed quota ceiling (plan + addons)\nTTL 330s\nWritten by: RecomputeEntitlements\nRead by: drawdown check\nInvalidated by: addon grant/expire/refund"]
+        K3["quota:tenant:{tenantID}:{limitKey}\nComputed quota ceiling (plan + addons)\nTTL 32 days (quotaCeilingTTL)\nWritten by: RecomputeEntitlements\nRead by: drawdown check\nRewritten by: any recompute that writes a snapshot\n(not on no-op; not deleted at purge)"]
         K4["quota:usage:{tenantID}:{limitKey}:{period}\nUsage counter (drawdowns in period)\nTTL = end of billing period\nWritten by: Drawdown commit\nRead by: drawdown check (ENT-INV-3)\nInvalidated by: quota-reset reconciler"]
     end
 

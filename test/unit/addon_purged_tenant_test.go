@@ -131,3 +131,37 @@ func TestApplyBillingRefund_TenantPurged_Acked(t *testing.T) {
 	require.NoError(t, err, "a refund for a purged tenant is acked")
 	assert.Equal(t, domain.AddonStatusForfeited, onlyPack(t, addons, tenantID).Status)
 }
+
+// A refund whose purchase never reached us: acked only when Core no longer
+// knows the tenant; for a known tenant it keeps retrying (purchase may be late).
+func TestApplyBillingRefund_NoPack_TenantUnknown_Acked(t *testing.T) {
+	svc, _, rec := addonSvcWithSub(t, func(uuid.UUID) (*port.TenantSubscription, error) {
+		return nil, domain.ErrTenantNotFound
+	})
+	err := svc.ApplyBillingRefund(context.Background(), port.ApplyBillingRefundRequest{
+		TenantID: uuid.New(), PurchaseRef: uuid.New(), Delta: -3_000, BillingRef: uuid.New(),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, rec.entries)
+}
+
+func TestApplyBillingRefund_NoPack_TenantKnown_StillRetries(t *testing.T) {
+	svc, _, _ := addonSvcWithSub(t, func(id uuid.UUID) (*port.TenantSubscription, error) {
+		return sampleSub(id, "pro", "active"), nil
+	})
+	err := svc.ApplyBillingRefund(context.Background(), port.ApplyBillingRefundRequest{
+		TenantID: uuid.New(), PurchaseRef: uuid.New(), Delta: -3_000, BillingRef: uuid.New(),
+	})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, domain.ErrAddonNotFound)
+}
+
+func TestApplyBillingRefund_NoPack_CoreUnavailable_StillRetries(t *testing.T) {
+	svc, _, _ := addonSvcWithSub(t, func(uuid.UUID) (*port.TenantSubscription, error) {
+		return nil, errors.New("iam unavailable")
+	})
+	err := svc.ApplyBillingRefund(context.Background(), port.ApplyBillingRefundRequest{
+		TenantID: uuid.New(), PurchaseRef: uuid.New(), Delta: -3_000, BillingRef: uuid.New(),
+	})
+	assert.ErrorIs(t, err, domain.ErrAddonNotFound)
+}

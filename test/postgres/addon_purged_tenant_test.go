@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,4 +61,30 @@ func TestT1_PurchaseForPurgedTenant_ForfeitedAndAcked(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, packs, 1)
 	assert.Equal(t, domain.AddonStatusForfeited, packs[0].Status)
+}
+
+func TestT1_RefundWithoutPack_UnknownTenant_Acked(t *testing.T) {
+	t.Parallel()
+	appPool, seed, _, tenantID := setupTestDB(t)
+	tx := pgadapter.NewTxRunner(appPool, idempotencyNoopPublisher{})
+	addons := pgadapter.NewAddonRepository(appPool)
+	effectSvc := service.NewEffectiveSetService(pgadapter.NewSnapshotRepository(appPool), pgadapter.NewOverrideRepository(appPool),
+		addons, pgadapter.NewTrialRepository(appPool), refundCatalog{}, purgedIAM{}, nil, tx).WithLogger(port.NopLogger{})
+	svc := service.NewAddonService(addons, pgadapter.NewDrawdownRepository(appPool), pgadapter.NewShortfallRepository(appPool), effectSvc, tx).
+		WithLogger(port.NopLogger{}).WithRefundRepository(pgadapter.NewRefundRepository(appPool))
+	inbox, err := pgadapter.NewIdempotencyRepository(appPool, idempotencyNoopPublisher{}, "billing-entitlements-q")
+	require.NoError(t, err)
+
+	ctx := withTenant(context.Background(), tenantID)
+	eventID := uuid.NewString()
+	_, err = inbox.ProcessOnce(ctx, eventID, "TenantQuotaAddOnChanged", func(txCtx context.Context) error {
+		return svc.ApplyBillingRefund(txCtx, port.ApplyBillingRefundRequest{
+			TenantID: tenantID, PurchaseRef: uuid.New(), Delta: -3_000, BillingRef: uuid.New()})
+	})
+	require.NoError(t, err, "acked, not dead-lettered")
+
+	var claimed int
+	require.NoError(t, seed.RunQueryRow(context.Background(), func(r pgcommon.Row) error { return r.Scan(&claimed) },
+		`SELECT count(*) FROM processed_events WHERE event_id = $1`, eventID))
+	assert.Equal(t, 1, claimed, "the inbox claim committed")
 }

@@ -602,31 +602,12 @@ func (s *AddonService) ForfeitAddonsAtPurge(ctx context.Context, tenantID uuid.U
 		// racing a multi-pack drawdown cannot deadlock.
 		sortAddonsFIFO(packs)
 		for i := range packs {
-			a := packs[i]
-			if a.Status != domain.AddonStatusActive {
+			if packs[i].Status != domain.AddonStatusActive {
 				continue
 			}
-			forfeited := a.RemainingTokens
-			a.Status = domain.AddonStatusForfeited
-			a.RemainingTokens = 0
-			a.RecordVersion++
-			a.UpdatedAt = now
-			if err := s.addons.Update(txCtx, &a); err != nil {
-				return fmt.Errorf("forfeit addon %s: %w", a.ID, err)
+			if err := s.forfeitPack(txCtx, &packs[i], now); err != nil {
+				return err
 			}
-			recordAudit(txCtx, s.log, port.AuditEntry{
-				TenantID:   &a.TenantID,
-				EntryType:  "billing.token_addon.revoked",
-				Actor:      port.AuditActor{Type: "system", ID: "commercial-entitlements"},
-				Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-				OccurredAt: now,
-				Metadata: map[string]any{
-					"limit_key":        string(a.LimitKey),
-					"forfeited_tokens": forfeited,
-					"reason":           "tenant_purged",
-				},
-				IdempotencyKey: addonAuditKey(a.ID, a.RecordVersion, a.UpdatedAt),
-			})
 			count++
 		}
 		return nil
@@ -635,6 +616,33 @@ func (s *AddonService) ForfeitAddonsAtPurge(ctx context.Context, tenantID uuid.U
 		return 0, txErr
 	}
 	return count, nil
+}
+
+// forfeitPack moves one active pack to forfeited with a zero balance and writes
+// its AL-5 billing.token_addon.revoked entry, in the caller's transaction.
+func (s *AddonService) forfeitPack(txCtx context.Context, a *domain.QuotaAddon, now time.Time) error {
+	forfeited := a.RemainingTokens
+	a.Status = domain.AddonStatusForfeited
+	a.RemainingTokens = 0
+	a.RecordVersion++
+	a.UpdatedAt = now
+	if err := s.addons.Update(txCtx, a); err != nil {
+		return fmt.Errorf("forfeit addon %s: %w", a.ID, err)
+	}
+	recordAudit(txCtx, s.log, port.AuditEntry{
+		TenantID:   &a.TenantID,
+		EntryType:  "billing.token_addon.revoked",
+		Actor:      port.AuditActor{Type: "system", ID: "commercial-entitlements"},
+		Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+		OccurredAt: now,
+		Metadata: map[string]any{
+			"limit_key":        string(a.LimitKey),
+			"forfeited_tokens": forfeited,
+			"reason":           "tenant_purged",
+		},
+		IdempotencyKey: addonAuditKey(a.ID, a.RecordVersion, a.UpdatedAt),
+	})
+	return nil
 }
 
 // ApplyBillingPurchase creates a new quota addon pack from a confirmed Billing
@@ -707,9 +715,38 @@ func (s *AddonService) ApplyBillingPurchase(ctx context.Context, req port.ApplyB
 	}
 
 	if _, err := s.effectSvc.Recompute(ctx, req.TenantID, domain.CauseAddonChange); err != nil {
-		return fmt.Errorf("billing purchase: recompute failed, event will retry: %w", err)
+		if !errors.Is(err, domain.ErrTenantNotFound) {
+			return fmt.Errorf("billing purchase: recompute failed, event will retry: %w", err)
+		}
+		// T-1: Core no longer knows the tenant (offboarded or purged; I-17
+		// TENANT_NOT_FOUND only, never a bare 404). The event was committed by
+		// Billing before that and delivered after it. Ack instead of
+		// dead-lettering, but never leave this event's pack active: forfeit
+		// it in this transaction, as the purge does (E-9, P-5a). Other packs
+		// are left to the purge.
+		if ferr := s.forfeitPurchasedPack(ctx, req.TenantID, req.BillingRef); ferr != nil {
+			return fmt.Errorf("billing purchase: forfeit for unknown tenant: %w", ferr)
+		}
+		s.logger().Warn("billing purchase: tenant unknown to Core; pack forfeited and event acked",
+			map[string]interface{}{"tenant_id": req.TenantID, "billing_ref": req.BillingRef})
 	}
 	return nil
+}
+
+// forfeitPurchasedPack forfeits the pack granted for billingRef if it is still
+// active (T-1). A replay finds it already forfeited and does nothing.
+func (s *AddonService) forfeitPurchasedPack(ctx context.Context, tenantID uuid.UUID, billingRef string) error {
+	now := time.Now().UTC()
+	return s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
+		a, err := s.addons.GetByBillingRef(txCtx, tenantID, billingRef)
+		if err != nil {
+			return err
+		}
+		if a.Status != domain.AddonStatusActive {
+			return nil
+		}
+		return s.forfeitPack(txCtx, a, now)
+	})
 }
 
 // ApplyBillingRefund reduces unused tokens on an addon pack in response to a
@@ -833,6 +870,14 @@ func (s *AddonService) ApplyBillingRefund(ctx context.Context, req port.ApplyBil
 	// replay is what brings the snapshot up to date. When the snapshot is
 	// already current this writes and emits nothing (ENT-INV-6).
 	if _, err := s.effectSvc.Recompute(ctx, req.TenantID, domain.CauseAddonChange); err != nil {
+		if errors.Is(err, domain.ErrTenantNotFound) {
+			// T-1: a refund for a tenant purged meanwhile. The ledger claim
+			// above is committed (the pack was already forfeited, so nothing
+			// is removed); there is no snapshot left to refresh. Ack.
+			s.logger().Warn("billing refund: tenant purged; refund recorded, recompute skipped, event acked",
+				map[string]interface{}{"tenant_id": req.TenantID, "billing_ref": req.BillingRef})
+			return nil
+		}
 		return fmt.Errorf("billing refund: recompute failed, event will retry: %w", err)
 	}
 	return nil

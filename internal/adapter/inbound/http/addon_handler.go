@@ -58,6 +58,7 @@ func (h *AddonHandler) List(c *gin.Context) {
 //	@Param		body	body		AddAddonBody	true	"Addon grant request"
 //	@Success	201		{object}	AddonResponse
 //	@Failure	400		{object}	map[string]interface{}
+//	@Failure	413		{object}	map[string]interface{}
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons [post]
 func (h *AddonHandler) Add(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

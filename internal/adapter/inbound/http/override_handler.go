@@ -78,6 +78,8 @@ func (h *OverrideHandler) Get(c *gin.Context) {
 //	@Param		body		body		SetOverrideBody	true	"Override value and reason"
 //	@Success	200			{object}	OverrideResponse
 //	@Failure	400			{object}	map[string]interface{}
+//	@Failure	409			{object}	map[string]interface{}
+//	@Failure	413			{object}	map[string]interface{}
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey} [put]
 func (h *OverrideHandler) Set(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

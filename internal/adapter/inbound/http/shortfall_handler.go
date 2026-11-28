@@ -72,6 +72,7 @@ func (h *ShortfallHandler) List(c *gin.Context) {
 //	@Success	200				{object}	ShortfallResponse
 //	@Failure	400				{object}	map[string]interface{}
 //	@Failure	404				{object}	map[string]interface{}
+//	@Failure	413				{object}	map[string]interface{}
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons/shortfalls/{shortfallId}/resolve [post]
 func (h *ShortfallHandler) Resolve(c *gin.Context) {
 	actorID := actorFromClaims(c)

@@ -326,6 +326,13 @@ const docTemplate = `{
                             "type": "object",
                             "additionalProperties": true
                         }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
                     }
                 }
             }
@@ -471,6 +478,13 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -664,6 +678,20 @@ const docTemplate = `{
                             "type": "object",
                             "additionalProperties": true
                         }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
                     }
                 }
             },
@@ -828,6 +856,13 @@ const docTemplate = `{
                             "type": "object",
                             "additionalProperties": true
                         }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
                     }
                 }
             },
@@ -942,6 +977,13 @@ const docTemplate = `{
                             "type": "object",
                             "additionalProperties": true
                         }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
                     }
                 }
             },
@@ -1007,7 +1049,6 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "limit_key",
-                "reason",
                 "total_tokens"
             ],
             "properties": {
@@ -1018,6 +1059,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "reason": {
+                    "description": "Why the add-on pack is granted. Required; an empty reason returns 400\nreason_required. Recorded in the audit log.",
                     "type": "string"
                 },
                 "total_tokens": {
@@ -1333,14 +1375,19 @@ const docTemplate = `{
         "http.SetOverrideBody": {
             "type": "object",
             "required": [
-                "reason"
+                "record_version"
             ],
             "properties": {
                 "expires_at": {
                     "type": "string"
                 },
                 "reason": {
+                    "description": "Why the override is set. Required; an empty reason returns 400 reason_required.\nStored in the override history and the audit log.",
                     "type": "string"
+                },
+                "record_version": {
+                    "description": "Required. The override version the caller last read: 0 to create a new\noverride, otherwise its current record_version. A version that does not\nmatch the stored one returns 409 optimistic_lock_conflict.",
+                    "type": "integer"
                 },
                 "value": {
                     "description": "null = unlimited",

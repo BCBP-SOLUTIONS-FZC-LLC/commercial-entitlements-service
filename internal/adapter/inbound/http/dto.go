@@ -70,12 +70,18 @@ func addonEligibilityToResponse(m map[string]domain.AddonResourceEligibility) ma
 
 type SetOverrideBody struct {
 	Value *int64 `json:"value"` // null = unlimited
-	// Reason is validated by the service (ErrReasonRequired → 400 reason_required,
-	// LLD §17); no binding tag, so a missing reason is not a generic VALIDATION_FAILED.
+	// No binding tag: the service validates reason (ErrReasonRequired, LLD §17),
+	// so a missing reason is reason_required, not a generic VALIDATION_FAILED.
+
+	// Why the override is set. Required; an empty reason returns 400 reason_required.
+	// Stored in the override history and the audit log.
 	Reason    string     `json:"reason"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	// RecordVersion is required (LLD ENT-O1): 0 for a new override, otherwise
-	// the stored record_version. A pointer so that 0 passes binding:"required".
+	// Pointer so that 0 passes binding:"required" (LLD ENT-O1, D-030).
+
+	// Required. The override version the caller last read: 0 to create a new
+	// override, otherwise its current record_version. A version that does not
+	// match the stored one returns 409 optimistic_lock_conflict.
 	RecordVersion *int64 `json:"record_version" binding:"required"`
 }
 
@@ -142,7 +148,10 @@ func overrideHistoryToResponse(h domain.OverrideHistory) OverrideHistoryResponse
 type AddAddonBody struct {
 	LimitKey    string `json:"limit_key" binding:"required"`
 	TotalTokens int64  `json:"total_tokens" binding:"required,gt=0"`
-	// Reason is validated by AddonService.AddAddon (ErrReasonRequired → 400 reason_required).
+	// No binding tag: AddonService.AddAddon validates reason (ErrReasonRequired).
+
+	// Why the add-on pack is granted. Required; an empty reason returns 400
+	// reason_required. Recorded in the audit log.
 	Reason    string     `json:"reason"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }

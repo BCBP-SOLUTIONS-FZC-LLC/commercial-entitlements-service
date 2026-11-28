@@ -7,12 +7,14 @@ definitions:
       limit_key:
         type: string
       reason:
+        description: |-
+          Why the add-on pack is granted. Required; an empty reason returns 400
+          reason_required. Recorded in the audit log.
         type: string
       total_tokens:
         type: integer
     required:
     - limit_key
-    - reason
     - total_tokens
     type: object
   http.AddonResourceEligibilityResponse:
@@ -229,12 +231,21 @@ definitions:
       expires_at:
         type: string
       reason:
+        description: |-
+          Why the override is set. Required; an empty reason returns 400 reason_required.
+          Stored in the override history and the audit log.
         type: string
+      record_version:
+        description: |-
+          Required. The override version the caller last read: 0 to create a new
+          override, otherwise its current record_version. A version that does not
+          match the stored one returns 409 optimistic_lock_conflict.
+        type: integer
       value:
         description: null = unlimited
         type: integer
     required:
-    - reason
+    - record_version
     type: object
   http.SetTrialOverrideBody:
     properties:
@@ -528,6 +539,11 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "413":
+          description: Request Entity Too Large
+          schema:
+            additionalProperties: true
+            type: object
       summary: Grant a quota addon pack
       tags:
       - addons
@@ -666,6 +682,11 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "413":
+          description: Request Entity Too Large
+          schema:
+            additionalProperties: true
+            type: object
       summary: Approve or reject a pending shortfall
       tags:
       - shortfalls
@@ -774,6 +795,16 @@ paths:
             $ref: '#/definitions/http.OverrideResponse'
         "400":
           description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties: true
+            type: object
+        "413":
+          description: Request Entity Too Large
           schema:
             additionalProperties: true
             type: object
@@ -886,6 +917,11 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "413":
+          description: Request Entity Too Large
+          schema:
+            additionalProperties: true
+            type: object
       summary: Set a trial-scoped limit override
       tags:
       - trial
@@ -954,6 +990,11 @@ paths:
             $ref: '#/definitions/http.TrialAssignmentResponse'
         "400":
           description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "413":
+          description: Request Entity Too Large
           schema:
             additionalProperties: true
             type: object

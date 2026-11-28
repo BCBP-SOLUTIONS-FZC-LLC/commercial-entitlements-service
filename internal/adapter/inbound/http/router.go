@@ -62,6 +62,27 @@ func (r *Router) Handler() http.Handler {
 	return r.engine
 }
 
+// maxBodyBytes caps operator write bodies (D-031). The LLD sets no limit; this
+// is the 1 MiB every sibling IAM service uses. When the body exceeds it,
+// http.MaxBytesReader makes ShouldBindJSON return an *http.MaxBytesError, which
+// gincommon.BindingError maps to 413 PAYLOAD_TOO_LARGE.
+const maxBodyBytes int64 = 1 << 20 // 1 MiB
+
+// maxBodySize wraps the request body with an http.MaxBytesReader for any
+// method that can carry a body (POST/PUT/PATCH), so oversized payloads are
+// rejected at the JSON-decode layer (413) rather than being buffered in full.
+func maxBodySize() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch:
+			if c.Request.Body != nil {
+				c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
+			}
+		}
+		c.Next()
+	}
+}
+
 // NewRouter wires up all routes with gincommon middleware:
 //   - ObservabilityMiddlewares (Prometheus, OTel tracing, request logging)
 //   - ProtectedMiddlewares (JWT auth, x-tenant-id gate)
@@ -167,6 +188,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	operator := api.Group("/operator")
 	operator.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
 	operator.Use(operatorRequired())
+	operator.Use(maxBodySize()) // D-031: 413 over maxBodyBytes
 	{
 		opTenant := operator.Group("/tenants/:id")
 		opTenant.Use(tenantIDGate())

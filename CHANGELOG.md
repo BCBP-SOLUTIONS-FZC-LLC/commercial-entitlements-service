@@ -6,6 +6,27 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — operator request contract and defaults (QA findings, 2026-11-28)
+
+- **D-030 `record_version` is required on override PUT (request-contract change).** `PUT /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey` needs `record_version` in the body: `0` for a new override, otherwise the stored version. A missing field is `400`; a version that differs from the stored row, or loses a concurrent write, is `409 optimistic_lock_conflict` and nothing is written (no override, history or audit row).
+- **D-035 operator add-on packs expire after 12 months.** `POST …/entitlements/addons` without `expires_at` sets `expires_at = created_at + 12 months` (LLD ENT-O5 `add`); an explicit `expires_at` is kept. Existing rows are not backfilled.
+- **D-031 1 MiB request body limit on operator routes.** POST/PUT/PATCH bodies under `/api/v1/operator` over 1 MiB (`1 << 20`, the IAM siblings' value) are rejected with `413 PAYLOAD_TOO_LARGE` before the service runs.
+
+### Fixed — QA findings (D-002 to D-039, 2026-11-28)
+
+- **D-002 Valkey address.** A bare `host:port` such as `redis:6379` is no longer parsed as a `redis://` URL (which fell back to localhost); only `redis://` / `rediss://` prefixes are treated as URLs.
+- **D-012 error codes.** Mapped domain errors return their LLD §17 snake_case code in `errorCode`; an empty or missing `reason` on operator writes is `400 reason_required` from the service instead of a generic binding error.
+- **D-014 validation before DB access.** Override `value` must be `> 0` and drawdown `period_start` must be the first day of a UTC month; both are checked before any database call.
+- **D-015 tenant routes.** ENT-T1 requires `x-tenant-id` equal to the path `:id` and the `tenant_owner` or `tenant_admin` role, otherwise `403 forbidden`.
+- **D-016 internal routes.** `x-user-id` and `x-tenant-id` are required (`401`) before the service-token or Billing-principal check.
+- **D-013 tenant database identity.** Tenant, internal and operator tenant routes put the path tenant and caller identity on the request context, so RLS (`app.tenant_id`) is set for every transaction.
+- **D-029 / D-032 / D-033.** `api_rate_limit_rps` with `value: null` is `400 rps_cannot_be_unlimited` on overrides and trial overrides; deleting a trial override that does not exist is `404`.
+- **D-034 / D-038.** Add-on list and remove work under PgBouncer (the refund-sum array argument is sent as `uuid[]` text); the cause of every unexpected `500` is logged server-side.
+- **D-036 / D-037 audit entries.** Add-on grant, revoke and expiry and override set, remove and expiry each write an AL-5 entry in the business transaction, with valid actors (`user` operator, `service_account` commercial-system), actions and source event types (`TokenAddonGranted|Revoked|Expired`, `EntitlementOverrideSet|Removed|Expired`); long reasons are truncated in audit metadata only.
+- **D-027 calls to Core and Catalog.** I-17 and CAT-I2 calls send `x-user-id` / `x-tenant-roles: commercial-system` and `x-tenant-id` (the tenant for I-17, the nil UUID for CAT-I2); `FetchPlan` reads the bulk `GET /api/v1/internal/plans` (Catalog has no single-plan route); I-17 `404` maps to `tenant_not_found`, other upstream failures to `upstream_unavailable`, a missing plan code to `plan_not_found`.
+- **D-039 Core `feature_flags`.** The I-17 `feature_flags` override-delta object is decoded and merged as Core does (plan flags first, tenant keys win per key; `false` removes a flag, `true` or any other non-null value sets it). Missing, `null` or `{}` means no overrides; the effective set stays a sorted list.
+- **D-025 `IAM_ORG_BASE_URL`.** Added to `docker-compose.yml`, `.env-example` and Helm `values.yaml`.
+
 ### Changed — dependencies updated to latest (2026-11-27)
 
 - Every module in `go.mod` updated to its latest version (`go get -u -t ./...`, `go get -u tool`, `go mod tidy`). Runtime: `github.com/redis/go-redis/v9` v9.24.0 → v9.24.1 and indirect patch/minor bumps (e.g. `aws/smithy-go`); platform libraries were already current. Tooling: `golangci-lint` v2.5.0 → v2.15.0 (with its linters), swag's `go-openapi` dependencies (generated Swagger unchanged). Test stack: testcontainers' `moby`, `klauspost/compress`, `gopsutil`.

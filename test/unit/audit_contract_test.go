@@ -136,6 +136,29 @@ func TestAuditContract_ExpireAddons_ExpiredEntry(t *testing.T) {
 	assert.Equal(t, port.AuditActor{Type: "service_account", ID: commercialSystemActorID}, e.Actor)
 }
 
+// E-9 forfeit at purge: Audit LLD row "operator revocation / offboarding
+// forfeiture" (TokenAddonRevoked / billing.token_addon.revoked), written by
+// the commercial-system actor like the expiry sweep.
+func TestAuditContract_ForfeitAddonsAtPurge_RevokedEntry(t *testing.T) {
+	rec := &auditCapture{}
+	svc, addons := addonServiceWithRecorder(rec)
+	now := time.Now().UTC()
+	pack := &domain.QuotaAddon{
+		ID: uuid.New(), TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TotalTokens: 500, RemainingTokens: 300, Status: domain.AddonStatusActive,
+		RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, addons.Insert(context.Background(), pack))
+	n, err := svc.ForfeitAddonsAtPurge(context.Background(), pack.TenantID)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	e := requireValidEntry(t, rec, "billing.token_addon.revoked")
+	assert.Equal(t, "delete", e.Action)
+	assert.Equal(t, "TokenAddonRevoked", e.SourceEventType)
+	assert.Equal(t, port.AuditActor{Type: "service_account", ID: commercialSystemActorID}, e.Actor)
+	assert.Equal(t, "tenant_purged", e.Metadata["reason"])
+}
+
 // ── C3 (D-037): override entries ─────────────────────────────────────────
 
 func TestAuditContract_SetOverride_NewAndExisting(t *testing.T) {

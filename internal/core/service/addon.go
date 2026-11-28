@@ -631,12 +631,15 @@ func (s *AddonService) ForfeitAddonsAtPurge(ctx context.Context, tenantID uuid.U
 			if err := s.addons.Update(txCtx, &a); err != nil {
 				return fmt.Errorf("forfeit addon %s: %w", a.ID, err)
 			}
+			// Audit LLD row "operator revocation / offboarding forfeiture" (D-036).
 			recordAddonAudit(txCtx, s.log, port.AuditEntry{
-				TenantID:   &a.TenantID,
-				EntryType:  "billing.token_addon.revoked",
-				Actor:      port.AuditActor{Type: "system", ID: "commercial-entitlements"},
-				Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-				OccurredAt: now,
+				TenantID:        &a.TenantID,
+				EntryType:       "billing.token_addon.revoked",
+				Action:          "delete",
+				SourceEventType: "TokenAddonRevoked",
+				Actor:           commercialSystemAuditActor(),
+				Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+				OccurredAt:      now,
 				Metadata: map[string]any{
 					"limit_key":        string(a.LimitKey),
 					"forfeited_tokens": forfeited,

@@ -20,6 +20,16 @@ spec:
       # push metrics after its context deadline before Kubernetes kills it.
       activeDeadlineSeconds: {{ $cj.activeDeadlineSeconds | default 1200 }}
       template:
+        metadata:
+          # Pod labels for callee NetworkPolicies (Catalog, Org & Membership
+          # admit app.kubernetes.io/name=commercial-entitlements-reconciler
+          # from namespace commercial). Deliberately NOT the server's selector
+          # labels, so Job pods never become Service endpoints.
+          labels:
+            app.kubernetes.io/name: {{ include "commercial-entitlements.name" $ }}-reconciler
+            app.kubernetes.io/instance: {{ $.Release.Name }}
+            app.kubernetes.io/component: reconciler
+            reconciler.commercial/job: {{ $cj.job }}
         spec:
           restartPolicy: Never
           {{- with $.Values.imagePullSecrets }}

@@ -49,3 +49,29 @@ func TestHelmCronJobs_DeadlineExceedsReconcilerTimeout(t *testing.T) {
 		}
 	}
 }
+
+// Callee NetworkPolicies (Catalog, Org & Membership) admit the reconciler by
+// pod label; the Job pods must carry app.kubernetes.io/name=
+// commercial-entitlements-reconciler and must not match the Service selector.
+func TestHelmCronJobs_PodLabelsForCalleeNetworkPolicies(t *testing.T) {
+	docs := renderChart(t)
+	selector, _ := findResource(docs, "Service", "")[0]["spec"].(map[string]any)["selector"].(map[string]any)
+	for _, cj := range findResource(docs, "CronJob", "") {
+		meta, _ := cj["metadata"].(map[string]any)
+		tmpl := cj["spec"].(map[string]any)["jobTemplate"].(map[string]any)["spec"].(map[string]any)["template"].(map[string]any)
+		md, _ := tmpl["metadata"].(map[string]any)
+		labels, _ := md["labels"].(map[string]any)
+		if labels["app.kubernetes.io/name"] != "commercial-entitlements-reconciler" || labels["app.kubernetes.io/component"] != "reconciler" {
+			t.Errorf("%v: pod labels %v", meta["name"], labels)
+		}
+		matches := true
+		for k, v := range selector {
+			if labels[k] != v {
+				matches = false
+			}
+		}
+		if matches {
+			t.Errorf("%v: Job pod labels match the Service selector %v", meta["name"], selector)
+		}
+	}
+}

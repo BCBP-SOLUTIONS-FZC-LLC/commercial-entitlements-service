@@ -2,9 +2,9 @@
 
 Critical implementation files for `commercial-entitlements`. See also [`architecture.md`](architecture.md) for directory tree and layer rules.
 
-- **`cmd/server/main.go`** — composition root: pool setup (`pgcommon.NewPool` with `GUCProvider = GUCSetFromContext` → transaction-local `app.tenant_id` binding on every checkout, RLS-6), middleware, all 4 SQS consumers, Temporal starter, outbox runner, audit runner, graceful shutdown. `buildAudit` wires platform-audit outbox mode. Schema migrations run here unless `RUN_MIGRATIONS=false`. **5 CronJobs** dispatched by `cmd/reconciler --job=<name>`; there are no business-metric exporter goroutines in `cmd/server` (unlike IAM).
+- **`cmd/server/main.go`** — composition root: pool setup (`pgcommon.NewPool` with `GUCProvider = GUCSetFromContext` → transaction-local `app.tenant_id` binding on every checkout, RLS-6), middleware, all 4 SQS consumers, Temporal starter, outbox runner, audit runner, graceful shutdown. `buildAudit` wires platform-audit outbox mode. Schema migrations run here unless `RUN_MIGRATIONS=false`. **6 CronJobs** dispatched by `cmd/reconciler --job=<name>`; there are no business-metric exporter goroutines in `cmd/server` (unlike IAM).
 
-- **`cmd/reconciler/main.go`** — single-binary CronJob dispatcher; `--job=<name>` (or `RECONCILER_JOB`); 5 jobs: `override-expiry`, `addon-expiry`, `outbox-prune`, `processed-events-prune`, `quota-reset`. Wires Valkey for `quota-reset` via `VALKEY_URL`. `RECONCILER_TIMEOUT` 5m, `RECONCILER_STATEMENT_TIMEOUT` 2m. Prometheus Pushgateway push after each run.
+- **`cmd/reconciler/main.go`** — single-binary CronJob dispatcher; `--job=<name>` (or `RECONCILER_JOB`); 6 jobs: `override-expiry`, `addon-expiry`, `outbox-prune`, `processed-events-prune`, `quota-reset`, `catalog-refresh`. Runs on the BYPASSRLS system pool and builds the full `EffectiveSetService` (with the recompute metrics hook) so `override-expiry`, `addon-expiry` and `catalog-refresh` recompute tenants; `catalog-refresh` also needs `IAM_CATALOG_BASE_URL` and `IAM_ORG_BASE_URL`. Wires Valkey via `VALKEY_URL`. `RECONCILER_TIMEOUT` 15m (CronJob `activeDeadlineSeconds` 1200 by default, so the job outlives it), `RECONCILER_STATEMENT_TIMEOUT` 2m. Prometheus Pushgateway push after each run.
 
 - **`internal/core/domain/entitlement.go`** — `EffectiveSet`, `EntitlementState` ENUM (`active`, `trial`, `grace_period`, `suspended`, `offboarded`, `provisioning`), `LimitKey` constants (`llm_token_quota_monthly`, `api_request_budget_monthly`, `api_rate_limit_rps`, `workflow_template_limit`, `tender_limit`), `LimitValue{Value *int64}` (nil = unlimited), `KnownLimitKeys` map for validation.
 
@@ -48,7 +48,7 @@ Critical implementation files for `commercial-entitlements`. See also [`architec
 
 - **`docs/lld/commercial-lld-entitlements-service.md`** — authoritative LLD spec. All invariant IDs (ENT-INV-*, CONS-*, EVT-*, RLS-*) reference this document.
 
-- **`deploy/helm/templates/cronjobs.yaml`** — 5 CronJobs dispatched by `cmd/reconciler --job=<name>`. CronJob names must match the registry keys in `cmd/reconciler/main.go`.
+- **`deploy/helm/templates/cronjobs.yaml`** — 6 CronJobs (`activeDeadlineSeconds` per job, default 1200) dispatched by `cmd/reconciler --job=<name>`. CronJob names must match the registry keys in `cmd/reconciler/main.go`.
 
 - **`cmd/reconciler/jobs/quota_reset.go`** — `QuotaReset` job. Uses `Cache.DeleteUsageCounters` SCAN+DEL to clear `quota:usage:*:{limitKey}:{prevPeriod}` from Valkey without enumerating tenant IDs. Advisory: `jctx.Cache == nil` skips gracefully.
 

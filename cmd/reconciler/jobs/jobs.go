@@ -47,7 +47,12 @@ type Context struct {
 	TrialSvc   port.TrialService
 	Cache      port.Cache
 	Snapshots  SnapshotLister
-	Inbox      PruneableInbox
+	// catalog-refresh (option A, ENT-RISK-4).
+	Plans        PlanSource
+	PlanRefresh  PlanRefresher
+	AppliedPlans AppliedPlanStore
+	PlanTenants  PlanTenantLister
+	Inbox        PruneableInbox
 
 	OutboxRunner *outbox.Runner
 	Logger       port.SlogStyleLogger

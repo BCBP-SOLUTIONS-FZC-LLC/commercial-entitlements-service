@@ -217,3 +217,34 @@ func (r *SnapshotRepository) ListLimitsAfter(ctx context.Context, after uuid.UUI
 	}
 	return out, nil
 }
+
+// ListTenantIDsByPlanAfter returns up to limit tenant IDs whose latest snapshot
+// is on planCode and whose tenant_id > after, ordered by tenant_id (keyset
+// paging). Cross-tenant: for the reconciler's BYPASSRLS pool (catalog-refresh
+// job, option A); on the app pool RLS returns only the bound tenant.
+func (r *SnapshotRepository) ListTenantIDsByPlanAfter(ctx context.Context, planCode string, after uuid.UUID, limit int) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT tenant_id FROM entitlement_snapshots
+			WHERE plan = $1 AND tenant_id > $2
+			ORDER BY tenant_id
+			LIMIT $3`, planCode, after, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uuid.UUID
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, wrapConnErr(err)
+	}
+	return ids, nil
+}

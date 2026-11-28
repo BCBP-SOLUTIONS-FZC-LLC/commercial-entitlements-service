@@ -70,7 +70,7 @@ See `Makefile` for the complete target list (`make help`).
 | Binary | Source | Purpose |
 |--------|--------|---------|
 | `server` | `cmd/server` | HTTP API + 4 SQS consumers + transactional outbox runner + audit runner |
-| `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`) for expiry, pruning, and quota-reset |
+| `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`) for expiry, pruning, catalog refresh, and quota-reset |
 | `worker` | `cmd/worker` | Temporal workflow worker for catalog fan-out |
 | `migrate` | `cmd/migrate` | Schema migration (Helm pre-upgrade Job) |
 | `expiry` | `cmd/expiry` | One-shot addon/override expiry sweep (can run standalone) |
@@ -428,6 +428,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `addon-expiry` | `commercial-entitlements-addon-expiry` | Sweep `quota_addons` where `status='active'` and `expires_at <= now` |
 | `outbox-prune` | `commercial-entitlements-outbox-prune` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` |
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` |
+| `catalog-refresh` | `commercial-entitlements-catalog-refresh` | Hourly: apply changed Catalog plan definitions to every tenant on the plan, without Temporal (option A, ENT-RISK-4) |
 | `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{prev_period}` at billing period rollover (ENT-D13), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) |
 
 ---

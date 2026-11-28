@@ -16,7 +16,9 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 900
+      # Must exceed RECONCILER_TIMEOUT (15m default) so the job can log and
+      # push metrics after its context deadline before Kubernetes kills it.
+      activeDeadlineSeconds: {{ $cj.activeDeadlineSeconds | default 1200 }}
       template:
         spec:
           restartPolicy: Never

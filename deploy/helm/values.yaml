@@ -1,5 +1,5 @@
 # Default values for commercial-entitlements.
-# LLD deployment topology: HPA 2-8, 5 CronJobs dispatched by cmd/reconciler --job=<name>.
+# LLD deployment topology: HPA 2-8, 6 CronJobs dispatched by cmd/reconciler --job=<name>.
 
 replicaCount: 2
 
@@ -86,8 +86,15 @@ env:
   # processed_events retention (PE-1 strictly > 7-day SQS lifetime).
   PROCESSED_EVENTS_TTL_DAYS: "8"
 
-  # IAM Catalog client — read by internal/adapter/outbound/iamclient.
-  IAM_CATALOG_BASE_URL: ""
+  # IAM clients — read by internal/adapter/outbound/iamclient.
+  # Catalog (CAT-I2 / CAT-I2a) and Org & Membership (I-17, read on every
+  # recompute). Both were empty here before, and IAM_ORG_BASE_URL was not
+  # declared at all, so every I-17 call went to a relative URL and failed.
+  # In-mesh defaults follow the IAM convention (<service>.iam.svc, chart
+  # ports: iam-catalog-admin 8081, iam-org-membership 8080; Billing uses the
+  # same Org & Membership address). Override per environment if different.
+  IAM_CATALOG_BASE_URL: "http://iam-catalog-admin.iam.svc.cluster.local:8081"
+  IAM_ORG_BASE_URL: "http://iam-org-membership.iam.svc.cluster.local:8080"
   # Per-request HTTP timeout for IAM catalog calls (default "10s").
   # Increase for slow IAM or high-concurrency addon-expiry reconciler runs.
   IAM_CATALOG_TIMEOUT: "10s"
@@ -228,7 +235,7 @@ migrations:
     timeout: "10m"
     activeDeadlineSeconds: 900
 
-# CronJobs — 5 reconciler jobs matching cmd/reconciler/jobs/*.go.
+# CronJobs — 6 reconciler jobs matching cmd/reconciler/jobs/*.go.
 cronjobs:
   override-expiry:
     schedule: "0 * * * *"
@@ -245,6 +252,12 @@ cronjobs:
   quota-reset:
     schedule: "0 0 1 * *"
     job: quota-reset
+  # Option A (ENT-RISK-4): apply Catalog plan / trial-profile changes to
+  # existing tenants without Temporal; also the backstop for a lost
+  # PlanCatalogChanged. Recomputes only plans whose definition changed.
+  catalog-refresh:
+    schedule: "15 * * * *"
+    job: catalog-refresh
 
 # NetworkPolicy — restricts ingress to gateway + same-namespace + monitoring.
 # Egress permits DNS, AWS (443), Postgres, Valkey, OTel, IAM Catalog (8080),

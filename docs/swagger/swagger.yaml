@@ -29,7 +29,7 @@ definitions:
       consumed_tokens:
         description: |-
           ConsumedTokens = total − remaining − refunded (drawn by usage). For an
-          expired or revoked pack it also includes the forfeited balance.
+          expired, revoked or forfeited pack it also includes the forfeited balance.
         type: integer
       created_at:
         type: string
@@ -73,12 +73,15 @@ definitions:
         type: string
       profile:
         type: string
+      reason:
+        type: string
       starts_at:
         type: string
     required:
     - ends_at
     - plan_code
     - profile
+    - reason
     - starts_at
     type: object
   http.DrawdownResponse:

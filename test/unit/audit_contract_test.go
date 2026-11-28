@@ -25,27 +25,27 @@ import (
 
 const commercialSystemActorID = "00000000-0000-0000-0000-0000000000c1"
 
-// capturingAuditRecorder keeps every entry it is given.
-type capturingAuditRecorder struct {
+// auditCapture keeps every entry it is given.
+type auditCapture struct {
 	mu      sync.Mutex
 	entries []port.AuditEntry
 }
 
-func (r *capturingAuditRecorder) Record(_ context.Context, e port.AuditEntry) error {
+func (r *auditCapture) Record(_ context.Context, e port.AuditEntry) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.entries = append(r.entries, e)
 	return nil
 }
 
-func (r *capturingAuditRecorder) RecordBatch(_ context.Context, es []port.AuditEntry) error {
+func (r *auditCapture) RecordBatch(_ context.Context, es []port.AuditEntry) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.entries = append(r.entries, es...)
 	return nil
 }
 
-func (r *capturingAuditRecorder) byType(entryType string) []port.AuditEntry {
+func (r *auditCapture) byType(entryType string) []port.AuditEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []port.AuditEntry
@@ -59,7 +59,7 @@ func (r *capturingAuditRecorder) byType(entryType string) []port.AuditEntry {
 
 // requireValidEntry asserts exactly one entry of entryType was recorded, that it
 // passes platform-audit validation, and returns it.
-func requireValidEntry(t *testing.T, rec *capturingAuditRecorder, entryType string) port.AuditEntry {
+func requireValidEntry(t *testing.T, rec *auditCapture, entryType string) port.AuditEntry {
 	t.Helper()
 	got := rec.byType(entryType)
 	require.Len(t, got, 1, "want exactly one %s entry", entryType)
@@ -84,7 +84,7 @@ func overrideServiceWithRecorder(rec port.AuditRecorder) (*service.OverrideServi
 // ── C2 (D-036): add-on entries ───────────────────────────────────────────
 
 func TestAuditContract_AddAddon_GrantedEntry(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, _ := addonServiceWithRecorder(rec)
 	operator := uuid.New()
 	_, err := svc.AddAddon(context.Background(), port.AddAddonRequest{
@@ -99,7 +99,7 @@ func TestAuditContract_AddAddon_GrantedEntry(t *testing.T) {
 }
 
 func TestAuditContract_RemoveAddon_RevokedEntry(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, _ := addonServiceWithRecorder(rec)
 	tenant, operator := uuid.New(), uuid.New()
 	a, err := svc.AddAddon(context.Background(), port.AddAddonRequest{
@@ -117,7 +117,7 @@ func TestAuditContract_RemoveAddon_RevokedEntry(t *testing.T) {
 }
 
 func TestAuditContract_ExpireAddons_ExpiredEntry(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, addons := addonServiceWithRecorder(rec)
 	now := time.Now().UTC()
 	pack := &domain.QuotaAddon{
@@ -139,7 +139,7 @@ func TestAuditContract_ExpireAddons_ExpiredEntry(t *testing.T) {
 // ── C3 (D-037): override entries ─────────────────────────────────────────
 
 func TestAuditContract_SetOverride_NewAndExisting(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, _ := overrideServiceWithRecorder(rec)
 	tenant, operator := uuid.New(), uuid.New()
 	exp := time.Now().UTC().Add(48 * time.Hour)
@@ -160,7 +160,7 @@ func TestAuditContract_SetOverride_NewAndExisting(t *testing.T) {
 	assert.Contains(t, e.Metadata, "expires_at")
 
 	// Second set on the same key → action update, old_value = previous value.
-	rec2 := &capturingAuditRecorder{}
+	rec2 := &auditCapture{}
 	svc2, overrides := overrideServiceWithRecorder(rec2)
 	_, err = svc2.SetOverride(context.Background(), port.SetOverrideRequest{
 		TenantID: tenant, LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(80), Reason: "first", SetBy: operator,
@@ -182,7 +182,7 @@ func TestAuditContract_SetOverride_NewAndExisting(t *testing.T) {
 }
 
 func TestAuditContract_RemoveOverride_RemovedEntry_KeyDiffersFromSet(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, _ := overrideServiceWithRecorder(rec)
 	tenant, operator := uuid.New(), uuid.New()
 	_, err := svc.SetOverride(context.Background(), port.SetOverrideRequest{
@@ -202,7 +202,7 @@ func TestAuditContract_RemoveOverride_RemovedEntry_KeyDiffersFromSet(t *testing.
 }
 
 func TestAuditContract_ExpireOverrides_ExpiredEntry(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, overrides := overrideServiceWithRecorder(rec)
 	past := time.Now().UTC().Add(-time.Hour)
 	ov := domain.Override{
@@ -224,7 +224,7 @@ func TestAuditContract_ExpireOverrides_ExpiredEntry(t *testing.T) {
 // A 1 MB reason (no request body limit today) must still give a valid entry:
 // the reason is truncated inside the audit metadata only.
 func TestAuditContract_SetOverride_HugeReason_TruncatedInMetadataOnly(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, overrides := overrideServiceWithRecorder(rec)
 	tenant := uuid.New()
 	huge := strings.Repeat("r", 1<<20)

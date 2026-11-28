@@ -1082,7 +1082,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "consumed_tokens": {
-                    "description": "ConsumedTokens = total − remaining − refunded (drawn by usage). For an\nexpired or revoked pack it also includes the forfeited balance.",
+                    "description": "ConsumedTokens = total − remaining − refunded (drawn by usage). For an\nexpired, revoked or forfeited pack it also includes the forfeited balance.",
                     "type": "integer"
                 },
                 "created_at": {
@@ -1139,6 +1139,7 @@ const docTemplate = `{
                 "ends_at",
                 "plan_code",
                 "profile",
+                "reason",
                 "starts_at"
             ],
             "properties": {
@@ -1149,6 +1150,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "profile": {
+                    "type": "string"
+                },
+                "reason": {
                     "type": "string"
                 },
                 "starts_at": {

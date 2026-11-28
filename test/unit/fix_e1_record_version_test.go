@@ -34,7 +34,7 @@ func requireLockConflict(t *testing.T, err error) {
 }
 
 func TestE1_StaleVersion_Conflict_NothingWritten(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, overrides := overrideServiceWithRecorder(rec)
 	tenant := uuid.New()
 	_, err := svc.SetOverride(context.Background(), e1Req(tenant, 100, 0))
@@ -72,7 +72,7 @@ func TestE1_ZeroOnNew_Creates(t *testing.T) {
 }
 
 func TestE1_ZeroOnExisting_Conflict(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, overrides := overrideServiceWithRecorder(rec)
 	tenant := uuid.New()
 	_, err := svc.SetOverride(context.Background(), e1Req(tenant, 100, 0))
@@ -88,7 +88,7 @@ func TestE1_ZeroOnExisting_Conflict(t *testing.T) {
 }
 
 func TestE1_NonZeroOnNew_Conflict_NothingWritten(t *testing.T) {
-	rec := &capturingAuditRecorder{}
+	rec := &auditCapture{}
 	svc, overrides := overrideServiceWithRecorder(rec)
 	tenant := uuid.New()
 	_, err := svc.SetOverride(context.Background(), e1Req(tenant, 100, 3))

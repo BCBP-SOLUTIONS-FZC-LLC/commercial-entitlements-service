@@ -42,9 +42,10 @@ func TestFetchPlan_200_DecodesResponse(t *testing.T) {
 		ModelTier:   "standard",
 	}
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/v1/internal/plans/starter", r.URL.Path)
+		// D-027: CAT-I2 has no single-plan route; FetchPlan reads the bulk list.
+		assert.Equal(t, "/api/v1/internal/plans", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(plan)
+		_ = json.NewEncoder(w).Encode(map[string]any{"plans": []domain.Plan{plan}})
 	}))
 	got, err := c.FetchPlan(context.Background(), "starter")
 	require.NoError(t, err)
@@ -52,13 +53,15 @@ func TestFetchPlan_200_DecodesResponse(t *testing.T) {
 	assert.Equal(t, "standard", got.ModelTier)
 }
 
-func TestFetchPlan_404_ReturnsErrPlanNotFound(t *testing.T) {
+// D-027: a 404 on the bulk route is an upstream failure, not a missing plan
+// (a missing code is TestFetchPlan_CodeMissingFromBulk_ReturnsPlanNotFound).
+func TestFetchPlan_404_ReturnsErrUpstreamUnavailable(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	_, err := c.FetchPlan(context.Background(), "nonexistent")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, domain.ErrPlanNotFound)
+	assert.ErrorIs(t, err, domain.ErrUpstreamUnavailable)
 }
 
 func TestFetchPlan_500_ReturnsError(t *testing.T) {
@@ -77,7 +80,7 @@ func TestFetchPlan_InvalidJSON_ReturnsDecodeError(t *testing.T) {
 	}))
 	_, err := c.FetchPlan(context.Background(), "starter")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "decode plan response")
+	assert.Contains(t, err.Error(), "decode all plans response")
 }
 
 // ── FetchAllPlans ─────────────────────────────────────────────────────────

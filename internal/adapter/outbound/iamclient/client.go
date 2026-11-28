@@ -2,7 +2,8 @@
 //   - iam-catalog-admin  (IAM_CATALOG_BASE_URL) — plan definitions via CAT-I2
 //   - iam-org-membership (IAM_ORG_BASE_URL)      — tenant subscription state via I-17
 //
-// Both services use Istio mTLS for in-mesh auth; no API key is required.
+// Both services use Istio mTLS for in-mesh auth; no API key is required. Every
+// call carries the commercial-system identity headers (setServiceIdentityHeaders).
 // Outgoing calls are wrapped in OTel child spans (OBS-9).
 package iamclient
 
@@ -96,36 +97,39 @@ func (t traceInjectTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	return resp, err
 }
 
+// Service identity of every internal IAM call (CD-19 commercial-system).
+// I-17 and CAT-I2 admit commercial-system by x-user-id and x-tenant-roles.
+const (
+	serviceUserID = "commercial-system"
+	serviceRole   = "commercial-system"
+)
+
+// setServiceIdentityHeaders sets the caller identity headers on an internal
+// IAM request. The identity is this service's, never the inbound caller's.
+// I-17 gets the target tenant as x-tenant-id; CAT-I2 is cross-tenant and gets
+// uuid.Nil, as iam-org-membership and iam-audit-log send it.
+func setServiceIdentityHeaders(req *http.Request, tenantID string) {
+	req.Header.Set("x-user-id", serviceUserID)
+	req.Header.Set("x-tenant-id", tenantID)
+	req.Header.Set("x-tenant-roles", serviceRole)
+}
+
 var _ port.IAMClient = (*Client)(nil)
 
-// FetchPlan fetches a single plan definition from iam-catalog-admin (CAT-I2 single).
-// Path: GET {IAM_CATALOG_BASE_URL}/api/v1/internal/plans/{planCode}
+// FetchPlan returns one plan definition from iam-catalog-admin. CAT-I2 has no
+// single-plan route, so this reads the bulk list and picks planCode (D-027);
+// each cache miss therefore transfers the whole catalog.
 func (c *Client) FetchPlan(ctx context.Context, planCode string) (*domain.Plan, error) {
-	url := fmt.Sprintf("%s/api/v1/internal/plans/%s", c.catalogBaseURL, planCode)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("iam: build request: %w", err)
-	}
-
-	resp, err := c.http.Do(req)
+	plans, err := c.FetchAllPlans(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("iam: fetch plan %q: %w", planCode, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	switch resp.StatusCode {
-	case http.StatusNotFound:
-		return nil, domain.ErrPlanNotFound
-	case http.StatusOK:
-	default:
-		return nil, fmt.Errorf("iam: fetch plan %q: unexpected status %d", planCode, resp.StatusCode)
+	for _, p := range plans {
+		if p.Code == planCode {
+			return p, nil
+		}
 	}
-
-	var out domain.Plan
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("iam: decode plan response: %w", err)
-	}
-	return &out, nil
+	return nil, domain.NewError(domain.ErrPlanNotFound, fmt.Sprintf("plan %q not found in catalog", planCode))
 }
 
 // internalPlansResponse is the wire shape of CAT-I2's bulk response from iam-catalog-admin.
@@ -142,20 +146,21 @@ func (c *Client) FetchAllPlans(ctx context.Context) ([]*domain.Plan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("iam: build request: %w", err)
 	}
+	setServiceIdentityHeaders(req, uuid.Nil.String())
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("iam: fetch all plans: %w", err)
+		return nil, domain.NewError(domain.ErrUpstreamUnavailable, fmt.Sprintf("iam: fetch all plans: %v", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("iam: fetch all plans: unexpected status %d", resp.StatusCode)
+		return nil, domain.NewError(domain.ErrUpstreamUnavailable, fmt.Sprintf("iam: fetch all plans: unexpected status %d", resp.StatusCode))
 	}
 
 	var body internalPlansResponse
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, fmt.Errorf("iam: decode all plans response: %w", err)
+		return nil, domain.NewError(domain.ErrUpstreamUnavailable, fmt.Sprintf("iam: decode all plans response: %v", err))
 	}
 	plans := make([]*domain.Plan, len(body.Plans))
 	for i := range body.Plans {
@@ -173,24 +178,26 @@ func (c *Client) FetchTenantSubscription(ctx context.Context, tenantID uuid.UUID
 	if err != nil {
 		return nil, fmt.Errorf("iam: build request: %w", err)
 	}
+	setServiceIdentityHeaders(req, tenantID.String())
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("iam: fetch subscription for %s: %w", tenantID, err)
+		return nil, domain.NewError(domain.ErrUpstreamUnavailable, fmt.Sprintf("iam: fetch subscription for %s: %v", tenantID, err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	// LLD §17: I-17 404 → tenant_not_found; any other failure → upstream_unavailable.
 	switch resp.StatusCode {
 	case http.StatusNotFound:
-		return nil, domain.ErrTenantNotFound
+		return nil, domain.NewError(domain.ErrTenantNotFound, fmt.Sprintf("tenant %s not found in Core (I-17)", tenantID))
 	case http.StatusOK:
 	default:
-		return nil, fmt.Errorf("iam: fetch subscription for %s: unexpected status %d", tenantID, resp.StatusCode)
+		return nil, domain.NewError(domain.ErrUpstreamUnavailable, fmt.Sprintf("iam: fetch subscription for %s: unexpected status %d", tenantID, resp.StatusCode))
 	}
 
 	var out port.TenantSubscription
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("iam: decode subscription response: %w", err)
+		return nil, domain.NewError(domain.ErrUpstreamUnavailable, fmt.Sprintf("iam: decode subscription response: %v", err))
 	}
 	return &out, nil
 }

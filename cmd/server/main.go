@@ -361,12 +361,12 @@ func main() {
 		effectSvc, trialSvc, addonSvc, log)
 	tenantConsumer := consumeradapter.NewTenantEventConsumer(
 		mustInbox(consumeradapter.TenantConsumerName),
-		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc)
+		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc).WithTenantForgetter(effectSvc)
 	catalogConsumer := consumeradapter.NewCatalogConsumer(
 		mustInbox(consumeradapter.CatalogConsumerName), catalogSvc, cache, log)
 	membershipConsumer := consumeradapter.NewMembershipConsumer(
 		mustInbox(consumeradapter.MembershipConsumerName),
-		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc)
+		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc).WithTenantForgetter(effectSvc)
 
 	for _, wiring := range []struct {
 		envKey   string

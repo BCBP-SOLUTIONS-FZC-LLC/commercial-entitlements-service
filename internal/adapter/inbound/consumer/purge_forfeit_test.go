@@ -85,3 +85,49 @@ func TestPurge_TenantNotFoundInCore_ForfeitCommits(t *testing.T) {
 	eff.recomputeErr = fmt.Errorf("fetch subscription: %w", domain.ErrTenantNotFound)
 	require.Error(t, tc.Handle(context.Background(), lifecycleEnv("nf4", "TenantConverted", uuid.New())))
 }
+
+// F1: when Core no longer knows the tenant after an offboard or purge, its
+// snapshot is dropped (so the monthly ceiling refresh stops) and the event acked.
+type fakeForgetter struct {
+	forgotten []uuid.UUID
+	err       error
+}
+
+func (f *fakeForgetter) ForgetTenant(_ context.Context, id uuid.UUID) error {
+	f.forgotten = append(f.forgotten, id)
+	return f.err
+}
+
+func TestOffboardAndPurge_TenantNotFound_ForgetsTenant(t *testing.T) {
+	notFound := fmt.Errorf("fetch subscription: %w", domain.ErrTenantNotFound)
+	for _, typ := range []string{"TenantOffboarded", "TenantMembershipsPurged"} {
+		fg := &fakeForgetter{}
+		tc := NewTenantEventConsumer(nil, &fakeEffectiveSvc{recomputeErr: notFound}, &fakeTrialSvc{}, nopConsumerLogger{}).
+			WithAddonForfeiter(&fakeAddonSvc{}).WithTenantForgetter(fg)
+		id := uuid.New()
+		require.NoError(t, tc.Handle(context.Background(), lifecycleEnv("f-"+typ, typ, id)), typ)
+		assert.Equal(t, []uuid.UUID{id}, fg.forgotten, typ)
+	}
+
+	fg := &fakeForgetter{}
+	m := NewMembershipConsumer(nil, &fakeEffectiveSvc{recomputeErr: notFound}, &fakeTrialSvc{}, nopConsumerLogger{}).
+		WithAddonForfeiter(&fakeAddonSvc{}).WithTenantForgetter(fg)
+	id := uuid.New()
+	require.NoError(t, m.Handle(context.Background(), lifecycleEnv("f-m", "TenantMembershipsPurged", id)))
+	assert.Equal(t, []uuid.UUID{id}, fg.forgotten)
+}
+
+func TestOffboard_ForgetError_Retries(t *testing.T) {
+	notFound := fmt.Errorf("fetch subscription: %w", domain.ErrTenantNotFound)
+	fg := &fakeForgetter{err: errors.New("db down")}
+	tc := NewTenantEventConsumer(nil, &fakeEffectiveSvc{recomputeErr: notFound}, &fakeTrialSvc{}, nopConsumerLogger{}).WithTenantForgetter(fg)
+	require.Error(t, tc.Handle(context.Background(), lifecycleEnv("fe", "TenantOffboarded", uuid.New())))
+}
+
+func TestConverted_TenantNotFound_DoesNotForget(t *testing.T) {
+	notFound := fmt.Errorf("fetch subscription: %w", domain.ErrTenantNotFound)
+	fg := &fakeForgetter{}
+	tc := NewTenantEventConsumer(nil, &fakeEffectiveSvc{recomputeErr: notFound}, &fakeTrialSvc{}, nopConsumerLogger{}).WithTenantForgetter(fg)
+	require.Error(t, tc.Handle(context.Background(), lifecycleEnv("fc", "TenantConverted", uuid.New())))
+	assert.Empty(t, fg.forgotten)
+}

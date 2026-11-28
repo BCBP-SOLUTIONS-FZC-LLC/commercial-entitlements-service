@@ -23,7 +23,14 @@ type MembershipConsumer struct {
 	effectSvc port.EffectiveSetService
 	trialSvc  port.TrialService
 	addons    port.AddonForfeiter
+	forget    port.TenantForgetter
 	log       port.Logger
+}
+
+// WithTenantForgetter wires the snapshot drop for tenants Core no longer knows (F1).
+func (c *MembershipConsumer) WithTenantForgetter(f port.TenantForgetter) *MembershipConsumer {
+	c.forget = f
+	return c
 }
 
 // WithAddonForfeiter wires the add-on forfeiture run on TenantMembershipsPurged (E-9).
@@ -72,7 +79,7 @@ func (c *MembershipConsumer) handlePurge(ctx context.Context, env events.Envelop
 		return err
 	}
 	_, err := c.effectSvc.Recompute(ctx, payload.TenantID, domain.CauseTenantLifecycle)
-	return purgeRecomputeResult(c.log, MembershipConsumerName, payload.TenantID, err)
+	return purgeRecomputeResult(ctx, c.forget, c.log, MembershipConsumerName, payload.TenantID, err)
 }
 
 // billingStateCauses are the TenantStateChanged causes that relay a Billing
@@ -143,13 +150,20 @@ func forfeitAddonsAtPurge(ctx context.Context, f port.AddonForfeiter, log port.L
 // longer know a purged tenant (I-17 404 → ErrTenantNotFound). That must not
 // roll back the forfeiture committed in the same inbox transaction, or every
 // redelivery would forfeit and roll back until the event dead-letters (E-9).
-func purgeRecomputeResult(log port.Logger, consumer string, tenantID uuid.UUID, err error) error {
-	if errors.Is(err, domain.ErrTenantNotFound) {
-		if log != nil {
-			log.Warn("purge: tenant not found in Core; skipping recompute",
-				map[string]interface{}{"consumer": consumer, "tenant_id": tenantID})
-		}
+//
+// When Core no longer knows the tenant, its snapshot and cached state are
+// dropped (F1, LLD §7.2/§15.2) so nothing keeps refreshing a gone tenant's
+// quota ceiling. A failed drop fails the transaction (redelivery).
+func purgeRecomputeResult(ctx context.Context, f port.TenantForgetter, log port.Logger, consumer string, tenantID uuid.UUID, err error) error {
+	if !errors.Is(err, domain.ErrTenantNotFound) {
+		return err
+	}
+	if log != nil {
+		log.Warn("offboard/purge: tenant not found in Core; dropping snapshot, skipping recompute",
+			map[string]interface{}{"consumer": consumer, "tenant_id": tenantID})
+	}
+	if f == nil {
 		return nil
 	}
-	return err
+	return f.ForgetTenant(ctx, tenantID)
 }

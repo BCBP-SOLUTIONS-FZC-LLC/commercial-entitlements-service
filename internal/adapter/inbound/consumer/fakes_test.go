@@ -134,6 +134,10 @@ func (c *fakeCacheConsumer) SetEffectiveSet(_ context.Context, _ uuid.UUID, _ *d
 	return nil
 }
 func (c *fakeCacheConsumer) InvalidateEffectiveSet(_ context.Context, _ uuid.UUID) error { return nil }
+func (c *fakeCacheConsumer) RefreshQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ *int64) error {
+	return nil
+}
+
 func (c *fakeCacheConsumer) SetQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ *int64) error {
 	return nil
 }

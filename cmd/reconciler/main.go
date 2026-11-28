@@ -16,10 +16,13 @@ import (
 	consumeradapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/inbound/consumer"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/inbound/sqspipeline"
 	eventbusadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/eventbus"
+	iamclientadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/iamclient"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/metrics"
 	pgadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/postgres"
 	valkeyadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/valkey"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
 
 	eventcfg "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/config"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
@@ -40,6 +43,7 @@ var registry = map[string]jobs.Func{
 	"outbox-prune":           jobs.OutboxPrune,
 	"processed-events-prune": jobs.ProcessedEventsPrune,
 	"quota-reset":            jobs.QuotaReset,
+	"catalog-refresh":        jobs.CatalogRefresh,
 }
 
 func main() {
@@ -219,6 +223,28 @@ func run() int {
 		log.Warn("VALKEY_URL unset — quota-reset will skip cache operations")
 	}
 
+	// Recompute wiring (catalog-refresh, override-expiry): the full effective-set
+	// service on the system pool. Recomputes run outside any transaction and
+	// enqueue TenantEntitlementsChanged through the outbox, published by the
+	// server's outbox runner. Before this, EffectSvc was never set, so
+	// override-expiry expired overrides without recomputing.
+	iamClient := iamclientadapter.New(rawLog)
+	snapshotRepo := pgadapter.NewSnapshotRepository(pool)
+	catalogCacheRepo := pgadapter.NewCatalogCacheRepository(pool)
+	catalogSvc := service.NewCatalogService(iamClient, cache, nil).WithLogger(rawLog)
+	effectSvc := service.NewEffectiveSetService(snapshotRepo, overrideRepo, addonRepo,
+		pgadapter.NewTrialRepository(pool), catalogSvc, iamClient, cache, txRunner).WithLogger(rawLog).
+		WithRecomputeHook(func(cause domain.EffectiveSetCause, noop, failed bool, d time.Duration) {
+			outcome := metrics.OutcomeComputed
+			if failed {
+				outcome = metrics.OutcomeError
+			} else if noop {
+				outcome = metrics.OutcomeNoop
+			}
+			metrics.IncRecompute(cause, outcome)
+			metrics.ObserveRecomputeDuration(cause, outcome, d)
+		})
+
 	jctx := &jobs.Context{
 		TxRunner:               txRunner,
 		Overrides:              overrideRepo,
@@ -227,7 +253,12 @@ func run() int {
 		Inbox:                  inboxMulti,
 		OutboxRunner:           outboxRunner,
 		Cache:                  cache,
-		Snapshots:              pgadapter.NewSnapshotRepository(pool),
+		Snapshots:              snapshotRepo,
+		EffectSvc:              effectSvc,
+		Plans:                  iamClient,
+		PlanRefresh:            catalogSvc,
+		AppliedPlans:           catalogCacheRepo,
+		PlanTenants:            snapshotRepo,
 		Logger:                 log,
 		BatchLimit:             envInt("RECONCILER_BATCH_LIMIT", 500),
 		OutboxRetentionDays:    envInt("OUTBOX_RETENTION_DAYS", 8),

@@ -6,6 +6,22 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — plan changes now reach tenants without Temporal (option A, ENT-RISK-4)
+
+- **Plan and trial-profile changes never reached existing tenants in any Helm environment.** There is no Temporal worker and `TEMPORAL_HOST_PORT` is empty, so on `PlanCatalogChanged` the server refreshed only the cached plan and skipped the fan-out; Catalog also publishes that event without an outbox. New **reconciler job `catalog-refresh`** (hourly `15 * * * *`, Helm CronJob):
+  - Fetches the catalog (CAT-I2).
+  - For each plan whose definition (trial profiles included) differs from the one last applied in `plan_catalog_cache`: writes it to the plan cache, recomputes every tenant on the plan (new `SnapshotRepository.ListTenantIDsByPlanAfter`, paged, BYPASSRLS pool, `CauseCatalogRefresh`), and records it as applied only when every recompute succeeded, so a failure retries next run.
+  - The bulk read (which Catalog may serve from a 60 s cache) only **detects** a change. A changed plan is then read fresh (`CatalogService.RefreshPlan`, which also warms the plan cache), and that fresh definition is what is recomputed and recorded. A stale bulk read whose fresh definition equals the applied one is skipped.
+  - A tenant Core no longer knows (I-17 `TENANT_NOT_FOUND`) is forgotten (`ForgetTenant`, snapshot deleted) and is not a failure, so one leftover snapshot cannot block a plan forever.
+  - The run stops and exits non-zero when it is out of time or after 20 consecutive recompute failures (Core unavailable); the plan is not marked applied and the next run retries.
+  - It catches lost events too. Latency is up to one hour.
+  - Temporal (ENT-D10, option B) remains the long-term path.
+- **`override-expiry` and `addon-expiry` never recomputed.** The reconciler never set `jobs.Context.EffectSvc`, so expired overrides and packs were removed but tenants kept the old limit until their next event. The reconciler now builds the full effective-set service on its pool, with the same recompute metrics hook as the server. A failed recompute in either expiry job is now counted in `Failed` (it was only logged).
+- **Reconciler Job pods had no labels, so Catalog's and Org & Membership's NetworkPolicies would drop their calls.** Both admit Entitlements by namespace `commercial` plus pod label `app.kubernetes.io/name: commercial-entitlements`, and labels sat only on the CronJob object. Job pods now carry `app.kubernetes.io/name: commercial-entitlements-reconciler`, `app.kubernetes.io/component: reconciler` and the job name. These are deliberately not the Service selector labels. **Requires** Catalog and Org & Membership to admit that label (their chart changes); until then the reconciler cannot reach IAM.
+- **CronJob deadline.** `activeDeadlineSeconds` was 900 s, the same as `RECONCILER_TIMEOUT` (15 m), so Kubernetes killed a long run before it could log or push metrics. It is now per job, defaulting to 1200 s.
+- **Every I-17 read failed in a deployed environment.** `IAM_ORG_BASE_URL` was not declared in the Helm values and `IAM_CATALOG_BASE_URL` was empty. Both now default to the in-mesh IAM addresses (`iam-org-membership.iam.svc.cluster.local:8080`, `iam-catalog-admin.iam.svc.cluster.local:8081`); `.env-example` gains `IAM_ORG_BASE_URL`.
+- Job, Postgres and Helm tests. LLD rev 1.29 (§13 CronJob table, §16.4 ENT-RISK-4).
+
 ### Fixed — trial profiles lost on plan refresh (Catalog CAT-I2a gap)
 
 - **Catalog's single-plan read returns no `trial_profiles`.** `iam-catalog-admin` CAT-I2a (`GET /internal/plans/:code`) is served by `FindByCode`, which does not load `plan_trial_profiles`. `CatalogService.RefreshPlan` runs on every plan-cache miss (10 min) and every `PlanCatalogChanged`, including the CAT-5a trial-profile PATCH itself. It cached that incomplete plan, so default and `custom` trial tenants were recomputed onto the paid plan's limits (unlimited on Enterprise), defeating E-6. `RefreshPlan` now takes the **trial profiles only** from the bulk CAT-I2 read when the single read has none. Base limits stay from the fresh single read, because the bulk read may come from Catalog's 60 s `cat:plans` cache. The bulk call has a 2 s timeout, since it can run inside an inbox transaction. A failed or also-empty bulk read keeps the single result and logs it, never fatal. Unit tests. The real fix is Catalog's: `entitlements-handoff-to-catalog-trial-profiles.md` (CAT-1). LLD rev 1.28.

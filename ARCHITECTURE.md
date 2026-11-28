@@ -20,7 +20,7 @@ The service is organised in concentric Clean Architecture layers. Inner layers h
 graph TD
     subgraph cmd["Composition Roots — cmd/ (six binaries, one image)"]
         server["cmd/server\nwire all deps: pgcommon.NewPool + GUCProvider (RLS-6) + BYPASSRLS sysPool\nRUN_MIGRATIONS false (Helm hook owns it)\n4 SQS consumers (billing/tenant/catalog/membership-entitlements-q)\noutbox runner + auditoutbox runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (≤30s) → outbox (30s) → pools\nterminationGracePeriodSeconds=75"]
-        reconciler["cmd/reconciler\n--job=<name> dispatch, 5 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
+        reconciler["cmd/reconciler\n--job=<name> dispatch, 6 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset · catalog-refresh\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
         worker["cmd/worker\nTemporal workflow worker\ncatalog fan-out workflow"]
         migrate_bin["cmd/migrate\nMIGRATION_DATABASE_URL direct, MIGRATE_TIMEOUT=10m\nHelm pre-install/pre-upgrade hook Job"]
         expiry_bin["cmd/expiry\nstandalone addon/override expiry sweep"]

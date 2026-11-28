@@ -66,3 +66,34 @@ func TestF1_DeleteSnapshot_DropsTenantFromRefreshScan(t *testing.T) {
 	require.Len(t, page, 1)
 	assert.Equal(t, tenantB, page[0].TenantID)
 }
+
+// Option A — ListTenantIDsByPlanAfter pages one plan's tenants across tenants
+// on the reconciler's BYPASSRLS pool.
+func TestOptionA_ListTenantIDsByPlanAfter(t *testing.T) {
+	t.Parallel()
+	appPool, _, sysPool, tenantA := setupTestDB(t)
+	tenantB, tenantC := uuid.New(), uuid.New()
+	appRepo := pgadapter.NewSnapshotRepository(appPool)
+	for _, id := range []uuid.UUID{tenantA, tenantB, tenantC} {
+		snap := sampleSnapshot(id, 1)
+		if id == tenantC {
+			snap.Plan = "pro"
+		}
+		_, err := appRepo.Upsert(withTenant(context.Background(), id), snap)
+		require.NoError(t, err)
+	}
+
+	sysRepo := pgadapter.NewSnapshotRepository(sysPool)
+	var seen []uuid.UUID
+	var after uuid.UUID
+	for {
+		page, err := sysRepo.ListTenantIDsByPlanAfter(context.Background(), "starter", after, 1)
+		require.NoError(t, err)
+		if len(page) == 0 {
+			break
+		}
+		seen = append(seen, page...)
+		after = page[len(page)-1]
+	}
+	assert.ElementsMatch(t, []uuid.UUID{tenantA, tenantB}, seen, "only the plan's tenants, all pages")
+}

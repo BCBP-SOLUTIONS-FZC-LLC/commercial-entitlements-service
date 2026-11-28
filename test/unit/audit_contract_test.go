@@ -94,7 +94,7 @@ func TestAuditContract_AddAddon_GrantedEntry(t *testing.T) {
 	require.NoError(t, err)
 	e := requireValidEntry(t, rec, "billing.token_addon.granted")
 	assert.Equal(t, "create", e.Action)
-	assert.Equal(t, "QuotaAddonGranted", e.SourceEventType)
+	assert.Equal(t, "TokenAddonGranted", e.SourceEventType)
 	assert.Equal(t, port.AuditActor{Type: "user", ID: operator.String()}, e.Actor)
 }
 
@@ -112,7 +112,7 @@ func TestAuditContract_RemoveAddon_RevokedEntry(t *testing.T) {
 	}))
 	e := requireValidEntry(t, rec, "billing.token_addon.revoked")
 	assert.Equal(t, "delete", e.Action)
-	assert.Equal(t, "QuotaAddonRevoked", e.SourceEventType)
+	assert.Equal(t, "TokenAddonRevoked", e.SourceEventType)
 	assert.Equal(t, port.AuditActor{Type: "user", ID: operator.String()}, e.Actor)
 }
 
@@ -132,7 +132,7 @@ func TestAuditContract_ExpireAddons_ExpiredEntry(t *testing.T) {
 	require.Equal(t, 1, n)
 	e := requireValidEntry(t, rec, "billing.token_addon.expired")
 	assert.Equal(t, "expire", e.Action)
-	assert.Equal(t, "QuotaAddonExpired", e.SourceEventType)
+	assert.Equal(t, "TokenAddonExpired", e.SourceEventType)
 	assert.Equal(t, port.AuditActor{Type: "service_account", ID: commercialSystemActorID}, e.Actor)
 }
 

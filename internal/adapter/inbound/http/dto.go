@@ -74,6 +74,9 @@ type SetOverrideBody struct {
 	// LLD §17); no binding tag, so a missing reason is not a generic VALIDATION_FAILED.
 	Reason    string     `json:"reason"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// RecordVersion is required (LLD ENT-O1): 0 for a new override, otherwise
+	// the stored record_version. A pointer so that 0 passes binding:"required".
+	RecordVersion *int64 `json:"record_version" binding:"required"`
 }
 
 // RemoveOverrideBody carries the optional reason for a DELETE override.

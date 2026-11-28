@@ -80,6 +80,9 @@ type SetOverrideRequest struct {
 	Reason    string
 	SetBy     uuid.UUID
 	ExpiresAt *time.Time
+	// RecordVersion is the version the caller last read (LLD ENT-O1, §9.1):
+	// 0 for a new override, otherwise the stored record_version.
+	RecordVersion int64
 }
 
 // RemoveOverrideRequest identifies which override to delete.

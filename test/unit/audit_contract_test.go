@@ -168,6 +168,7 @@ func TestAuditContract_SetOverride_NewAndExisting(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc2.SetOverride(context.Background(), port.SetOverrideRequest{
 		TenantID: tenant, LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(90), Reason: "second", SetBy: operator,
+		RecordVersion: 1, // D-030: stored version
 	})
 	require.NoError(t, err)
 	sets := rec2.byType("config.entitlement_override.set")

@@ -118,7 +118,7 @@ func TestOverrideHandler_Set_200(t *testing.T) {
 	tenantID := uuid.New()
 	val := int64(50)
 	h := NewOverrideHandler(&fakeOverrideSvc{setRes: &domain.Override{TenantID: tenantID, Value: &val}})
-	c, w := newHandlerCtx(http.MethodPut, "/", tenantID, map[string]any{"value": 50, "reason": "test"})
+	c, w := newHandlerCtx(http.MethodPut, "/", tenantID, map[string]any{"value": 50, "reason": "test", "record_version": 0})
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Set(c)

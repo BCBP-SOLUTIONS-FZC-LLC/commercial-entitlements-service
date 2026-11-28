@@ -72,7 +72,7 @@ func TestSetOverride_UpdateExistingOverride(t *testing.T) {
 	val2 := int64(200)
 	ov2, err := svc.SetOverride(context.Background(), port.SetOverrideRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit,
-		Value: &val2, Reason: "updated", SetBy: actor,
+		Value: &val2, Reason: "updated", SetBy: actor, RecordVersion: 1, // D-030: stored version
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), ov2.RecordVersion)
@@ -257,7 +257,7 @@ func TestListOverrideHistory_ReturnsHistory(t *testing.T) {
 	})
 	_, _ = svc.SetOverride(context.Background(), port.SetOverrideRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit,
-		Value: i64ptr(10), Reason: "second", SetBy: actor,
+		Value: i64ptr(10), Reason: "second", SetBy: actor, RecordVersion: 1, // D-030: stored version
 	})
 
 	hist, err := svc.ListOverrideHistory(context.Background(), tenantID, domain.LimitKeyTenderLimit)

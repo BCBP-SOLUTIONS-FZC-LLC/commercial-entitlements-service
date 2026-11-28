@@ -69,8 +69,25 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 		return nil, domain.NewError(domain.ErrExpiresAtInPast, "expires_at must be in the future")
 	}
 
-	// Fetch existing to record history delta.
-	existing, _ := s.overrides.Get(ctx, req.TenantID, req.LimitKey)
+	// Fetch existing to record history delta and check the caller's version.
+	existing, err := s.overrides.Get(ctx, req.TenantID, req.LimitKey)
+	if err != nil {
+		if !errors.Is(err, domain.ErrOverrideNotFound) {
+			return nil, fmt.Errorf("get override: %w", err)
+		}
+		existing = nil
+	}
+
+	// LLD ENT-O1 / §9.1 optimistic locking (D-030): 0 for a new override,
+	// otherwise the stored record_version. Checked before any write.
+	var storedVersion int64
+	if existing != nil {
+		storedVersion = existing.RecordVersion
+	}
+	if req.RecordVersion != storedVersion {
+		return nil, domain.NewError(domain.ErrOptimisticLockConflict,
+			fmt.Sprintf("record_version %d does not match current record_version %d", req.RecordVersion, storedVersion))
+	}
 
 	now := time.Now().UTC()
 	ov := &domain.Override{
@@ -119,6 +136,10 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.overrides.Upsert(txCtx, ov); err != nil {
+			// A concurrent write with the same record_version won (repository guard).
+			if errors.Is(err, domain.ErrOptimisticLockConflict) {
+				return domain.NewError(domain.ErrOptimisticLockConflict, "override was changed concurrently; re-read record_version and retry")
+			}
 			return fmt.Errorf("upsert override: %w", err)
 		}
 		if err := s.overrides.InsertHistory(txCtx, hist); err != nil {

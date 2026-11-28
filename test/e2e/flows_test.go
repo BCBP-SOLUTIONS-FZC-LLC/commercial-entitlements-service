@@ -118,8 +118,9 @@ func TestP7Flow006_OverrideRoundTrip(t *testing.T) {
 		path:    opPath("/entitlements/overrides/llm_token_quota_monthly"),
 		headers: operatorHeaders(userID, tenantID),
 		body: map[string]any{
-			"value":  200_000,
-			"reason": "e2e test override",
+			"value":          200_000,
+			"reason":         "e2e test override",
+			"record_version": 0, // D-030: required; 0 = new override
 		},
 	})
 	require.Equal(t, http.StatusOK, code,

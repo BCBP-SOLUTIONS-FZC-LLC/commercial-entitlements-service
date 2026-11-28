@@ -132,8 +132,8 @@ func reasonRequiredErr() error {
 
 func TestOverrideHandler_Set_ReasonMissingOrEmpty_ReasonRequired(t *testing.T) {
 	bodies := map[string]map[string]any{
-		"missing": {"value": 80},
-		"empty":   {"value": 80, "reason": ""},
+		"missing": {"value": 80, "record_version": 0},
+		"empty":   {"value": 80, "reason": "", "record_version": 0},
 	}
 	for name, body := range bodies {
 		t.Run(name, func(t *testing.T) {

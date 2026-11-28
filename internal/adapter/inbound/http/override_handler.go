@@ -91,12 +91,13 @@ func (h *OverrideHandler) Set(c *gin.Context) {
 	}
 
 	o, err := h.overrideSvc.SetOverride(c.Request.Context(), port.SetOverrideRequest{
-		TenantID:  tenantID,
-		LimitKey:  key,
-		Value:     body.Value,
-		Reason:    body.Reason,
-		SetBy:     actorID,
-		ExpiresAt: body.ExpiresAt,
+		TenantID:      tenantID,
+		LimitKey:      key,
+		Value:         body.Value,
+		Reason:        body.Reason,
+		SetBy:         actorID,
+		ExpiresAt:     body.ExpiresAt,
+		RecordVersion: *body.RecordVersion,
 	})
 	if err != nil {
 		HandleError(c, err)

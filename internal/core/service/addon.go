@@ -149,6 +149,13 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 	}
 
 	now := time.Now().UTC()
+	// LLD ENT-O5 `add`: expires_at = now() + 12 months (D-035), the same
+	// AddDate(1, 0, 0) as ApplyBillingPurchase. An explicit expires_at is kept.
+	expiresAt := req.ExpiresAt
+	if expiresAt == nil {
+		e := now.AddDate(1, 0, 0)
+		expiresAt = &e
+	}
 	a := &domain.QuotaAddon{
 		ID:              uuid.New(),
 		TenantID:        req.TenantID,
@@ -158,7 +165,7 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 		GrantedBy:       req.GrantedBy,
 		Reason:          req.Reason,
 		Status:          domain.AddonStatusActive,
-		ExpiresAt:       req.ExpiresAt,
+		ExpiresAt:       expiresAt,
 		RecordVersion:   1,
 		CreatedAt:       now,
 		UpdatedAt:       now,

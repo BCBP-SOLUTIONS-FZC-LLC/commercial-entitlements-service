@@ -11,8 +11,12 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
        → {plan_code, state: "active"|"trial"|...}
   2. CatalogService.GetPlan(ctx, planCode)
        → Valkey GET ent:plan:{planCode}  → hit: use cached
-       → miss → CatalogCacheRepository.GetPlan → hit: use cached, warm Valkey
-       → miss → IAMClient.FetchPlan → store in DB + Valkey
+       → miss → IAMClient.FetchPlan (CAT-I2a)   [plan_catalog_cache is not read here]
+                → no trial_profiles? → IAMClient.FetchAllPlans (CAT-I2, 2 s timeout) and take
+                  only its trial_profiles; all other fields stay from CAT-I2a (fresh)
+                  (Catalog CAT-I2a gap; error or still none → use the single read, log)
+                → store in Valkey (ent:plans:{code}, 10 min); plan_catalog_cache is written
+                  only by cmd/catalog-refresh
   3. Build limits map from plan.BaseLimits()
   4. if state == trial:
        TrialRepository.GetAssignment(ctx, tenantID)

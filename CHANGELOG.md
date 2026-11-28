@@ -6,6 +6,10 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — trial profiles lost on plan refresh (Catalog CAT-I2a gap)
+
+- **Catalog's single-plan read returns no `trial_profiles`.** `iam-catalog-admin` CAT-I2a (`GET /internal/plans/:code`) is served by `FindByCode`, which does not load `plan_trial_profiles`. `CatalogService.RefreshPlan` runs on every plan-cache miss (10 min) and every `PlanCatalogChanged`, including the CAT-5a trial-profile PATCH itself. It cached that incomplete plan, so default and `custom` trial tenants were recomputed onto the paid plan's limits (unlimited on Enterprise), defeating E-6. `RefreshPlan` now takes the **trial profiles only** from the bulk CAT-I2 read when the single read has none. Base limits stay from the fresh single read, because the bulk read may come from Catalog's 60 s `cat:plans` cache. The bulk call has a 2 s timeout, since it can run inside an inbox transaction. A failed or also-empty bulk read keeps the single result and logs it, never fatal. Unit tests. The real fix is Catalog's: `entitlements-handoff-to-catalog-trial-profiles.md` (CAT-1). LLD rev 1.28.
+
 ### Fixed — refunds for unknown tenants without a pack; quota-ceiling TTL docs
 
 - **R-1 Quota ceiling key could expire for a stable tenant.** `quota:tenant:{id}:llm_token_quota_monthly` (TTL 32 days) was set only when a recompute wrote a snapshot, so a tenant with no change for 32 days lost it and the Rate Limit Service had no ceiling. New `Cache.RefreshQuotaCeiling` (`SET NX` + `EXPIRE`: restores a missing key, extends the TTL, never replaces a newer value) is called by a no-op recompute outside a transaction, and monthly by `quota-reset` for every tenant with a snapshot (new `SnapshotRepository.ListLimitsAfter`, paged, reconciler BYPASSRLS pool). It is skipped inside an inbox transaction, where the snapshot may be uncommitted (ENT-RISK-3). Failures are counted and logged, never fatal (CACHE-1).

@@ -6,6 +6,10 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — trial profiles lost on plan refresh (Catalog CAT-I2a gap)
+
+- **Catalog's single-plan read returns no `trial_profiles`.** `iam-catalog-admin` CAT-I2a (`GET /internal/plans/:code`) is served by `FindByCode`, which does not load `plan_trial_profiles`. `CatalogService.RefreshPlan` runs on every plan-cache miss (10 min) and every `PlanCatalogChanged`, including the CAT-5a trial-profile PATCH itself. It cached that incomplete plan, so default and `custom` trial tenants were recomputed onto the paid plan's limits (unlimited on Enterprise), defeating E-6. `RefreshPlan` now takes the **trial profiles only** from the bulk CAT-I2 read when the single read has none. Base limits stay from the fresh single read, because the bulk read may come from Catalog's 60 s `cat:plans` cache. The bulk call has a 2 s timeout, since it can run inside an inbox transaction. A failed or also-empty bulk read keeps the single result and logs it, never fatal. Unit tests. The real fix is Catalog's: `entitlements-handoff-to-catalog-trial-profiles.md` (CAT-1). LLD rev 1.28.
+
 ### Fixed — refunds for unknown tenants without a pack; quota-ceiling TTL docs
 
 - **A refund whose purchase never arrived dead-lettered even when the tenant was gone.** `ApplyBillingRefund` returned `addon not found` and retried forever. When no pack exists, it now asks Core (I-17): on `TENANT_NOT_FOUND` the refund is dropped with a warning and the event acked, because no purchase will come for an offboarded or purged tenant. For a known tenant, or when Core cannot be reached, it keeps retrying (the purchase may be late). Unit tests plus a Postgres test through the real inbox transaction.

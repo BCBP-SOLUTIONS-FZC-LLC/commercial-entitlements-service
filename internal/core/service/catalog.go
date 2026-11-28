@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
@@ -73,6 +74,9 @@ func (s *CatalogService) RefreshPlan(ctx context.Context, planCode string) (*dom
 	if err != nil {
 		return nil, fmt.Errorf("fetch plan %q from IAM: %w", planCode, err)
 	}
+	if len(plan.TrialProfiles) == 0 {
+		plan = s.withTrialProfilesFromBulk(ctx, plan)
+	}
 	// Warm cache (best-effort).
 	if s.cache != nil {
 		if cacheErr := s.cache.SetPlan(ctx, plan); cacheErr != nil {
@@ -103,4 +107,43 @@ func (s *CatalogService) FanoutCatalogRefresh(ctx context.Context, planCode stri
 		return fmt.Errorf("start catalog fanout workflow for plan %q: %w", planCode, err)
 	}
 	return nil
+}
+
+// bulkPlanFallbackTimeout bounds the optional CAT-I2 call made when CAT-I2a
+// lacks trial profiles; a slow Catalog must not hold an inbox transaction for
+// the full IAM client timeout.
+const bulkPlanFallbackTimeout = 2 * time.Second
+
+// withTrialProfilesFromBulk is a safety net for Catalog's CAT-I2a, which (as of
+// iam-catalog-admin 6b5b470) returns a plan without trial_profiles although its
+// contract says it matches a CAT-I2 item. Caching that plan would put every
+// default and custom trial tenant on the paid plan's limits (E-6). Catalog
+// always seeds trial profiles, so an empty map means an incomplete read: take
+// only the trial profiles from the bulk CAT-I2 read. Everything else stays from
+// the single read, which Catalog serves from Postgres; the bulk read may come
+// from Catalog's 60 s cat:plans cache and must not reintroduce stale base
+// limits. The bulk call gets a short timeout (it may run inside an inbox
+// transaction). If it fails or has none, the single-plan result is used and
+// the gap is logged (CACHE-1: never fatal).
+func (s *CatalogService) withTrialProfilesFromBulk(ctx context.Context, single *domain.Plan) *domain.Plan {
+	bulkCtx, cancel := context.WithTimeout(ctx, bulkPlanFallbackTimeout)
+	defer cancel()
+	all, err := s.iamClient.FetchAllPlans(bulkCtx)
+	if err != nil {
+		s.logger().Warn("catalog: plan has no trial_profiles and bulk fallback failed; trial tenants use plan limits",
+			map[string]interface{}{"plan_code": single.Code, "error": err.Error()})
+		return single
+	}
+	for _, p := range all {
+		if p != nil && p.Code == single.Code && len(p.TrialProfiles) > 0 {
+			s.logger().Warn("catalog: CAT-I2a returned no trial_profiles; took them from bulk CAT-I2",
+				map[string]interface{}{"plan_code": single.Code})
+			merged := *single
+			merged.TrialProfiles = p.TrialProfiles
+			return &merged
+		}
+	}
+	s.logger().Warn("catalog: plan has no trial_profiles in single or bulk read; trial tenants use plan limits",
+		map[string]interface{}{"plan_code": single.Code})
+	return single
 }

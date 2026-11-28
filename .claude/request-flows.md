@@ -121,6 +121,8 @@ SQS tenant-entitlements-q → TenantEventConsumer.Handle
         TrialService.PurgeTrialForTenant(ctx, tenantID)  (error logged, not returned)
           RunInTx: DELETE tenant_trial_assignments, DELETE trial_entitlement_overrides
         EffectiveSetService.Recompute(ctx, tenantID, TenantLifecycle)
+          on I-17 TENANT_NOT_FOUND for TenantOffboarded/TenantMembershipsPurged:
+            EffectiveSetService.ForgetTenant (delete snapshot; drop ent:tenant + ceiling) → ack (F1)
       COMMIT
 ```
 
@@ -130,6 +132,7 @@ SQS tenant-entitlements-q → TenantEventConsumer.Handle
 SQS membership-entitlements-q → MembershipConsumer.Handle
   TenantMembershipsPurged → AddonService.ForfeitAddonsAtPurge (in inbox tx; active packs → forfeited,
                             AL-5 billing.token_addon.revoked; error → redelivery) → Recompute(TenantLifecycle)
+                          → on I-17 TENANT_NOT_FOUND: ForgetTenant (delete snapshot, drop cache) → ack (F1)
   TenantStateChanged → (published by O&M via transactional outbox after DB commit — I-17 read is always safe)
     cause TrialReactivated                                  → Recompute(TenantLifecycle)
     cause TenantPlanChanged|TenantSubscriptionCancelled|

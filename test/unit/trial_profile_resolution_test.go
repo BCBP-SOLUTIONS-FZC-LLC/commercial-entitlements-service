@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -227,3 +228,84 @@ func TestTrialProfile_ProfileOnlyChange_WritesNewSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, second.Version, third.Version, "unchanged set stays a no-op (ENT-INV-6)")
 }
+
+// R-1: a no-op recompute (ENT-INV-6) still refreshes the ENT-D13 ceiling key
+// from the committed snapshot, so a stable tenant never loses it to the TTL.
+func TestRecompute_NoOp_RefreshesQuotaCeiling(t *testing.T) {
+	tenantID := uuid.New()
+	plan := trialProfilePlan()
+	iam := &fakeIAMClient{
+		fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
+			return sampleSub(id, "enterprise", "trial"), nil
+		},
+	}
+	catalog := &fakeCatalogSvc{getPlanFn: func(_ context.Context, _ string) (*domain.Plan, error) { return plan, nil }}
+	cache := newFakeCache()
+	svc := newEffectSvc(newSnapshotRepo(), newOverrideRepo(), newAddonRepo(), newTrialRepo(), catalog, iam, cache, newTxRunner())
+
+	first, err := svc.Recompute(context.Background(), tenantID, domain.CauseTrialChange)
+	require.NoError(t, err)
+	key := tenantID.String() + ":" + string(domain.LimitKeyLLMTokenQuotaMonthly)
+	delete(cache.ceilings, key) // simulate the key expiring
+
+	second, err := svc.Recompute(context.Background(), tenantID, domain.CauseTrialChange)
+	require.NoError(t, err)
+	assert.Equal(t, first.Version, second.Version, "no-op: no new snapshot")
+	require.Contains(t, cache.ceilings, key, "ceiling rewritten on the no-op path")
+	assert.Equal(t, tsLLM, *cache.ceilings[key])
+}
+
+// F2/F3: the no-op refresh never replaces an existing ceiling value, and is
+// skipped inside a transaction (ENT-RISK-3).
+func TestRecompute_NoOp_RefreshDoesNotOverwrite_AndSkipsInTx(t *testing.T) {
+	tenantID := uuid.New()
+	plan := trialProfilePlan()
+	iam := &fakeIAMClient{fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
+		return sampleSub(id, "enterprise", "trial"), nil
+	}}
+	catalog := &fakeCatalogSvc{getPlanFn: func(_ context.Context, _ string) (*domain.Plan, error) { return plan, nil }}
+	cache := newFakeCache()
+	svc := newEffectSvc(newSnapshotRepo(), newOverrideRepo(), newAddonRepo(), newTrialRepo(), catalog, iam, cache, newTxRunner())
+	_, err := svc.Recompute(context.Background(), tenantID, domain.CauseTrialChange)
+	require.NoError(t, err)
+
+	key := tenantID.String() + ":" + string(domain.LimitKeyLLMTokenQuotaMonthly)
+	newer := int64(999)
+	cache.ceilings[key] = &newer // a concurrent recompute wrote a newer value
+	_, err = svc.Recompute(context.Background(), tenantID, domain.CauseTrialChange)
+	require.NoError(t, err)
+	assert.Equal(t, newer, *cache.ceilings[key], "refresh never replaces an existing value")
+
+	delete(cache.ceilings, key)
+	before := cache.refreshed
+	txCtx := port.WithTx(context.Background(), markerTx{})
+	_, err = svc.Recompute(txCtx, tenantID, domain.CauseTrialChange)
+	require.NoError(t, err)
+	assert.Equal(t, before, cache.refreshed, "no refresh inside a transaction")
+	assert.NotContains(t, cache.ceilings, key)
+}
+
+// F1: ForgetTenant drops the snapshot and cached state of a gone tenant.
+func TestForgetTenant_DropsSnapshotAndCache(t *testing.T) {
+	tenantID := uuid.New()
+	plan := trialProfilePlan()
+	iam := &fakeIAMClient{fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
+		return sampleSub(id, "enterprise", "trial"), nil
+	}}
+	catalog := &fakeCatalogSvc{getPlanFn: func(_ context.Context, _ string) (*domain.Plan, error) { return plan, nil }}
+	cache := newFakeCache()
+	snaps := newSnapshotRepo()
+	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), catalog, iam, cache, newTxRunner())
+	_, err := svc.Recompute(context.Background(), tenantID, domain.CauseTrialChange)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.ForgetTenant(context.Background(), tenantID))
+	_, err = snaps.GetLatest(context.Background(), tenantID)
+	assert.ErrorIs(t, err, domain.ErrSnapshotNotFound)
+	assert.Nil(t, cache.ceilings[tenantID.String()+":"+string(domain.LimitKeyLLMTokenQuotaMonthly)])
+	assert.NotContains(t, cache.effectiveSets, tenantID)
+}
+
+// markerTx is a non-nil pgcommon.Tx that only marks a context as "inside a
+// transaction"; any method call would panic (none is expected).
+type markerTx struct{ pgcommon.Tx }

@@ -199,6 +199,20 @@ func (c *Cache) SetQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKe
 	return c.rdb.Set(ctx, key, *ceiling, quotaCeilingTTL).Err()
 }
 
+// RefreshQuotaCeiling implements port.Cache (R-1): SET NX restores a missing
+// key; otherwise only the TTL is extended, never the value.
+func (c *Cache) RefreshQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, ceiling *int64) error {
+	if ceiling == nil {
+		return nil
+	}
+	key := quotaCeilingKey(tenantID, limitKey)
+	set, err := c.rdb.SetNX(ctx, key, *ceiling, quotaCeilingTTL).Result()
+	if err != nil || set {
+		return err
+	}
+	return c.rdb.Expire(ctx, key, quotaCeilingTTL).Err()
+}
+
 // ResetUsageCounter resets the per-period usage counter to 0 for a tenant+key+period.
 // Called by the reconciler (jobs/quota_reset.go) at billing period rollover (ENT-D13).
 func (c *Cache) ResetUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error {

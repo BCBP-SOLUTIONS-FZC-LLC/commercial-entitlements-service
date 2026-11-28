@@ -227,6 +227,7 @@ func run() int {
 		Inbox:                  inboxMulti,
 		OutboxRunner:           outboxRunner,
 		Cache:                  cache,
+		Snapshots:              pgadapter.NewSnapshotRepository(pool),
 		Logger:                 log,
 		BatchLimit:             envInt("RECONCILER_BATCH_LIMIT", 500),
 		OutboxRetentionDays:    envInt("OUTBOX_RETENTION_DAYS", 8),

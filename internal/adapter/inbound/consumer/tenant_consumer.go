@@ -20,7 +20,14 @@ type TenantEventConsumer struct {
 	effectSvc port.EffectiveSetService
 	trialSvc  port.TrialService
 	addons    port.AddonForfeiter
+	forget    port.TenantForgetter
 	log       port.Logger
+}
+
+// WithTenantForgetter wires the snapshot drop for tenants Core no longer knows (F1).
+func (c *TenantEventConsumer) WithTenantForgetter(f port.TenantForgetter) *TenantEventConsumer {
+	c.forget = f
+	return c
 }
 
 // WithAddonForfeiter wires the add-on forfeiture run on TenantMembershipsPurged (E-9).
@@ -97,8 +104,10 @@ func (c *TenantEventConsumer) handleOffboard(ctx context.Context, env events.Env
 		}
 	}
 	_, err := c.effectSvc.Recompute(ctx, payload.TenantID, domain.CauseTenantLifecycle)
-	if env.Type == "TenantMembershipsPurged" {
-		return purgeRecomputeResult(c.log, TenantConsumerName, payload.TenantID, err)
+	if env.Type == "TenantMembershipsPurged" || env.Type == "TenantOffboarded" {
+		// I-17 hides offboarded and purged tenants: a TENANT_NOT_FOUND here is
+		// the expected answer, not a failure to retry (F1).
+		return purgeRecomputeResult(ctx, c.forget, c.log, TenantConsumerName, payload.TenantID, err)
 	}
 	return err
 }

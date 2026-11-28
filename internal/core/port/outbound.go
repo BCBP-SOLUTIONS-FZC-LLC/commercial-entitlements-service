@@ -20,6 +20,9 @@ type SnapshotRepository interface {
 	// version is already >= snap.Version (concurrent write won the race).
 	Upsert(ctx context.Context, snap *domain.EntitlementSnapshot) (bool, error)
 	GetLatest(ctx context.Context, tenantID uuid.UUID) (*domain.EntitlementSnapshot, error)
+	// Delete removes the tenant's snapshot (offboarded/purged tenant, F1).
+	// Deleting a missing row is not an error.
+	Delete(ctx context.Context, tenantID uuid.UUID) error
 }
 
 // OverrideRepository persists and retrieves operator overrides.
@@ -150,6 +153,11 @@ type Cache interface {
 
 	// ENT-D13: quota ceiling write for downstream quota enforcer.
 	SetQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, ceiling *int64) error
+	// RefreshQuotaCeiling restores a missing ceiling key with the given value
+	// and extends the TTL of an existing one WITHOUT replacing its value
+	// (R-1): a refresh from an older snapshot must never overwrite a newer
+	// ceiling a concurrent recompute wrote. A nil ceiling (unlimited) is a no-op.
+	RefreshQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, ceiling *int64) error
 	// ENT-D13: usage counter reset at billing period rollover.
 	ResetUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error
 	// DeleteUsageCounters deletes all quota:usage:*:{limitKey}:{period} keys via

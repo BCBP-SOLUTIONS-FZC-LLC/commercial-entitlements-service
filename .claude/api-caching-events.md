@@ -100,7 +100,7 @@ All keys are derived by the functions in `valkey/cache.go`. Use these exact stri
 |------------|-----|---------|---------|
 | `ent:tenant:{tenant_id}` | 5 min | `effectiveSetKey` | Latest effective set (GetEffectiveSet fast path) |
 | `ent:plans:{plan_code}` | 10 min | `planKey` | Plan definition cache (CatalogService read-through) |
-| `quota:tenant:{tenant_id}:{limit_key}` | 32 days | `quotaCeilingKey` | Quota enforcer ceiling; written by Recompute (ENT-D13) |
+| `quota:tenant:{tenant_id}:{limit_key}` | 32 days | `quotaCeilingKey` | Quota enforcer ceiling; set by every Recompute that writes; refreshed (`SET NX` + `EXPIRE`, never overwriting) by no-op recomputes outside a tx and monthly by `quota-reset`; deleted when Core no longer knows the tenant (ENT-D13, R-1, F1) |
 | `quota:usage:{tenant_id}:{limit_key}:{YYYY-MM}` | 32 days | `usageCounterKey` | Per-period usage counter; incremented by quota enforcer; reset by quota-reset reconciler |
 
 **TTL rationale:** `quotaCeilingTTL = 32 * 24 * time.Hour` — slightly longer than a billing month to tolerate clock skew on the first request of a new period (ENT-D13).

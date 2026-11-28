@@ -135,6 +135,13 @@ func (r *fakeSnapshotRepo) Upsert(_ context.Context, snap *domain.EntitlementSna
 	return true, nil
 }
 
+func (r *fakeSnapshotRepo) Delete(_ context.Context, tenantID uuid.UUID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.snaps, tenantID)
+	return nil
+}
+
 func (r *fakeSnapshotRepo) GetLatest(_ context.Context, tenantID uuid.UUID) (*domain.EntitlementSnapshot, error) {
 	if r.getErr != nil {
 		return nil, r.getErr
@@ -762,6 +769,7 @@ func (f *fakeCatalogSvc) ListPlans(ctx context.Context) ([]string, error) {
 // ── fakeCache ──────────────────────────────────────────────────────────────
 
 type fakeCache struct {
+	refreshed     int
 	mu            sync.Mutex
 	effectiveSets map[uuid.UUID]*domain.EffectiveSet
 	plans         map[string]*domain.Plan
@@ -809,6 +817,20 @@ func (c *fakeCache) InvalidateEffectiveSet(_ context.Context, tenantID uuid.UUID
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.effectiveSets, tenantID)
+	return nil
+}
+
+func (c *fakeCache) RefreshQuotaCeiling(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, ceiling *int64) error {
+	if ceiling == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	k := tenantID.String() + ":" + string(limitKey)
+	if _, ok := c.ceilings[k]; !ok {
+		c.ceilings[k] = ceiling
+	}
+	c.refreshed++
 	return nil
 }
 

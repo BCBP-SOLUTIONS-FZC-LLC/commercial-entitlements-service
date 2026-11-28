@@ -478,7 +478,7 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 
 | Operation | Dependency | Adapter package | Posture | On failure |
 |---|---|---|---|---|
-| Recompute step 1 — fetch tenant plan context (every Recompute) | **IAM Org Membership** `GET /api/v1/internal/tenants/:id/plan-context` (I-17) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry |
+| Recompute step 1 — fetch tenant plan context (every Recompute) | **IAM Org Membership** `GET /api/v1/internal/tenants/:id/plan-context` (I-17) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry (except I-17 `tenant_not_found` after a purge: `TenantMembershipsPurged` and Billing add-on events are acked, E-9 / T-1) |
 | Recompute step 2 — fetch plan definition on cache miss | **IAM Org Membership** plan catalog endpoint (via `IAM_CATALOG_BASE_URL`) | `outbound/iamclient/` | fail-closed on cold Postgres cache; falls back to Postgres cache on warm cache | Cold cache + IAM outage → `503`; warm cache → serves from Postgres/Valkey |
 | Catalog fan-out — trigger per-tenant Recompute after `PlanCatalogChanged` | **Temporal** (optional) | `temporal/starter.go` | degraded-open | If `TEMPORAL_HOST_PORT` unset or Temporal unavailable, fan-out is skipped; each tenant recomputes on next read |
 | Audit log entries (override set/remove, drawdown, shortfall resolved) | **Audit Log Service** (AL-5) | `outbound/auditrecorder/` + platform-audit runner | queued (async) | Entries stay in `pending_audit_entries` and deliver after recovery; the request never fails or waits |

@@ -10,8 +10,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -182,7 +184,14 @@ func (c *Client) FetchTenantSubscription(ctx context.Context, tenantID uuid.UUID
 
 	switch resp.StatusCode {
 	case http.StatusNotFound:
-		return nil, domain.ErrTenantNotFound
+		// Only Core's own answer means the tenant is gone (purged or
+		// offboarded, soft-deleted rows are hidden from I-17). A 404 from a
+		// wrong base URL, a renamed route or the mesh must stay retryable:
+		// callers forfeit paid add-on packs on ErrTenantNotFound (T-1, E-9).
+		if isTenantNotFoundProblem(resp) {
+			return nil, domain.ErrTenantNotFound
+		}
+		return nil, fmt.Errorf("iam: fetch subscription for %s: 404 without errorCode %s", tenantID, tenantNotFoundCode)
 	case http.StatusOK:
 	default:
 		return nil, fmt.Errorf("iam: fetch subscription for %s: unexpected status %d", tenantID, resp.StatusCode)
@@ -193,4 +202,20 @@ func (c *Client) FetchTenantSubscription(ctx context.Context, tenantID uuid.UUID
 		return nil, fmt.Errorf("iam: decode subscription response: %w", err)
 	}
 	return &out, nil
+}
+
+// tenantNotFoundCode is iam-org-membership's RFC 9457 errorCode for an
+// unknown tenant on I-17 (domain ErrTenantNotFound, upper-snake).
+const tenantNotFoundCode = "TENANT_NOT_FOUND"
+
+// isTenantNotFoundProblem reports whether a 404 body is Core's
+// application/problem+json with errorCode TENANT_NOT_FOUND.
+func isTenantNotFoundProblem(resp *http.Response) bool {
+	var p struct {
+		ErrorCode string `json:"errorCode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&p); err != nil {
+		return false
+	}
+	return strings.EqualFold(p.ErrorCode, tenantNotFoundCode)
 }

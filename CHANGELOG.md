@@ -6,6 +6,13 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — purged-tenant add-on events; cache TTL docs (open-items hand-off T-1, T-2)
+
+- **T-1 A Billing add-on event for a purged tenant dead-lettered.** `ApplyBillingPurchase` and `ApplyBillingRefund` returned "recompute failed, event will retry" when I-17 no longer knew the tenant, so an event Billing committed before an offboarding or purge (outbox retry, refund) and delivered after it ended in the DLQ. Now, on I-17 `tenant_not_found`, a purchase forfeits **this event's pack** in the same transaction (status `forfeited`, AL-5 `billing.token_addon.revoked`, reason `tenant_purged`; other packs are left to the purge, E-9) and acks with a warning; a refund is recorded and acked. Any other recompute error still retries. Unit tests, plus a Postgres test through the real inbox transaction.
+- **I-17 404s are no longer all `tenant_not_found`.** `iamclient.FetchTenantSubscription` returns `ErrTenantNotFound` only for Core's `application/problem+json` body with `errorCode` `TENANT_NOT_FOUND`. A 404 from a wrong `IAM_ORG_BASE_URL`, a renamed route or the mesh is now a retryable error; with T-1 and E-9 it would otherwise have forfeited paid packs.
+- **T-2** LLD: ENT-I1 cache TTL is 5 min (code), not 60 s. `domain/entitlement.go`: the doc comment now says the `trial` reason applies to `api_requests` only (behaviour unchanged since E-10).
+- LLD rev 1.26.
+
 ### Changed — trial token add-ons (Commercial HLD v0.69 P-5; E-9, E-10)
 
 - **E-10 Trial tenants may buy token add-ons.** `addon_eligibility.llm_tokens` is now eligible in `trial` state unless the effective token quota is unlimited (`unlimited_quota`, P-5d). `api_requests` stays ineligible with `reason: "trial"`, since only token add-ons are allowed during a trial. An expired trial is `suspended`, so it gets `not_active` (P-5f). Billing enforces the cap, owner-only and USD rules. During a trial the combined limit is the trial-profile quota plus the add-on balance, and packs survive conversion; both already held.

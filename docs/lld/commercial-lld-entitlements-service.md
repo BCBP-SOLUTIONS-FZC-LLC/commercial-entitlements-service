@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.25 |
+| Version | 1.26 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.26 | 2026-11-29 | **Commercial open-items hand-off (trial add-ons), T-1 and T-2.** (1) **T-1:** a `TenantQuotaAddOnChanged` for a tenant purged meanwhile (event committed by Billing before the purge, delivered after it) no longer dead-letters. When the recompute after `ApplyBillingPurchase` finds the tenant gone (I-17 404 with `errorCode` `TENANT_NOT_FOUND`; I-17 hides offboarded and purged tenants), **this event's pack** is forfeited in the same inbox transaction (as E-9 would have; other packs are left to the purge) and the event is acked with a warning; `ApplyBillingRefund` records the refund and acks on `tenant_not_found`. Other recompute errors still retry (§7.2). The IAM client now returns `tenant_not_found` only for Core's `TENANT_NOT_FOUND` problem body; any other 404 (wrong base URL, renamed route, mesh) is a retryable error, so it can never trigger a forfeiture. (2) **T-2:** ENT-I1 cache TTL corrected to the code's 5 min (`valkey/cache.go` `effectiveSetTTL`) in §5.3, §5.4, §6, §8.1b, §8.1c, §9.5 and §21 (was "60 s"); the `trial` eligibility reason documented as `api_requests`-only in `domain/entitlement.go`. |
 | 1.25 | 2026-11-28 | **Commercial HLD v0.69 P-5 (trial token add-ons): E-9, E-10.** (1) **E-10:** `computeAddonEligibility` makes `llm_tokens` eligible in `trial` state unless the effective token quota is unlimited (P-5d); `api_requests` stays `reason: "trial"` (only token add-ons in a trial); an expired trial is `suspended` → `not_active` (P-5f). ENT-I1 shape unchanged (§5.4). The combined trial limit (trial profile + add-on balance) and keeping packs at conversion already held (step 5; ENT-D7, ENT-D14). (2) **E-9:** `TenantMembershipsPurged` now forfeits every active pack (new status `forfeited`, migration `000007`; AL-5 `billing.token_addon.revoked`, reason `tenant_purged`) on both `membership-entitlements-q` and `tenant-entitlements-q`; previously nothing forfeited the balance although QA-3/EVT-9 said rows were deleted, which the `ON DELETE RESTRICT` ledgers make impossible. This is the forfeiture of CD-55 (offboarding) and P-5a (trial expired unconverted; Entitlements' reply proposes purge as the trigger). QA-3, EVT-9, §4.2, §4.4, §7.2 updated. |
 | 1.24 | 2026-11-28 | **Trial profile resolution and ENT-O3 audit (Entitlements reply to Commercial HLD v0.68, E-6 / E-8).** (1) **E-6:** `computeEffectiveSet` step 2 now treats a trial tenant with no `tenant_trial_assignments` row as `trial_specific` and applies the Catalog Trial-Specific values; previously such tenants (the default case) received the paid plan's limits, so Enterprise trials were unlimited. `custom` now uses the `trial_specific` entry as its base (Catalog publishes no `custom` entry); `full_plan` keeps the plan row. ENT-I1 returns `trial_profile: "trial_specific"` for default trial tenants. Matches §4.2 TTA and the §5.4 null-semantics table; no schema change. (2) **E-8:** ENT-O3 requires `reason` and writes AL-5 `config.trial_profile.set` in the assignment transaction; §5.4 ENT-O3 rewritten to the implemented request/response. (3) Operator trial routes corrected to `/operator/tenants/:id/entitlements/trial-profile` and `/entitlements/trial-overrides/:key` (§4.7, §5.2, §5.3, §5.4). (4) §4.0/§4.2 `tenant_trial_assignments` DDL aligned with migration `000001` (`plan_code`, `starts_at`, `ends_at`; no `reason` column, no `profile` default); §16 error catalogue: `trial_assignment_not_found` is ENT-O3 GET only. (5) `effectiveSetUnchanged` now also compares `trial_profile`, so a profile-only change writes a snapshot and emits `TenantEntitlementsChanged` (ENT-INV-6). Pending: Audit Log to add `config.trial_profile.set` to its taxonomy. |
 | 1.23 | 2026-11-27 | **Billing hand-off F-3 / F-4 (BL-OQ-20 W-5, W-6).** (0) **ENT-D16:** `total_tokens` is immutable; a fully refunded pack moves to the new status `refunded` (migration `000006`); removability and listings account for refunded quantities from the ledger (§4.2 QA-2, QA-6, QA-7, ENT-O5). (1) **F-3:** Billing add-on refunds are idempotent on `billing_ref` (Billing `refund_id`) through the new append-only ledger `quota_addon_refunds` (migration `000005`, §4.2, §4.4): `ApplyBillingRefund` claims the row (`ON CONFLICT DO NOTHING`) in the same transaction as the pack update, so a DLQ redrive, a visibility-timeout cycle past the `processed_events` prune, or a re-publish under a new envelope ID no longer removes tokens twice. A `refund_id` already recorded for another tenant, or for a different purchase of the same tenant, applies nothing, is counted in `commercial_entitlements_billing_ref_conflict_total{reason="refund_ref_other_tenant"|"refund_ref_other_purchase"}` and acked (§7.2, EVT-3). (2) **F-4:** ENT-D15 records the Commercial TL decision that `TenantEntitlementsChanged{cause: addon_change}` — including from drawdowns — is permitted under S-8 (§16.2). §7.1 `cause` enum aligned with `api/asyncapi.yaml` and the code; a unit test fails if the domain, the schema and this table drift. |
@@ -1217,7 +1218,7 @@ Reachable mesh-internally only (never through ingress Envoy). Identity from mTLS
 
 | # | Method & path | Caller | Purpose | Cached |
 |---|---|---|---|---|
-| ENT-I1 | `GET /api/v1/internal/tenants/:id/entitlements` | Usage & Metering, Workflow Definition (W-3), Workflow Execution (W-4), Tender Service (CD-33), **Billing** (`GET` only; B-P19 eligibility, B-P20 add-on purchase check — reads `limits.llm_token_quota_monthly.value` and `addon_eligibility.llm_tokens`; 1 s timeout, fails closed) | The effective entitlement set — primary read path | yes (Valkey 60 s) |
+| ENT-I1 | `GET /api/v1/internal/tenants/:id/entitlements` | Usage & Metering, Workflow Definition (W-3), Workflow Execution (W-4), Tender Service (CD-33), **Billing** (`GET` only; B-P19 eligibility, B-P20 add-on purchase check — reads `limits.llm_token_quota_monthly.value` and `addon_eligibility.llm_tokens`; 1 s timeout, fails closed) | The effective entitlement set — primary read path | yes (Valkey 5 min) |
 | ENT-I2 | `GET /api/v1/internal/plans` | Mesh services | Cached pass-through of Catalog CAT-I2 | yes (plan_catalog_cache) |
 | ENT-I3 | `POST /api/v1/internal/tenants/:id/quota-addons/drawdowns` | Usage & Metering only (`commercial-usage-metering` SA) | Record period add-on consumption at rollover; idempotent per `(tenant_id, period_start)`; FIFO drawdown (CD-55) | no |
 
@@ -1354,7 +1355,7 @@ Top-level fields: `tenant_id`, `version`, `plan_code`, `state`, `feature_flags`,
 
 | Concern | Contract |
 |---|---|
-| Cache TTL at this service | 60 s (Valkey `ent:tenant:{id}`); Postgres snapshot is the fallback |
+| Cache TTL at this service | 5 min (Valkey `ent:tenant:{id}`, `effectiveSetTTL`); rewritten on every recompute and evicted on mutation, so the TTL is only the staleness bound when an eviction fails; Postgres snapshot is the fallback |
 | Staleness on `TenantEntitlementsChanged` | The event is emitted within 5 s p99 (platform outbox SLO). Callers may treat the event as an invalidation signal and evict their own cache; not mandatory |
 | Caller's recommended local TTL | ≤ 60 s. As built, Workflow keeps each entry for 60 s (±20 %) and serves it stale while a background renewal runs (up to 2× TTL). After a failed renewal the last-known value is served for at most **10 minutes** (configurable via `ENTITLEMENTS_STALE_TTL`). Commercial accepts this bound; Workflow adjusts the setting if a different value is agreed. |
 | Fail-closed rule | A caller that has **never** received a limit for this tenant, or holds an entry older than its stated freshness bound, **must** refuse the gated operation with its own `503`, never default to an unlimited or Starter value (CD-30). **Queue-grant exception (W-4):** when Workflow Execution cannot reach ENT-I1 it falls back to the queue in its local registry — a dedicated queue isolates performance and grants no additional capacity, so this fallback grants nothing extra (confirmed 2026-11-22) |
@@ -1367,7 +1368,7 @@ Top-level fields: `tenant_id`, `version`, `plan_code`, `state`, `feature_flags`,
 | `404` | `tenant_not_found` | No snapshot and I-17 returns `404` (tenant unknown to Core) |
 | `503` | `upstream_unavailable` | Cannot reach Core I-17 and no snapshot exists; callers **must** refuse the gated operation with their own `503` |
 
-**Cache path.** Reads from Valkey `ent:tenant:{tenant_id}` (60 s TTL). On miss reads `entitlement_snapshots`. On a first-ever request (no Valkey, no Postgres snapshot) triggers a synchronous compute (call I-17 + read plan_catalog_cache) before responding.
+**Cache path.** Reads from Valkey `ent:tenant:{tenant_id}` (5 min TTL). On miss reads `entitlement_snapshots`. On a first-ever request (no Valkey, no Postgres snapshot) triggers a synchronous compute (call I-17 + read plan_catalog_cache) before responding.
 
 #### ENT-I2 — `GET /api/v1/internal/plans`
 
@@ -1669,7 +1670,7 @@ Moves a shortfall above tolerance to `under_review` or `resolves` it under the E
 
 | Key pattern | TTL | Content | Eviction |
 |---|---|---|---|
-| `ent:tenant:{tenant_id}` | 60 s | Serialised `EffectiveSetResponse` (ENT-I1 shape) | On override mutation, trial profile change, add-on mutation (post-commit); on `TenantEntitlementsChanged` outbox enqueue |
+| `ent:tenant:{tenant_id}` | 5 min | Serialised `EffectiveSetResponse` (ENT-I1 shape) | On override mutation, trial profile change, add-on mutation (post-commit); on `TenantEntitlementsChanged` outbox enqueue |
 | `ent:plans` | 600 s | Serialised `PlansResponse` (ENT-I2 shape) | On `PlanCatalogChanged` event receipt |
 | `quota:tenant:{tenant_id}:llm_token_quota_monthly` | 90 s | Effective quota ceiling integer (base + add-on balance) for atomic INCR enforcement by Rate Limit Service (ENT-D13) | Written on every recompute; evicted on `TenantMembershipsPurged` |
 | `quota:usage:{tenant_id}:llm_token_quota_monthly:{period}` | End of period + 60 s | Running usage counter; atomically incremented by Rate Limit Service per request (ENT-D13) | Reset to `0` by this service at period rollover (drawdown recompute); evicted on `TenantMembershipsPurged` |
@@ -1687,7 +1688,7 @@ Valkey GET ent:tenant:{id}
     │ MISS
     ▼
 Postgres SELECT entitlement_snapshots WHERE tenant_id = ?
-    │ HIT ──────── SET Valkey (60 s) ──────────► return snapshot
+    │ HIT ──────── SET Valkey (5 min) ─────────► return snapshot
     │ MISS (first-ever request)
     ▼
 Call Core I-17 + read plan_catalog_cache
@@ -1698,7 +1699,7 @@ Compute effective set → upsert snapshot → SET Valkey → return response
 
 ### 6.3 Cache consistency guarantees
 
-- **Override mutation (ENT-O1/O2/O3/O4/O5):** Valkey eviction runs post-commit (best-effort). If eviction fails, the TTL (60 s) is the staleness bound. The `version` field in the response allows callers to detect staleness.
+- **Override mutation (ENT-O1/O2/O3/O4/O5):** Valkey eviction runs post-commit (best-effort). If eviction fails, the TTL (5 min) is the staleness bound. The `version` field in the response allows callers to detect staleness.
 - **Event-driven recompute:** Consumer processes event → recomputes → upserts snapshot → evicts Valkey key. All within the consumer's message processing before SQS `ack`.
 - **Cold start:** If Valkey is unavailable, the service falls back to Postgres snapshot directly. If both are unavailable and no snapshot exists, the service returns `503`.
 - **Enforcement ceiling key (ENT-D13):** Written on every recompute alongside the snapshot eviction — same code path, same post-commit step. If the write fails, the 90 s TTL bounds staleness; the Rate Limit Service reads a slightly stale ceiling at worst. This is safe — the ceiling only decreases when add-ons are drawn or packs expire, so a stale ceiling is briefly over-permissive, never under-permissive.
@@ -1796,7 +1797,7 @@ Each queue has a DLQ (`<queue>-dlq`, `maxReceiveCount: 5`). SNS filter policies 
 | `billing-entitlements-q` | `TenantPlanChanged` | Decode `{tenant_id, plan, previous_plan, direction?, effective_at, billing_ref, billing_subscription_id?}` (Billing `tenant_plan_changed.json`); re-read I-17, recompute (cause `billing_event`), emit `TenantEntitlementsChanged`. Core applies the same event on `billing-orgm-q`, unordered with this queue, so this read may see the old plan — Core's `TenantStateChanged` relay settles it (row below, B-3). A payload that does not decode is dead-lettered (B-5) |
 | `billing-entitlements-q` | `TenantSubscriptionCancelled` | Decode `{tenant_id, cancelled_at, reason}`; recompute; state → `read_only` or `suspended` per §8.2. Same ordering note as above |
 | `billing-entitlements-q` | `TenantReactivated` (source=billing) | Decode `{tenant_id, source, reactivated_at, previous_status?}`; recompute; state → `active`. Same ordering note as above |
-| `billing-entitlements-q` | `TenantQuotaAddOnChanged` | Dispatches on `reason` enum (`purchase` \| `refund`): **purchase** — inserts `quota_addons` row, idempotent on `billing_ref`, expiry = `purchased_at` + 12 months; a `billing_ref` already held by **another tenant's** pack grants nothing, is counted in `commercial_entitlements_billing_ref_conflict_total` (alert `CommercialEntitlementsBillingRefConflict`) and acked (B-8); **refund** — reduces unused tokens of `purchase_ref` pack only, never below zero; idempotent on `billing_ref` (Billing `refund_id`) via `quota_addon_refunds`, claimed in the same transaction as the pack update — a replay changes nothing; a `refund_id` recorded for another tenant (`reason="refund_ref_other_tenant"`) or for a different purchase of the same tenant (`reason="refund_ref_other_purchase"`) applies nothing, is counted in `commercial_entitlements_billing_ref_conflict_total` and acked (F-3); `processOnce` only dedups redeliveries within the `processed_events` TTL; both paths recompute `llm_token_quota_monthly` and emit `TenantEntitlementsChanged` if the effective set changes |
+| `billing-entitlements-q` | `TenantQuotaAddOnChanged` | Dispatches on `reason` enum (`purchase` \| `refund`): **purchase** — inserts `quota_addons` row, idempotent on `billing_ref`, expiry = `purchased_at` + 12 months; a `billing_ref` already held by **another tenant's** pack grants nothing, is counted in `commercial_entitlements_billing_ref_conflict_total` (alert `CommercialEntitlementsBillingRefConflict`) and acked (B-8); **refund** — reduces unused tokens of `purchase_ref` pack only, never below zero; idempotent on `billing_ref` (Billing `refund_id`) via `quota_addon_refunds`, claimed in the same transaction as the pack update — a replay changes nothing; a `refund_id` recorded for another tenant (`reason="refund_ref_other_tenant"`) or for a different purchase of the same tenant (`reason="refund_ref_other_purchase"`) applies nothing, is counted in `commercial_entitlements_billing_ref_conflict_total` and acked (F-3); `processOnce` only dedups redeliveries within the `processed_events` TTL; both paths recompute `llm_token_quota_monthly` and emit `TenantEntitlementsChanged` if the effective set changes. **Purged tenant (T-1):** when the recompute finds the tenant gone (I-17 404 with `errorCode` `TENANT_NOT_FOUND` only), a purchase forfeits this event's pack in the same transaction (status `forfeited`, AL-5 `billing.token_addon.revoked`, reason `tenant_purged`, as at purge, E-9) and the event is acked with a warning; a refund is recorded in the ledger and acked. Any other recompute error still retries |
 | `tenant-entitlements-q` | `TenantIdentityProvisioned` | Recompute; provisions the initial entitlement snapshot after a new tenant realm is created |
 | `tenant-entitlements-q` | `TenantSubscriptionUpdated` | Recompute; re-read I-17 on any plan or state update that doesn't yet have a dedicated event (forward-compat) |
 | `tenant-entitlements-q` | `TenantConverted` | In one transaction: delete `tenant_trial_assignments` **and** `trial_entitlement_overrides`, keep `entitlement_overrides`, write one AL-5 entry per deleted trial override (`config.override.removed`, reason `trial_conversion`), recompute with the paid plan and emit `TenantEntitlementsChanged` (ENT-D7, ENT-INV-7) |
@@ -1904,7 +1905,7 @@ sequenceDiagram
     Valkey-->>Ent: MISS
     Ent->>DB: SELECT entitlement_snapshots WHERE tenant_id = ?
     DB-->>Ent: snapshot row
-    Ent->>Valkey: SET ent:tenant:{id} EX 60
+    Ent->>Valkey: SET ent:tenant:{id} EX 300
     Ent-->>Caller: 200 EffectiveSetResponse (p99 < 20 ms)
 ```
 
@@ -1931,7 +1932,7 @@ sequenceDiagram
     Ent->>DB: SELECT quota_addons WHERE tenant_id = ? AND status = 'active'
     Note over Ent: Merge → EffectiveSet
     Ent->>DB: UPSERT entitlement_snapshots
-    Ent->>Valkey: SET ent:tenant:{id} EX 60
+    Ent->>Valkey: SET ent:tenant:{id} EX 300
     Ent-->>Caller: 200 EffectiveSetResponse (p99 < 200 ms)
 ```
 
@@ -2058,7 +2059,7 @@ sequenceDiagram
 | Non-positive `delta` on purchase event | Logged at `WARN` and silently acked (guard against bad Billing data; not financial loss). |
 | `billing_ref` already exists for the **same** tenant | Idempotent replay — existing addon returned, no insert, no error. |
 | `billing_ref` already claimed by a **different** tenant | `ErrBillingRefAlreadyClaimed` (insert uses `ON CONFLICT DO NOTHING`, so the inbox tx is not aborted) — logged at `ERROR`, counted in `commercial_entitlements_billing_ref_conflict_total{event_type,reason}`, alerted by `CommercialEntitlementsBillingRefConflict`, acked (not retried; nothing granted) (B-8). A same-tenant race on the same `billing_ref` is treated as a replay. |
-| Recompute fails after grant/refund commit | Returns `fmt.Errorf("... event will retry: %w", err)` → NACK → retry. Grant insert is idempotent via `billing_ref`; retries are safe. |
+| Recompute fails after grant/refund commit | Returns `fmt.Errorf("... event will retry: %w", err)` → NACK → retry. Grant insert is idempotent via `billing_ref`; retries are safe. **Exception — purged tenant (T-1):** if the recompute after a purchase finds the tenant gone (I-17 404 with `errorCode` `TENANT_NOT_FOUND` only), the new pack is forfeited in the same inbox transaction (status `forfeited`, AL-5 `billing.token_addon.revoked`, reason `tenant_purged`) and the event is acked with a WARN; a refund on `tenant_not_found` keeps its `quota_addon_refunds` claim and is acked. |
 | Refund arrives before its purchase | `ErrAddonNotFound` from `GetByBillingRef` → error → NACK → retry (queues are not strictly ordered). |
 
 ### 8.5 Entitlement state derivation from subscription status
@@ -2247,7 +2248,7 @@ Override mutation paths use `RunInTxWithRetryOpts` with up to 3 retries on `40P0
 Valkey is a **performance cache only**. If `go-redis` returns a connection error:
 - Reads fall through to Postgres snapshot.
 - Post-commit eviction failures are logged as warnings but do not fail the request.
-- TTL-based expiry (60 s) is the staleness bound when eviction is unavailable.
+- TTL-based expiry (5 min) is the staleness bound when eviction is unavailable.
 
 ### 9.6 Outbox delivery failure
 
@@ -2975,7 +2976,7 @@ Expected p99 latency targets:
 | Postgres snapshot hit (Valkey miss) | < 20 ms |
 | Full compute (I-17 + CAT-I2 + merge) | < 200 ms |
 
-Valkey hit rate is expected to be > 95% under normal load given the 60 s TTL and typical request patterns.
+Valkey hit rate is expected to be > 95% under normal load given the 5 min TTL and typical request patterns.
 
 ### 21.2 Write path (ENT-O1)
 

@@ -230,8 +230,8 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 	// Build computed EffectiveSet.
 	// Merge plan-baseline feature flags with per-tenant operator overrides from
 	// iam-org-membership (O-4 PATCH /operator/tenants/:id/feature-flags, returned
-	// on I-17 plan-context as feature_flags[]). Plan flags are the foundation;
-	// tenant-delta flags are unioned on top (GAP-B fix).
+	// on I-17 plan-context as the feature_flags override-delta object). Plan
+	// flags are the foundation; tenant keys override per key (D-039).
 	computedAt := time.Now().UTC()
 	es := &domain.EffectiveSet{
 		TenantID:         tenantID,
@@ -423,28 +423,26 @@ func stringSlicesEqual(a, b []string) bool {
 	return true
 }
 
-// mergeFeatureFlags unions planFlags (plan baseline) with tenantFlags
-// (per-tenant operator delta from iam-org-membership I-17 feature_flags[]).
-// The result is deduped and sorted for stable comparison in effectiveSetUnchanged.
-func mergeFeatureFlags(planFlags, tenantFlags []string) []string {
-	if len(tenantFlags) == 0 {
-		out := make([]string, len(planFlags))
-		copy(out, planFlags)
-		sort.Strings(out)
-		return out
-	}
-	seen := make(map[string]struct{}, len(planFlags)+len(tenantFlags))
-	merged := make([]string, 0, len(planFlags)+len(tenantFlags))
+// mergeFeatureFlags applies Core's effective-flag rule (iam-org-membership
+// authz_service.go, PLAN-6 / T-9): the plan's enabled flags first, then the
+// tenant's override delta from I-17 wins per key (false removes a plan flag).
+// A key is enabled when its value is bool true or any other non-nil value. The
+// result is sorted (and so de-duplicated) for effectiveSetUnchanged (D-039).
+func mergeFeatureFlags(planFlags []string, tenantFlags map[string]any) []string {
+	effective := make(map[string]any, len(planFlags)+len(tenantFlags))
 	for _, f := range planFlags {
-		if _, ok := seen[f]; !ok {
-			seen[f] = struct{}{}
-			merged = append(merged, f)
-		}
+		effective[f] = true
 	}
-	for _, f := range tenantFlags {
-		if _, ok := seen[f]; !ok {
-			seen[f] = struct{}{}
-			merged = append(merged, f)
+	for k, v := range tenantFlags {
+		effective[k] = v
+	}
+	merged := make([]string, 0, len(effective))
+	for k, v := range effective {
+		switch b, ok := v.(bool); {
+		case ok && b:
+			merged = append(merged, k)
+		case !ok && v != nil:
+			merged = append(merged, k)
 		}
 	}
 	sort.Strings(merged)

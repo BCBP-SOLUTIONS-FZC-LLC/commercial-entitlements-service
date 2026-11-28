@@ -172,6 +172,22 @@ func TestFetchTenantSubscription_WithTrialEndsAt_DecodesOptionalFields(t *testin
 	require.NotNil(t, got.TrialEndsAt)
 }
 
+// D-039: Core's real I-17 body — feature_flags is the override-delta object
+// (iam-org-membership internal_handler.go:737-745; LLD O-4 sample :1565).
+func TestFetchTenantSubscription_CoreFeatureFlagsObject_Decodes(t *testing.T) {
+	tenantID := uuid.New()
+	body := `{"tenant_id":"` + tenantID.String() + `","plan":"enterprise","status":"active","licensed_seats":25,` +
+		`"feature_flags":{"sso_enabled":true,"custom_branding":"logo","ai_drafting":false},` +
+		`"residency_mode":"standard","record_version":5}`
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	got, err := c.FetchTenantSubscription(context.Background(), tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"sso_enabled": true, "custom_branding": "logo", "ai_drafting": false}, any(got.FeatureFlags))
+}
+
 func TestFetchTenantSubscription_404_ReturnsErrTenantNotFound(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)

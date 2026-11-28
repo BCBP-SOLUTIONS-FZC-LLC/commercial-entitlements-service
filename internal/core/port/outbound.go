@@ -124,12 +124,14 @@ type IAMClient interface {
 // table, managed via ENT-O3). TrialRepository.GetAssignment reads it
 // directly — there is no need to fetch it from org-membership.
 type TenantSubscription struct {
-	TenantID      uuid.UUID  `json:"tenant_id"`
-	PlanCode      string     `json:"plan"`
-	State         string     `json:"status"`
-	FeatureFlags  []string   `json:"feature_flags,omitempty"`
-	TrialEndsAt   *time.Time `json:"trial_ends_at,omitempty"`
-	RecordVersion int64      `json:"record_version"`
+	TenantID uuid.UUID `json:"tenant_id"`
+	PlanCode string    `json:"plan"`
+	State    string    `json:"status"`
+	// FeatureFlags is Core's per-tenant override delta (T-9): flag name → value,
+	// a JSON object (D-039). Missing, null or {} = no overrides.
+	FeatureFlags  map[string]any `json:"feature_flags,omitempty"`
+	TrialEndsAt   *time.Time     `json:"trial_ends_at,omitempty"`
+	RecordVersion int64          `json:"record_version"`
 }
 
 // TemporalStarter triggers Temporal workflows for async fanout.

@@ -2381,7 +2381,7 @@ Log levels: `ERROR` for unexpected failures, `WARN` for handled degradation (Val
 | `commercial_entitlements_consumer_lag_seconds` | Histogram | `queue` | SQS message age at processing |
 | `commercial_entitlements_upstream_errors_total` | Counter | `upstream` (i17/cat_i2/al5) | Upstream call failures |
 | `commercial_entitlements_billing_ref_conflict_total` | Counter | `event_type`, `reason` (`purchase`, `refund_ref_other_tenant`, `refund_ref_other_purchase`) |
-| `commercial_entitlements_quota_ceiling_writes_total` | Counter | `op` (set/refresh/delete), `outcome` (ok/retried/failed) | ENT-D13 ceiling writes (ENT-D13d) | Billing add-on events whose `billing_ref` is already held by another tenant — a purchase's pack (B-8) or a refund's `refund_id` (F-3); nothing changed, event acked |
+| `commercial_entitlements_quota_ceiling_writes_total` | Counter | `kind` (set/refresh/delete), `outcome` (ok/retried/failed) | ENT-D13 ceiling writes (ENT-D13d) | Billing add-on events whose `billing_ref` is already held by another tenant — a purchase's pack (B-8) or a refund's `refund_id` (F-3); nothing changed, event acked |
 
 ### 11.3 Alerts (PrometheusRule)
 

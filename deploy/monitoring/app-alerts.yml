@@ -198,7 +198,7 @@ groups:
 
       - alert: CommercialEntitlementsQuotaCeilingWriteFailing
         expr: |
-          sum by (domain, service, environment, op) (
+          sum by (domain, service, environment, kind) (
             increase(commercial_entitlements_quota_ceiling_writes_total{outcome="failed"}[10m])
           ) > 0
         for: 0m
@@ -206,7 +206,7 @@ groups:
           severity: critical
           team: platform
         annotations:
-          summary: "ENT-D13 token ceiling write failing ({{ $labels.op }})"
+          summary: "ENT-D13 token ceiling write failing ({{ $labels.kind }})"
           description: >
             A tenant's Gateway token ceiling could not be written after 3 attempts
             (ENT-D13d). Entitlements is its only writer (UM-OQ-1); a stale ceiling

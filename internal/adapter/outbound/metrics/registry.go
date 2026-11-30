@@ -269,10 +269,10 @@ func register() {
 	QuotaCeilingWritesTotal = must(gincommon.NewCounterVec(nil,
 		"commercial_entitlements_quota_ceiling_writes_total",
 		"Writes of the ENT-D13 Gateway token ceiling (quota:tenant:{id}:llm_token_quota_monthly) "+
-			"by op (set|refresh|delete) and outcome (ok|retried|failed). The ceiling is the value the "+
+			"by kind (set|refresh|delete) and outcome (ok|retried|failed). The ceiling is the value the "+
 			"Rate Limit Service enforces and a missing key is refused (fail-closed), so any "+
 			"outcome=failed drives the EntitlementsQuotaCeilingWriteFailing alert (ENT-D13d).",
-		"op", "outcome"))
+		"kind", "outcome"))
 
 	RLSViolationsTotal = must(gincommon.NewCounterVec(nil,
 		"commercial_entitlements_rls_violations_total",

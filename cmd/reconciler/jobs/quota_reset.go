@@ -7,7 +7,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
 )
 
 // QuotaReset deletes stale per-period usage counters in Valkey at billing
@@ -92,7 +91,7 @@ func rewriteQuotaCeilings(ctx context.Context, jctx *Context, res *Result, now t
 				res.Skipped++
 				continue
 			}
-			val, ok, err := service.ComputeTokenCeiling(ctx, jctx.Ceiling, sn.TenantID, sn.Limits, now)
+			val, ok, err := tokenCeiling(ctx, jctx.Ceiling, sn.TenantID, sn.Limits, now)
 			if !ok {
 				res.Skipped++
 				continue
@@ -120,4 +119,20 @@ func rewriteQuotaCeilings(ctx context.Context, jctx *Context, res *Result, now t
 		}
 	}
 	jctx.Logger.Info("quota-reset: ceilings rewritten", "written", written, "failed", failed)
+}
+
+// tokenCeiling uses c when wired; without it the ceiling is V alone, as a
+// zero service.CeilingSources would compute.
+func tokenCeiling(ctx context.Context, c CeilingComputer, tenantID uuid.UUID, limits map[domain.LimitKey]domain.LimitValue, now time.Time) (*int64, bool, error) {
+	if c != nil {
+		return c.TokenCeiling(ctx, tenantID, limits, now)
+	}
+	lv, ok := limits[domain.LimitKeyLLMTokenQuotaMonthly]
+	if !ok {
+		return nil, false, nil
+	}
+	if lv.IsUnlimited() {
+		return nil, true, nil
+	}
+	return domain.TokenCeiling(lv, 0), true, nil
 }

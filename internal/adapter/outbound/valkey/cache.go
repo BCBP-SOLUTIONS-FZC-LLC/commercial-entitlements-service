@@ -239,7 +239,7 @@ func (c *Cache) DeleteQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limi
 }
 
 // writeCeiling runs one ceiling write with ENT-D13d's in-request retries and
-// records commercial_entitlements_quota_ceiling_writes_total{op,outcome}:
+// records commercial_entitlements_quota_ceiling_writes_total{kind,outcome}:
 // ok (first attempt), retried (a later attempt) or failed (all attempts).
 func (c *Cache) writeCeiling(ctx context.Context, op string, write func() error) error {
 	var err error

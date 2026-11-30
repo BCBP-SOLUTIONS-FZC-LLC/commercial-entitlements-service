@@ -151,9 +151,9 @@ func IncBillingRefConflict(eventType, reason string) {
 
 // IncQuotaCeilingWrite counts one ENT-D13 token ceiling write (ENT-D13d).
 // op is set | refresh | delete; outcome is ok | retried | failed.
-func IncQuotaCeilingWrite(op, outcome string) {
+func IncQuotaCeilingWrite(kind, outcome string) {
 	if QuotaCeilingWritesTotal != nil {
-		QuotaCeilingWritesTotal.WithLabelValues(op, outcome).Inc()
+		QuotaCeilingWritesTotal.WithLabelValues(kind, outcome).Inc()
 	}
 }
 

@@ -73,6 +73,13 @@ func (src CeilingSources) coveredThisSegment(ctx context.Context, tenantID uuid.
 	return sum, nil
 }
 
+// TokenCeiling is ComputeTokenCeiling with these sources. It lets callers
+// outside core/service (the reconciler's quota-reset job) depend on a small
+// interface rather than on this package.
+func (src CeilingSources) TokenCeiling(ctx context.Context, tenantID uuid.UUID, limits map[domain.LimitKey]domain.LimitValue, now time.Time) (*int64, bool, error) {
+	return ComputeTokenCeiling(ctx, src, tenantID, limits, now)
+}
+
 // WithCeilingSources wires what the ENT-D13a ceiling adds back (Sc). Without
 // it the ceiling is V alone (the pre-UM-OQ-1 behaviour).
 func (s *EffectiveSetService) WithCeilingSources(src CeilingSources) *EffectiveSetService {

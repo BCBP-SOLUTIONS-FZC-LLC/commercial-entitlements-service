@@ -364,7 +364,7 @@ func computeChangedKeys(newLimits map[domain.LimitKey]domain.LimitValue, prev *d
 		}
 		return keys
 	}
-	var changed []string
+	changed := make([]string, 0)
 	seen := make(map[domain.LimitKey]struct{}, len(newLimits))
 	for k, v := range newLimits {
 		seen[k] = struct{}{}

@@ -505,7 +505,7 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 | **In-mesh services** | ENT-I2 `GET /internal/tenants/:id/plans/current` | Read the tenant's current plan definition from cache |
 | **Operator tooling** | ENT-O1..O7 (overrides, trial profile, addons, shortfalls) | Lifecycle management of overrides, addon packs, trial profiles, shortfall resolution |
 | **Billing Service** (mTLS principal `cluster.local/ns/billing/sa/commercial-billing`) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Add-on eligibility and purchase checks (`addon_eligibility.llm_tokens`, `limits.llm_token_quota_monthly`). Add-on grants arrive as `TenantQuotaAddOnChanged` events, not HTTP |
-| **AI team Retrieval and Generation API** (mTLS principal `cluster.local/ns/tender-app/sa/llm-retrieval-generation`; Helm `readCallers`, C-1; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `feature_flags` (`dedicated_workflow_queue`) when a run starts. Workflow Definition (W-3) and Execution (W-4) have `readCallers` entries, off until Workflow confirms |
+| **AI team Retrieval and Generation API** (mTLS principal `cluster.local/ns/tender-app/sa/llm-retrieval-generation`; Helm `readCallers`, C-1; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `feature_flags` (`dedicated_workflow_queue`) when a run starts. Workflow Definition (W-3, `workflow-app/workflow-definition-service`) and the Execution API (W-4, `workflow-app/workflow-execution-service-api`) are admitted the same way |
 
 ### 3. Async event dependencies
 

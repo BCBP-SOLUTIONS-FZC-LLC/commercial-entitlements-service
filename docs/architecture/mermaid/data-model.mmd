@@ -39,6 +39,8 @@ erDiagram
         int  quantity
         text billing_ref
         timestamptz expires_at "ENT-INV-4"
+        timestamptz expiry_deferred_since "ENT-D8, 000009"
+        int  expiry_attempts "ENT-D8, 000009"
         int  record_version
         timestamptz created_at
         timestamptz updated_at

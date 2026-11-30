@@ -69,6 +69,10 @@ type AddonService struct {
 	// stays free of adapter imports.
 	onDrawdown  func(key domain.LimitKey, hadShortfall bool)
 	onShortfall func(key domain.LimitKey, status domain.ShortfallStatus)
+
+	// settler asks Usage & Metering to settle a pack before it expires (UM-I2,
+	// ENT-D8). Nil: packs expire without settlement (pre-ENT-D8 behaviour).
+	settler port.AddonSettler
 }
 
 // Ensure AddonService implements port.AddonService at compile time.
@@ -105,6 +109,14 @@ func (s *AddonService) WithRefundRepository(r port.RefundRepository) *AddonServi
 // cmd/server/main.go after reading the five SHORTFALL_* env vars (LLD §12).
 func (s *AddonService) WithShortfallConfig(cfg ShortfallConfig) *AddonService {
 	s.sfCfg = cfg
+	return s
+}
+
+// WithSettler enables ENT-D8 deferred expiry: a due pack is settled through
+// Usage & Metering (UM-I2) before it is expired, and deferred if that fails.
+// Wired only when FEATURE_ADDON_EXPIRY_SETTLEMENT is true.
+func (s *AddonService) WithSettler(st port.AddonSettler) *AddonService {
+	s.settler = st
 	return s
 }
 
@@ -536,51 +548,212 @@ func (s *AddonService) GetShortfall(ctx context.Context, id uuid.UUID) (*domain.
 	return s.shortfalls.GetByID(ctx, id)
 }
 
-// ExpireAddons marks addon packs as expired and triggers recompute.
+// ExpireAddons expires due add-on packs and returns how many were expired.
+// See ExpireDueAddons; kept for the port.AddonService callers (Temporal).
 func (s *AddonService) ExpireAddons(ctx context.Context) (int, error) {
+	res, err := s.ExpireDueAddons(ctx)
+	return res.Expired, err
+}
+
+// ExpireDueAddons expires every active pack whose expires_at has passed,
+// oldest first, with ENT-D8 deferral (LLD §8.8, UM-OQ-5):
+//
+//  1. With a settler wired (FEATURE_ADDON_EXPIRY_SETTLEMENT), ask Usage &
+//     Metering to settle the pack's consumption first (UM-I2). It records the
+//     settlement through ENT-I3, which draws the pack down.
+//  2. If that fails, the pack stays active: the deferral is recorded
+//     (expiry_deferred_since on the first failure, expiry_attempts + 1) and
+//     the next run retries. The tenant keeps the pack's tokens meanwhile.
+//     After settlerBreakerThreshold consecutive failures Usage & Metering is
+//     treated as down for the rest of the run: the remaining packs are
+//     deferred without calling it, so one hanging dependency cannot use up the
+//     run's deadline and leave packs neither deferred nor expired.
+//  3. Otherwise the pack is re-read (the drawdown changed it), expired with
+//     its remaining balance forfeited, audited (billing.token_addon.expired,
+//     with the deferral history), and the tenant is recomputed. A version
+//     conflict (a concurrent drawdown) re-reads and retries in the same run,
+//     so the settlement just made is the one the expiry follows.
+//
+// Without a settler a due pack is expired directly, as before ENT-D8.
+func (s *AddonService) ExpireDueAddons(ctx context.Context) (domain.AddonExpiryResult, error) {
+	var res domain.AddonExpiryResult
 	now := time.Now().UTC()
-	expired, err := s.addons.ListExpired(ctx, now)
+	due, err := s.addons.ListExpired(ctx, now)
 	if err != nil {
-		return 0, fmt.Errorf("list expired addons: %w", err)
+		return res, fmt.Errorf("list expired addons: %w", err)
 	}
-	count := 0
-	for i := range expired {
-		a := &expired[i]
-		forfeited := a.RemainingTokens
-		a.Status = domain.AddonStatusExpired
-		a.RemainingTokens = 0
-		a.RecordVersion++
-		a.UpdatedAt = now
-		txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
-			if err := s.addons.Update(txCtx, a); err != nil {
-				return err
+	res.Due = len(due)
+	consecutiveSettleErrs := 0
+	for i := range due {
+		a := &due[i]
+		var settled *int64
+		if s.settler != nil && a.ExpiresAt != nil {
+			var settleErr error
+			if consecutiveSettleErrs >= settlerBreakerThreshold || ctx.Err() != nil {
+				settleErr = errSettlerSkipped
+			} else {
+				var n int64
+				n, settleErr = s.settler.SettleBeforeExpiry(ctx, a.TenantID, a.ID, *a.ExpiresAt, now)
+				settled = &n
 			}
-			recordAudit(txCtx, s.log, port.AuditEntry{
-				TenantID:   &a.TenantID,
-				EntryType:  "billing.token_addon.expired",
-				Actor:      port.AuditActor{Type: "system", ID: "commercial-entitlements"},
-				Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-				OccurredAt: now,
-				Metadata: map[string]any{
-					"limit_key":        string(a.LimitKey),
-					"forfeited_tokens": forfeited,
-				},
-				IdempotencyKey: addonAuditKey(a.ID, a.RecordVersion, a.UpdatedAt),
-			})
-			return nil
-		})
-		if txErr != nil {
-			s.logger().Warn("expire addon failed",
-				map[string]interface{}{"addon_id": a.ID, "tenant_id": a.TenantID, "error": txErr.Error()})
+			if settleErr != nil {
+				consecutiveSettleErrs++
+				s.countExpiry(&res, s.deferExpiry(ctx, a, now, settleErr))
+				continue
+			}
+			consecutiveSettleErrs = 0
+		}
+		s.countExpiry(&res, s.expireDue(ctx, a, now, settled))
+	}
+	return res, nil
+}
+
+// settlerBreakerThreshold is how many consecutive UM-I2 failures end the
+// run's settlement attempts (ENT-D8); the remaining packs are deferred.
+const settlerBreakerThreshold = 3
+
+// errSettlerSkipped is the deferral cause for packs not sent to Usage &
+// Metering after the breaker opened or the run's deadline passed.
+var errSettlerSkipped = errors.New("usage & metering not called: earlier settlements in this run failed or the run's deadline passed")
+
+// expiryOutcome is what happened to one due pack.
+type expiryOutcome int
+
+const (
+	outcomeExpired expiryOutcome = iota
+	outcomeExpiredRecomputeFailed
+	outcomeDeferred
+	outcomeSkipped
+	outcomeFailed
+)
+
+func (s *AddonService) countExpiry(res *domain.AddonExpiryResult, o expiryOutcome) {
+	switch o {
+	case outcomeExpired:
+		res.Expired++
+	case outcomeExpiredRecomputeFailed:
+		res.Expired++
+		res.RecomputeFailed++
+	case outcomeDeferred:
+		res.Deferred++
+	case outcomeSkipped:
+		res.Skipped++
+	case outcomeFailed:
+		res.Failed++
+	}
+}
+
+// expireAttempts bounds the re-read + expire retries after a version
+// conflict (a concurrent ENT-I3 drawdown or refund).
+const expireAttempts = 3
+
+// expireDue expires one due pack. After a settlement (settled != nil) it
+// re-reads the pack first, because UM-I2's ENT-I3 drawdown changed it; a
+// version conflict re-reads and retries.
+func (s *AddonService) expireDue(ctx context.Context, a *domain.QuotaAddon, now time.Time, settled *int64) expiryOutcome {
+	reread := settled != nil
+	for attempt := 1; ; attempt++ {
+		if reread {
+			fresh, err := s.addons.GetByID(ctx, a.ID)
+			if err != nil {
+				s.logger().Warn("addon expiry: re-read failed",
+					map[string]interface{}{"addon_id": a.ID, "tenant_id": a.TenantID, "error": err.Error()})
+				return outcomeFailed
+			}
+			if fresh.Status != domain.AddonStatusActive {
+				// Consumed by the settlement, or expired, revoked or forfeited
+				// meanwhile: nothing left to expire.
+				return outcomeSkipped
+			}
+			a = fresh
+		}
+		err := s.expireAddon(ctx, a, now, settled)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, domain.ErrOptimisticLockConflict) && attempt < expireAttempts {
+			reread = true
 			continue
 		}
-		if _, err := s.effectSvc.Recompute(ctx, a.TenantID, domain.CauseAddonChange); err != nil {
-			s.logger().Warn("expire addon recompute failed",
-				map[string]interface{}{"tenant_id": a.TenantID, "error": err.Error()})
-		}
-		count++
+		s.logger().Warn("expire addon failed",
+			map[string]interface{}{"addon_id": a.ID, "tenant_id": a.TenantID, "attempt": attempt, "error": err.Error()})
+		return outcomeFailed
 	}
-	return count, nil
+	if _, err := s.effectSvc.Recompute(ctx, a.TenantID, domain.CauseAddonChange); err != nil {
+		s.logger().Warn("expire addon recompute failed",
+			map[string]interface{}{"tenant_id": a.TenantID, "error": err.Error()})
+		return outcomeExpiredRecomputeFailed
+	}
+	return outcomeExpired
+}
+
+// expireAddon marks the pack expired, forfeits its remaining balance, clears
+// the deferral and writes billing.token_addon.expired, in one transaction.
+func (s *AddonService) expireAddon(ctx context.Context, a *domain.QuotaAddon, now time.Time, settled *int64) error {
+	forfeited := a.RemainingTokens
+	deferredSince, attempts := a.ExpiryDeferredSince, a.ExpiryAttempts
+	a.Status = domain.AddonStatusExpired
+	a.RemainingTokens = 0
+	a.ExpiryDeferredSince = nil
+	a.ExpiryAttempts = 0
+	a.RecordVersion++
+	a.UpdatedAt = now
+	return s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
+		if err := s.addons.Update(txCtx, a); err != nil {
+			return err
+		}
+		meta := map[string]any{
+			"limit_key":        string(a.LimitKey),
+			"forfeited_tokens": forfeited,
+		}
+		if a.ExpiresAt != nil {
+			meta["expires_at"] = a.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		if settled != nil {
+			meta["tokens_settled"] = *settled
+		}
+		// ENT-D8: Audit Log has no billing.token_addon.expiry_deferred type
+		// yet (AL-5 answers 422), so the deferral is recorded on the expiry.
+		if deferredSince != nil {
+			meta["expiry_deferred_since"] = deferredSince.UTC().Format(time.RFC3339)
+			meta["expiry_attempts"] = attempts
+		}
+		recordAudit(txCtx, s.log, port.AuditEntry{
+			TenantID:       &a.TenantID,
+			EntryType:      "billing.token_addon.expired",
+			Actor:          port.AuditActor{Type: "system", ID: "commercial-entitlements"},
+			Target:         &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+			OccurredAt:     now,
+			Metadata:       meta,
+			IdempotencyKey: addonAuditKey(a.ID, a.RecordVersion, a.UpdatedAt),
+		})
+		return nil
+	})
+}
+
+// deferExpiryTimeout bounds the deferral write, which runs detached from the
+// run's context so it is recorded even after the run's deadline has passed.
+const deferExpiryTimeout = 10 * time.Second
+
+// deferExpiry records a failed settlement for a due pack (ENT-D8 step 3). A
+// pack that is no longer active is reported as skipped.
+func (s *AddonService) deferExpiry(ctx context.Context, a *domain.QuotaAddon, now time.Time, cause error) expiryOutcome {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deferExpiryTimeout)
+	defer cancel()
+	first, attempts, err := s.addons.RecordExpiryDeferral(wctx, a.ID, a.TenantID, now)
+	if errors.Is(err, domain.ErrAddonNotFound) {
+		return outcomeSkipped
+	}
+	if err != nil {
+		s.logger().Warn("addon expiry: settlement failed and deferral not recorded",
+			map[string]interface{}{"addon_id": a.ID, "tenant_id": a.TenantID,
+				"settle_error": cause.Error(), "error": err.Error()})
+		return outcomeFailed
+	}
+	s.logger().Warn("addon expiry deferred: Usage & Metering could not settle the pack",
+		map[string]interface{}{"addon_id": a.ID, "tenant_id": a.TenantID, "expires_at": a.ExpiresAt,
+			"first_deferral": first, "attempts": attempts, "error": cause.Error()})
+	return outcomeDeferred
 }
 
 // ForfeitAddonsAtPurge forfeits every active pack of a purged tenant (E-9).

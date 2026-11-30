@@ -6,7 +6,7 @@ To render locally, open any `.mmd` file in a Mermaid-aware IDE (VS Code + Mermai
 
 | File | Diagram | Related section |
 |------|---------|----------------|
-| [`layer-model.mmd`](mermaid/layer-model.mmd) | Clean Architecture layer graph — the six binaries (`cmd/server`, `cmd/reconciler`, `cmd/worker`, `cmd/migrate`, `cmd/expiry`, `cmd/catalog-refresh`), inbound adapters (`http`, `sqspipeline`, `consumer`), outbound adapters (`postgres`, `valkey`, `eventbus`, `iamclient`, `metrics`, `auditrecorder`), core | LLD §3 |
+| [`layer-model.mmd`](mermaid/layer-model.mmd) | Clean Architecture layer graph — the six binaries (`cmd/server`, `cmd/reconciler`, `cmd/worker`, `cmd/migrate`, `cmd/expiry`, `cmd/catalog-refresh`), inbound adapters (`http`, `sqspipeline`, `consumer`), outbound adapters (`postgres`, `valkey`, `eventbus`, `iamclient`, `usagemetering`, `metrics`, `auditrecorder`), core | LLD §3 |
 | [`package-dependencies.mmd`](mermaid/package-dependencies.mmd) | Go import graph (mirrors `.go-arch-lint.yml`; inbound → core → outbound; adapters never import each other) | `.go-arch-lint.yml` |
 | [`request-flow.mmd`](mermaid/request-flow.mmd) | Full HTTP request lifecycle — recompute hot path: `HTTP handler → EntitlementsService → EntitlementRepository → Postgres`; cache read/write via `ValkeyCache` | LLD §8, CLAUDE.md request-flows.md |
 | [`write-flow.mmd`](mermaid/write-flow.mmd) | Transactional write + validated ordered outbox enqueue (`EnqueueOrdered` under advisory lock) → `outbox runner` → SNS topic (GlueCodec) | LLD §7.3 |

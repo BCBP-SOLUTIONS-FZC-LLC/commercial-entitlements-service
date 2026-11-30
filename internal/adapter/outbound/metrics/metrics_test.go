@@ -3,9 +3,11 @@ package metrics
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -48,6 +50,18 @@ func testRegisterAll(reg *prometheus.Registry) {
 	AddonExpireTotal = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "commercial_entitlements_addon_expire_total",
 		Help: "Addon packs swept by the reconciler addon-expiry job.",
+	})
+	AddonExpiryDeferralsTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "commercial_entitlements_addon_expiry_deferrals_total",
+		Help: "Deferred add-on pack expiries (ENT-D8).",
+	})
+	AddonExpiryDeferredPacks = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "commercial_entitlements_addon_expiry_deferred_packs",
+		Help: "Add-on packs whose expiry is deferred (ENT-D8).",
+	})
+	AddonExpiryDeferredMaxAgeSecs = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "commercial_entitlements_addon_expiry_deferred_max_age_seconds",
+		Help: "Age of the oldest deferred add-on pack expiry (ENT-D8).",
 	})
 	DrawdownTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "commercial_entitlements_drawdown_total",
@@ -94,6 +108,7 @@ func testRegisterAll(reg *prometheus.Registry) {
 		RecomputeTotal, RecomputeDuration,
 		OverrideSetTotal, OverrideRemoveTotal, OverrideExpireTotal,
 		AddonGrantTotal, AddonRemoveTotal, AddonExpireTotal,
+		AddonExpiryDeferralsTotal, AddonExpiryDeferredPacks, AddonExpiryDeferredMaxAgeSecs,
 		DrawdownTotal, ShortfallRaisedTotal, ShortfallResolveTotal,
 		CacheHitTotal, CacheMissTotal,
 		TrialAssignmentTotal,
@@ -338,4 +353,36 @@ func TestAllRemainingInc_Registered(t *testing.T) {
 	assert.NotPanics(t, func() { IncConsumedEventRejected("billing-entitlements-q", "TenantPlanChanged", "schema_violation") })
 	assert.NotPanics(t, func() { IncConsumedEventRejected("catalog-entitlements-q", "unknown", "schema_violation") })
 	assert.NotPanics(t, func() { IncRLSViolation("cross_tenant_access") })
+}
+
+// ENT-D8: deferral counter and gauges, registered and nil.
+func TestAddonExpiryDeferralMetrics(t *testing.T) {
+	ensureRegistered(t)
+	AddAddonExpiryDeferrals(2)
+	AddAddonExpiryDeferrals(0)
+	SetAddonExpiryDeferred(3, 90*time.Minute)
+	assert.Equal(t, float64(3), metricValue(t, AddonExpiryDeferredPacks))
+	assert.Equal(t, float64(5400), metricValue(t, AddonExpiryDeferredMaxAgeSecs))
+	assert.GreaterOrEqual(t, metricValue(t, AddonExpiryDeferralsTotal), float64(2))
+
+	c, p, a := AddonExpiryDeferralsTotal, AddonExpiryDeferredPacks, AddonExpiryDeferredMaxAgeSecs
+	AddonExpiryDeferralsTotal, AddonExpiryDeferredPacks, AddonExpiryDeferredMaxAgeSecs = nil, nil, nil
+	t.Cleanup(func() { AddonExpiryDeferralsTotal, AddonExpiryDeferredPacks, AddonExpiryDeferredMaxAgeSecs = c, p, a })
+	assert.NotPanics(t, func() {
+		AddAddonExpiryDeferrals(1)
+		SetAddonExpiryDeferred(1, time.Second)
+	})
+}
+
+// metricValue reads a counter or gauge's current value.
+func metricValue(t *testing.T, m prometheus.Metric) float64 {
+	t.Helper()
+	var out dto.Metric
+	if err := m.Write(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Gauge != nil {
+		return out.Gauge.GetValue()
+	}
+	return out.Counter.GetValue()
 }

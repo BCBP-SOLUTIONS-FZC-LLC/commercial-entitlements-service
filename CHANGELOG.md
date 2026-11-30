@@ -12,7 +12,7 @@ This service has never been deployed to any environment — there is no released
 - **D-035 operator add-on packs expire after 12 months.** `POST …/entitlements/addons` without `expires_at` sets `expires_at = created_at + 12 months` (LLD ENT-O5 `add`); an explicit `expires_at` is kept. Existing rows are not backfilled.
 - **D-031 1 MiB request body limit on operator routes.** POST/PUT/PATCH bodies under `/api/v1/operator` over 1 MiB (`1 << 20`, the IAM siblings' value) are rejected with `413 PAYLOAD_TOO_LARGE` before the service runs.
 
-### Fixed — QA findings (D-002 to D-041, 2026-11-28 to 2026-11-30)
+### Fixed — QA findings (D-002 to D-043, 2026-11-28 to 2026-11-30)
 
 - **D-002 Valkey address.** A bare `host:port` such as `redis:6379` is no longer parsed as a `redis://` URL (which fell back to localhost); only `redis://` / `rediss://` prefixes are treated as URLs.
 - **D-012 error codes.** Mapped domain errors return their LLD §17 snake_case code in `errorCode`; an empty or missing `reason` on operator writes is `400 reason_required` from the service instead of a generic binding error.
@@ -22,12 +22,14 @@ This service has never been deployed to any environment — there is no released
 - **D-013 tenant database identity.** Tenant, internal and operator tenant routes put the path tenant and caller identity on the request context, so RLS (`app.tenant_id`) is set for every transaction.
 - **D-029 / D-032 / D-033.** `api_rate_limit_rps` with `value: null` is `400 rps_cannot_be_unlimited` on overrides and trial overrides; deleting a trial override that does not exist is `404`.
 - **D-034 / D-038.** Add-on list and remove work under PgBouncer (the refund-sum array argument is sent as `uuid[]` text); the cause of every unexpected `500` is logged server-side.
-- **D-036 / D-037 audit entries.** Add-on grant, revoke and expiry and override set, remove and expiry each write an AL-5 entry in the business transaction, with valid actors (`user` operator, `service_account` commercial-system), actions and source event types (`TokenAddonGranted|Revoked|Expired`, `EntitlementOverrideSet|Removed|Expired`); long reasons are truncated in audit metadata only.
+- **D-036 / D-037 audit entries.** Add-on grant, revoke and expiry and override set, remove and expiry each write an AL-5 entry in the business transaction (the expiry entries only since D-042: the reconciler's expiry jobs wrote none before), with valid actors (`user` operator, `service_account` commercial-system), actions and source event types (`TokenAddonGranted|Revoked|Expired`, `EntitlementOverrideSet|Removed|Expired`); long reasons are truncated in audit metadata only.
 - **D-027 calls to Core and Catalog.** I-17 and CAT-I2 calls send `x-user-id` / `x-tenant-roles: commercial-system` and `x-tenant-id` (the tenant for I-17, the nil UUID for CAT-I2); `FetchPlan` reads the bulk `GET /api/v1/internal/plans` (Catalog has no single-plan route); Core's I-17 `404` with `errorCode` `TENANT_NOT_FOUND` maps to `tenant_not_found`; any other `404` and other upstream failures map to `upstream_unavailable`; a missing plan code maps to `plan_not_found`.
 - **D-039 Core `feature_flags`.** The I-17 `feature_flags` override-delta object is decoded and merged as Core does (plan flags first, tenant keys win per key; `false` removes a flag, `true` or any other non-null value sets it). Missing, `null` or `{}` means no overrides; the effective set stays a sorted list.
 - **D-025 `IAM_ORG_BASE_URL`.** Added to `docker-compose.yml`, `.env-example` and Helm `values.yaml`.
 - **D-040 PgBouncer `jsonb` parameters.** `jsonb` parameters are sent as strings so snapshot and plan cache writes work under PgBouncer.
 - **D-041 empty `changed_keys`.** `changed_keys` is an empty array, not null, when only state, trial profile or feature flags change; previously such recomputes failed with 500 and rolled back.
+- **D-042 expiry audit entries.** The reconciler's `override-expiry` and `addon-expiry` jobs write the `config.entitlement_override.expired` and `billing.token_addon.expired` AL-5 entries in the expiry transaction, built by the same functions as `OverrideService.ExpireOverrides` and `AddonService.ExpireAddons`; the reconciler now wires the audit recorder. Before, the jobs (the expiry path Helm schedules) wrote no entry.
+- **D-043 snapshot `DELETE` grant.** Migration `000008_grant_snapshot_delete` grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app`, so gone-tenant cleanup (`ForgetTenant`, F1) works on the server; before, `TenantOffboarded` and `TenantMembershipsPurged` for a tenant Core no longer knows failed with `42501`, were retried and dead-lettered.
 
 ### Fixed — plan changes now reach tenants without Temporal (option A, ENT-RISK-4)
 

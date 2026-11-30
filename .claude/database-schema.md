@@ -112,6 +112,7 @@ Current migrations in `internal/adapter/outbound/postgres/migrations/`:
 - **`000005_quota_addon_refunds`** — append-only refund ledger keyed by Billing `refund_id` (F-3); system of record for refunded amounts.
 - **`000006_quota_addon_status_refunded`** — adds `refunded` to `quota_addon_status` (ENT-D16).
 - **`000007_quota_addon_status_forfeited`** — adds `forfeited` to `quota_addon_status` (E-9): active packs are forfeited, not deleted, on `TenantMembershipsPurged` (drawdown/refund ledgers reference them `ON DELETE RESTRICT`).
+- **`000008_grant_snapshot_delete`** — grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app` (D-043): the server's gone-tenant cleanup (`ForgetTenant`, F1) deletes snapshots on the app pool.
 
 `postgres.MigrateSchema` runs `outbox.ApplySchema` then `auditoutbox.ApplySchema` **then** domain migrations (MIG-2). Runs once per release via the Helm pre-install/pre-upgrade hook Job (`cmd/migrate`); server runs at startup only when `RUN_MIGRATIONS` is unset or true.
 
@@ -127,7 +128,7 @@ Uses `MIGRATION_DATABASE_URL` (direct Postgres, **bypasses PgBouncer** — CONFI
 2. `ENABLE ROW LEVEL SECURITY; FORCE ROW LEVEL SECURITY;` for tenant-scoped tables.
 3. `CREATE POLICY tenant_isolation ON <table> USING (tenant_id = current_setting('app.tenant_id', true)::UUID);`
 4. `REVOKE ALL ON <table> FROM PUBLIC;`
-5. `GRANT SELECT, INSERT, UPDATE ON <table> TO commercial_entitlements_app;` (add DELETE if reconciler sweeps it).
+5. `GRANT SELECT, INSERT, UPDATE ON <table> TO commercial_entitlements_app;` (add DELETE if the server deletes rows on the app pool, e.g. `ForgetTenant` on `entitlement_snapshots`, D-043). The reconciler needs no grant: its system pool (`SYSTEM_DATABASE_URL`) is `commercial_entitlements_migrator`, the table owner and the only BYPASSRLS role (MIG-3).
 6. `CREATE TRIGGER touch_<table> BEFORE UPDATE ON <table> FOR EACH ROW EXECUTE FUNCTION touch_row();` for tables with `record_version`.
 
 ## Concurrency Invariants (CONC-1..3)

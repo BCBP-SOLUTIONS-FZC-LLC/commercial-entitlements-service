@@ -793,6 +793,7 @@ type fakeCache struct {
 	// ENT-D13c/e: ceiling deletes (gone tenants only) and counter deletes.
 	ceilingDeletes int
 	counterDeletes []string
+	deleteCountErr error
 
 	getEffSetFn     func(ctx context.Context, tenantID uuid.UUID) (*domain.EffectiveSet, error)
 	setEffSetErr    error
@@ -870,6 +871,9 @@ func (c *fakeCache) DeleteQuotaCeiling(_ context.Context, tenantID uuid.UUID, li
 }
 
 func (c *fakeCache) DeleteUsageCounter(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error {
+	if c.deleteCountErr != nil {
+		return c.deleteCountErr
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.counterDeletes = append(c.counterDeletes, tenantID.String()+":"+string(limitKey)+":"+period)

@@ -201,6 +201,56 @@ func TestCeiling_ConversionResetNeedsRepository(t *testing.T) {
 	assert.Error(t, svc.ResetConversionCounter(context.Background(), uuid.New(), ceilingNow))
 }
 
+// ENT-D13e: a failed reset record fails the event before Valkey is touched.
+func TestCeiling_ConversionResetRecordErrorTouchesNothing(t *testing.T) {
+	cache, resets := newFakeCache(), newCounterResetRepo()
+	resets.err = errors.New("db down")
+	svc := ceilingSvc(cache, newSnapshotRepo(), newDrawdownRepo(), resets, nil)
+
+	assert.Error(t, svc.ResetConversionCounter(context.Background(), uuid.New(), ceilingNow))
+	assert.Empty(t, cache.counterDeletes)
+}
+
+// ENT-D13e: with no snapshot yet the counter is deleted and no ceiling is
+// written; the recompute that follows conversion writes it.
+func TestCeiling_ConversionResetNoSnapshotDeletesCounterOnly(t *testing.T) {
+	tenantID := uuid.New()
+	cache := newFakeCache()
+	svc := ceilingSvc(cache, newSnapshotRepo(), newDrawdownRepo(), newCounterResetRepo(), nil)
+
+	require.NoError(t, svc.ResetConversionCounter(context.Background(), tenantID, ceilingNow))
+	assert.Len(t, cache.counterDeletes, 1)
+	_, written := ceilingOf(cache, tenantID)
+	assert.False(t, written)
+}
+
+// ENT-D13e: a snapshot read error fails the event before the counter is
+// deleted, so the redelivery never deletes it twice.
+func TestCeiling_ConversionResetSnapshotErrorKeepsCounter(t *testing.T) {
+	cache, snaps := newFakeCache(), newSnapshotRepo()
+	snaps.getErr = errors.New("db down")
+	svc := ceilingSvc(cache, snaps, newDrawdownRepo(), newCounterResetRepo(), nil)
+
+	assert.Error(t, svc.ResetConversionCounter(context.Background(), uuid.New(), ceilingNow))
+	assert.Empty(t, cache.counterDeletes)
+}
+
+// ENT-D13e: a failed counter delete fails the event and leaves the ceiling
+// as it was (it must not drop the trial part while the counter still has it).
+func TestCeiling_ConversionResetDeleteErrorKeepsCeiling(t *testing.T) {
+	tenantID := uuid.New()
+	cache, draws := newFakeCache(), newDrawdownRepo()
+	addDrawdown(t, draws, tenantID, 300_000, domain.MonthStart(ceilingNow))
+	svc := ceilingSvc(cache, newSnapshotRepo(), draws, newCounterResetRepo(), nil)
+	_, err := svc.Recompute(context.Background(), tenantID, domain.CausePlanChange)
+	require.NoError(t, err)
+
+	cache.deleteCountErr = errors.New("valkey down")
+	assert.Error(t, svc.ResetConversionCounter(context.Background(), tenantID, ceilingNow.Add(-time.Hour)))
+	v, _ := ceilingOf(cache, tenantID)
+	assert.Equal(t, int64(1_300_000), *v)
+}
+
 func TestCeilingSegment(t *testing.T) {
 	from, to := domain.CeilingSegment(ceilingNow, nil)
 	assert.Equal(t, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), from)

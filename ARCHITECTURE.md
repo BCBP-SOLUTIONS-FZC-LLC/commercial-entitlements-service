@@ -136,7 +136,7 @@ graph LR
 3. Inside `RunInTx`: read `entitlement_snapshots` (with `record_version` for CONC-1), load plan from `plan_catalog_cache` (fall back to `IAMCatalogClient` on miss), apply active overrides + addons + trial profile.
 4. If computed set differs from stored (ENT-INV-6): `UpsertSnapshot` (WHERE `record_version = current`, ENT-INV-1) + `Publisher.EnqueueOrdered(tx, TenantEntitlementsChanged, orderingKey=tenantID)` (EVT-10, advisory lock).
 5. COMMIT — snapshot + outbox row atomic. Invalidate `ent:tenant:{id}` in Valkey.
-6. Outbox runner polls every 500ms → `GlueCodec.Encode` → `sns:Publish(commercial-entitlements-events)`.
+6. Outbox runner polls every 500ms → `GlueCodec.Encode` → `sns:Publish(entitlement-events)`.
 
 ---
 
@@ -195,7 +195,7 @@ Optimistic locking (`record_version` in `WHERE`, `ErrOptimisticLockConflict` on 
 
 | Event | Topic | Registry |
 |---|---|---|
-| `TenantEntitlementsChanged` | `commercial-entitlements-events` | `commercial-entitlements-events` |
+| `TenantEntitlementsChanged` | `entitlement-events` | `commercial-entitlements-events` |
 
 **Consumed:**
 

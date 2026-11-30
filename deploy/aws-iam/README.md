@@ -31,7 +31,7 @@ KMS key, and does **not** touch S3.
 
 | Sid | AWS service | Actions | Purpose |
 |---|---|---|---|
-| `PublishEntitlementsEvents` | SNS | `Publish`, `GetTopicAttributes` | Publishes `TenantEntitlementsChanged` events to the `commercial-entitlements-events` SNS topic |
+| `PublishEntitlementsEvents` | SNS | `Publish`, `GetTopicAttributes` | Publishes `TenantEntitlementsChanged` events to the `entitlement-events` SNS topic |
 | `ConsumeInboundQueues` | SQS | `ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes`, `GetQueueUrl`, `ChangeMessageVisibility`, `SendMessage` | Three SQS consumers (`billing-entl-q`, `membership-entl-q`, `catalog-entl-q`) and their DLQs. `SendMessage` is for DLQ forwarding by platform-events |
 | `GlueSchemaRegistryReadOnly` | Glue | `GetRegistry`, `GetSchema`, `GetSchemaVersion`, `GetSchemaByDefinition`, `ListSchemas`, `QuerySchemaVersionMetadata` | The Glue codec pre-fetches schema version IDs on startup and validates every published envelope against `commercial-entitlements-events` |
 | `CloudWatchMetrics` | CloudWatch | `PutMetricData` (scoped to `BCBP/CommercialEntitlements`) | Optional metric mirroring from the outbox runner goroutines |

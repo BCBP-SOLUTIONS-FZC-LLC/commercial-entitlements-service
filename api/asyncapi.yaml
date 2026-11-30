@@ -40,7 +40,7 @@ servers:
 
 channels:
   tenantEntitlements:
-    address: "arn:aws:sns:{region}:{account}:iam-entitlements-events"
+    address: "arn:aws:sns:{region}:{account}:entitlement-events"
     description: "SNS topic for all entitlement change events."
     bindings:
       sns:

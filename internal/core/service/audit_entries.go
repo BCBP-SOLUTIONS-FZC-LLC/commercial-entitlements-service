@@ -101,6 +101,33 @@ func recordAudit(ctx context.Context, log port.Logger, area string, entry port.A
 	}
 }
 
+// trialConversionAuditEntry is the AL-5 entry of one trial override deleted by
+// TenantConverted (LLD §7.2, D-044). The LLD names the type
+// config.override.removed, which is not in Audit Log's frozen taxonomy; the
+// taxonomy's config.entitlement_override.removed is used (as for expiry), with
+// the target type and metadata scope marking it as a trial override. The key
+// is seeded from the TenantConverted event id, so a redelivery cannot add a
+// second entry (pending_audit_entries ON CONFLICT (id) DO NOTHING).
+func trialConversionAuditEntry(ov *domain.TrialEntitlementOverride, eventID string, now time.Time) port.AuditEntry {
+	seed := fmt.Sprintf("trial_entitlement_overrides:converted:%s:%s:%s", ov.TenantID, ov.LimitKey, eventID)
+	return port.AuditEntry{
+		TenantID:        &ov.TenantID,
+		EntryType:       "config.entitlement_override.removed",
+		Action:          "delete",
+		SourceEventType: "TenantConverted",
+		Actor:           commercialSystemAuditActor(),
+		Target:          &port.AuditTarget{Type: "trial_entitlement_override", ID: string(ov.LimitKey)},
+		OccurredAt:      now,
+		Metadata: map[string]any{
+			"limit_key": string(ov.LimitKey),
+			"old_value": auditValue(ov.Value),
+			"scope":     "trial",
+			"reason":    "trial_conversion",
+		},
+		IdempotencyKey: uuid.NewSHA1(uuid.NameSpaceDNS, []byte(seed)).String(),
+	}
+}
+
 // OverrideExpiredAuditEntry is the AL-5 entry of an expired override (D-037).
 // Audit Log's taxonomy name is config.entitlement_override.expired (the LLD,
 // line 2172, says config.override.expired). OverrideService.ExpireOverrides

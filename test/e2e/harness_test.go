@@ -318,8 +318,8 @@ func (c *e2eFakeCache) Close() error                                            
 
 type e2eFakeTemporalStarter struct{}
 
-func (f *e2eFakeTemporalStarter) StartCatalogFanout(_ context.Context, _ string) error { return nil }
-func (f *e2eFakeTemporalStarter) StartExpiryFanout(_ context.Context) error            { return nil }
+func (f *e2eFakeTemporalStarter) StartCatalogFanout(_ context.Context, _, _ string) error { return nil }
+func (f *e2eFakeTemporalStarter) StartExpiryFanout(_ context.Context, _ time.Time) error  { return nil }
 
 // helper: format path with tenant ID.
 func tenantPath(tenantID uuid.UUID, suffix string) string {

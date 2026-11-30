@@ -74,7 +74,9 @@ func TestTenantConsumer_TenantConverted_PurgesTrialAndRecomputes(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"tenant_id": tenantID.String()})
 	env := events.Envelope[json.RawMessage]{ID: "t5", Type: "TenantConverted", Payload: raw}
 	require.NoError(t, c.Handle(context.Background(), env))
-	assert.Len(t, trial.purgeCalls, 1)
+	// D-044: conversion purges through the audited path, keyed on the event id.
+	assert.Equal(t, []convertCall{{tenantID: tenantID, eventID: "t5"}}, trial.convertCalls)
+	assert.Empty(t, trial.purgeCalls)
 	assert.Len(t, eff.recomputedWith, 1)
 }
 

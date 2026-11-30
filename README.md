@@ -71,7 +71,7 @@ See `Makefile` for the complete target list (`make help`).
 |--------|--------|---------|
 | `server` | `cmd/server` | HTTP API + 4 SQS consumers + transactional outbox runner + audit runner |
 | `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`) for expiry, pruning, catalog refresh, and quota-reset |
-| `worker` | `cmd/worker` | Temporal workflow worker for catalog fan-out |
+| `worker` | `cmd/worker` | Temporal workflow worker: catalog fan-out on `TEMPORAL_TASK_QUEUE`, expiry fan-out on `TEMPORAL_EXPIRY_TASK_QUEUE` |
 | `migrate` | `cmd/migrate` | Schema migration (Helm pre-upgrade Job) |
 | `expiry` | `cmd/expiry` | One-shot addon/override expiry sweep (can run standalone) |
 | `catalog-refresh` | `cmd/catalog-refresh` | Pull IAM plan catalog into Postgres + Valkey cache |
@@ -457,6 +457,8 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `IAM_ORG_BASE_URL` | — | iam-org-membership base URL — used by `iamclient` for `FetchTenantSubscription` (I-17 plan-context); required |
 | `IAM_CATALOG_TIMEOUT` | `10s` | Per-request HTTP timeout for IAM calls; override with e.g. `"5s"` or `"15s"` |
 | `TEMPORAL_HOST_PORT` | — | Temporal; optional — if unset, catalog fan-out is skipped (degrades gracefully) |
+| `TEMPORAL_TASK_QUEUE` | `ent-catalog-fanout` | Catalog fan-out task queue; workflow ID `ent-catalog-fanout:{plan}:{event id or refresh-{record_version}}` |
+| `TEMPORAL_EXPIRY_TASK_QUEUE` | `ent-expiry-fanout` | Expiry fan-out task queue; workflow ID `ent-expiry-fanout:{hour, UTC}` |
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | **Required outside dev.** SNS topic for `tenant_entitlements_changed` |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing lifecycle events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to `/api/v1/internal` and confined to GET ENT-I1 (B-2). Unset disables principal admission |

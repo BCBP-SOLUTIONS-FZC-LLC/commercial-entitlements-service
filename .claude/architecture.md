@@ -26,7 +26,7 @@ commercial-entitlements/
 │   │       ├── processed_events_prune.go
 │   │       └── quota_reset.go  # SCAN+DEL usage counters (ENT-D13)
 │   ├── worker/
-│   │   └── main.go           # Temporal worker for catalog fan-out workflow
+│   │   └── main.go           # Temporal worker: catalog fan-out (ent-catalog-fanout) + expiry fan-out (ent-expiry-fanout)
 │   ├── migrate/
 │   │   └── main.go           # pgadapter.MigrateSchema; run once per release by Helm pre-upgrade Job
 │   ├── expiry/

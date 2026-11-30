@@ -71,6 +71,7 @@ func (c *CatalogConsumer) handleCatalogChanged(ctx context.Context, env events.E
 		return err
 	}
 
-	// Fan-out recomputation to all tenants on this plan (async via Temporal).
-	return c.catalogSvc.FanoutCatalogRefresh(ctx, payload.PlanCode)
+	// Fan-out recomputation to all tenants on this plan (async via Temporal),
+	// keyed on this event's id (LLD §8.6 ent-catalog-fanout:{plan}:{event id}).
+	return c.catalogSvc.FanoutCatalogRefresh(ctx, payload.PlanCode, env.ID)
 }

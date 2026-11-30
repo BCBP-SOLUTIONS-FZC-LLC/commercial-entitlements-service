@@ -155,22 +155,23 @@ func TestListPlans_WithCatalogCache(t *testing.T) {
 
 func TestFanoutCatalogRefresh_NoTemporal_NoError(t *testing.T) {
 	svc := newCatalogService(&fakeIAMClient{}, nil, nil)
-	err := svc.FanoutCatalogRefresh(context.Background(), "starter")
+	err := svc.FanoutCatalogRefresh(context.Background(), "starter", "evt-1")
 	require.NoError(t, err)
 }
 
 func TestFanoutCatalogRefresh_WithTemporal_CallsStartCatalogFanout(t *testing.T) {
 	temporal := &fakeTemporalStarter{}
 	svc := newCatalogService(&fakeIAMClient{}, nil, temporal)
-	err := svc.FanoutCatalogRefresh(context.Background(), "pro")
+	err := svc.FanoutCatalogRefresh(context.Background(), "pro", "evt-9")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"pro"}, temporal.calls)
+	assert.Equal(t, []string{"evt-9"}, temporal.triggers, "D-045: the trigger id reaches the starter")
 }
 
 func TestFanoutCatalogRefresh_TemporalError_Propagated(t *testing.T) {
 	temporal := &fakeTemporalStarter{catalogFanoutErr: errors.New("temporal down")}
 	svc := newCatalogService(&fakeIAMClient{}, nil, temporal)
-	err := svc.FanoutCatalogRefresh(context.Background(), "starter")
+	err := svc.FanoutCatalogRefresh(context.Background(), "starter", "evt-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "temporal down")
 }

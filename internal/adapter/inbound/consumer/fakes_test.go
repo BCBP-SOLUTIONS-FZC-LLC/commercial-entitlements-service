@@ -97,10 +97,16 @@ func (f *fakeAddonSvc) ForfeitAddonsAtPurge(_ context.Context, tenantID uuid.UUI
 
 // ── fakeCatalogSvc ────────────────────────────────────────────────────────
 
+type fanoutCall struct {
+	planCode  string
+	triggerID string
+}
+
 type fakeCatalogSvc struct {
 	refreshErr   error
 	fanoutErr    error
 	refreshCalls []string
+	fanoutCalls  []fanoutCall
 }
 
 func (f *fakeCatalogSvc) GetPlan(_ context.Context, planCode string) (*domain.Plan, error) {
@@ -110,7 +116,8 @@ func (f *fakeCatalogSvc) RefreshPlan(_ context.Context, planCode string) (*domai
 	f.refreshCalls = append(f.refreshCalls, planCode)
 	return &domain.Plan{Code: planCode}, f.refreshErr
 }
-func (f *fakeCatalogSvc) FanoutCatalogRefresh(_ context.Context, _ string) error {
+func (f *fakeCatalogSvc) FanoutCatalogRefresh(_ context.Context, planCode, triggerID string) error {
+	f.fanoutCalls = append(f.fanoutCalls, fanoutCall{planCode: planCode, triggerID: triggerID})
 	return f.fanoutErr
 }
 func (f *fakeCatalogSvc) ListPlans(_ context.Context) ([]string, error) { return nil, nil }
@@ -162,14 +169,26 @@ func (c *fakeCacheConsumer) Close() error                                    { r
 
 // ── fakeTrialSvc ──────────────────────────────────────────────────────────
 
+type convertCall struct {
+	tenantID uuid.UUID
+	eventID  string
+}
+
 type fakeTrialSvc struct {
-	purgeErr   error
-	purgeCalls []uuid.UUID
+	purgeErr     error
+	purgeCalls   []uuid.UUID
+	convertErr   error
+	convertCalls []convertCall
 }
 
 func (f *fakeTrialSvc) PurgeTrialForTenant(_ context.Context, tenantID uuid.UUID) error {
 	f.purgeCalls = append(f.purgeCalls, tenantID)
 	return f.purgeErr
+}
+
+func (f *fakeTrialSvc) ConvertTrialForTenant(_ context.Context, tenantID uuid.UUID, eventID string) error {
+	f.convertCalls = append(f.convertCalls, convertCall{tenantID: tenantID, eventID: eventID})
+	return f.convertErr
 }
 
 func (f *fakeTrialSvc) AssignTrialProfile(_ context.Context, _ port.AssignTrialProfileRequest) (*domain.TenantTrialAssignment, error) {

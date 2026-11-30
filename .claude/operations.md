@@ -141,6 +141,8 @@ See `.env-example` for the full list. Key env vars:
 | `IAM_CATALOG_BASE_URL` | — | IAM plan catalog endpoint |
 | `IAM_ORG_BASE_URL` | — | iam-org-membership base URL (I-17 plan-context); required — the server aborts at startup if unset |
 | `TEMPORAL_HOST_PORT` | — | Temporal; optional — skipped if unset |
+| `TEMPORAL_TASK_QUEUE` | `ent-catalog-fanout` | `CatalogFanoutWorkflow` task queue (workflow ID `ent-catalog-fanout:{plan}:{event id or refresh-{record_version}}`, duplicate ID rejected; D-045) |
+| `TEMPORAL_EXPIRY_TASK_QUEUE` | `ent-expiry-fanout` | `ExpiryFanoutWorkflow` task queue (workflow ID `ent-expiry-fanout:{hour, UTC}`, duplicate ID rejected) |
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | SNS topic for produced events |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to the internal group and confined to GET ENT-I1 (B-2). Unset disables principal admission |

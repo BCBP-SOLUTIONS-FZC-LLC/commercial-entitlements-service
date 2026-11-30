@@ -772,7 +772,7 @@ func (f *fakeCatalogSvc) RefreshPlan(ctx context.Context, planCode string) (*dom
 	return samplePlan(planCode), nil
 }
 
-func (f *fakeCatalogSvc) FanoutCatalogRefresh(ctx context.Context, planCode string) error {
+func (f *fakeCatalogSvc) FanoutCatalogRefresh(ctx context.Context, planCode, _ string) error {
 	if f.fanoutFn != nil {
 		return f.fanoutFn(ctx, planCode)
 	}
@@ -966,15 +966,17 @@ func (r *fakeCatalogCacheRepo) ListPlanCodes(_ context.Context) ([]string, error
 
 type fakeTemporalStarter struct {
 	calls            []string
+	triggers         []string
 	catalogFanoutErr error
 }
 
-func (f *fakeTemporalStarter) StartCatalogFanout(_ context.Context, planCode string) error {
+func (f *fakeTemporalStarter) StartCatalogFanout(_ context.Context, planCode, triggerID string) error {
 	f.calls = append(f.calls, planCode)
+	f.triggers = append(f.triggers, triggerID)
 	return f.catalogFanoutErr
 }
 
-func (f *fakeTemporalStarter) StartExpiryFanout(_ context.Context) error {
+func (f *fakeTemporalStarter) StartExpiryFanout(_ context.Context, _ time.Time) error {
 	return nil
 }
 

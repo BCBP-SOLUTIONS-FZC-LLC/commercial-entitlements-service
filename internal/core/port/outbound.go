@@ -153,10 +153,15 @@ type TenantSubscription struct {
 	RecordVersion int64          `json:"record_version"`
 }
 
-// TemporalStarter triggers Temporal workflows for async fanout.
+// TemporalStarter triggers Temporal workflows for async fanout (LLD §8.6, §8.7).
 type TemporalStarter interface {
-	StartCatalogFanout(ctx context.Context, planCode string) error
-	StartExpiryFanout(ctx context.Context) error
+	// StartCatalogFanout starts CatalogFanoutWorkflow with workflow ID
+	// ent-catalog-fanout:{planCode}:{triggerID}; triggerID is the
+	// PlanCatalogChanged event id or refresh-{catalog_record_version}.
+	StartCatalogFanout(ctx context.Context, planCode, triggerID string) error
+	// StartExpiryFanout starts the expiry fan-out for the hour window that
+	// contains scheduledAt (workflow ID ent-expiry-fanout:{window_end}).
+	StartExpiryFanout(ctx context.Context, scheduledAt time.Time) error
 }
 
 // ── Cache interface ────────────────────────────────────────────────────────

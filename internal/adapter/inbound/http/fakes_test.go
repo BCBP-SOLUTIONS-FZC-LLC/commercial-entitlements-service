@@ -172,6 +172,9 @@ func (f *fakeTrialSvc) GetTrialAssignment(_ context.Context, _ uuid.UUID) (*doma
 func (f *fakeTrialSvc) PurgeTrialForTenant(_ context.Context, _ uuid.UUID) error {
 	return f.purgeErr
 }
+func (f *fakeTrialSvc) ConvertTrialForTenant(_ context.Context, _ uuid.UUID, _ string) error {
+	return f.purgeErr
+}
 func (f *fakeTrialSvc) ListTrialOverrides(_ context.Context, _ uuid.UUID) ([]domain.TrialEntitlementOverride, error) {
 	return f.listOvRes, f.listOvErr
 }
@@ -208,7 +211,9 @@ func (f *fakeCatalogSvc) RefreshPlan(_ context.Context, planCode string) (*domai
 	}
 	return &domain.Plan{Code: planCode}, nil
 }
-func (f *fakeCatalogSvc) FanoutCatalogRefresh(_ context.Context, _ string) error { return f.fanoutErr }
+func (f *fakeCatalogSvc) FanoutCatalogRefresh(_ context.Context, _, _ string) error {
+	return f.fanoutErr
+}
 func (f *fakeCatalogSvc) ListPlans(_ context.Context) ([]string, error) {
 	return f.listPlansRes, f.listPlansErr
 }

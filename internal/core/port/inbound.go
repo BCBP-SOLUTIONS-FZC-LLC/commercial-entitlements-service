@@ -75,7 +75,9 @@ type ShortfallService interface {
 type CatalogService interface {
 	GetPlan(ctx context.Context, planCode string) (*domain.Plan, error)
 	RefreshPlan(ctx context.Context, planCode string) (*domain.Plan, error)
-	FanoutCatalogRefresh(ctx context.Context, planCode string) error
+	// FanoutCatalogRefresh starts the catalog fan-out for planCode; triggerID
+	// keys the workflow (event id, or refresh-{record_version}; D-045).
+	FanoutCatalogRefresh(ctx context.Context, planCode, triggerID string) error
 	ListPlans(ctx context.Context) ([]string, error)
 }
 
@@ -87,6 +89,10 @@ type TrialService interface {
 	GetTrialAssignment(ctx context.Context, tenantID uuid.UUID) (*domain.TenantTrialAssignment, error)
 	ListTrialOverrides(ctx context.Context, tenantID uuid.UUID) ([]domain.TrialEntitlementOverride, error)
 	PurgeTrialForTenant(ctx context.Context, tenantID uuid.UUID) error
+	// ConvertTrialForTenant deletes the tenant's trial data on TenantConverted
+	// and writes one AL-5 entry per deleted trial override (LLD §7.2, D-044).
+	// eventID is the TenantConverted envelope id (audit idempotency).
+	ConvertTrialForTenant(ctx context.Context, tenantID uuid.UUID, eventID string) error
 }
 
 // ── Request types ──────────────────────────────────────────────────────────

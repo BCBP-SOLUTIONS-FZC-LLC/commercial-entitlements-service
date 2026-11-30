@@ -117,7 +117,14 @@ func (c *TenantEventConsumer) handleOffboard(ctx context.Context, env events.Env
 		}
 	}
 	if c.trialSvc != nil {
-		if err := c.trialSvc.PurgeTrialForTenant(ctx, payload.TenantID); err != nil {
+		var err error
+		if env.Type == "TenantConverted" {
+			// D-044: conversion audits each deleted trial override (LLD §7.2).
+			err = c.trialSvc.ConvertTrialForTenant(ctx, payload.TenantID, env.ID)
+		} else {
+			err = c.trialSvc.PurgeTrialForTenant(ctx, payload.TenantID)
+		}
+		if err != nil {
 			c.log.Warn("tenant consumer: purge trial failed",
 				map[string]interface{}{"tenant_id": payload.TenantID, "error": err.Error()})
 		}

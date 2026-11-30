@@ -198,14 +198,48 @@ func (s *TrialService) ListTrialOverrides(ctx context.Context, tenantID uuid.UUI
 	return s.trials.ListOverrides(ctx, tenantID)
 }
 
-// PurgeTrialForTenant removes all trial data (called on TenantConverted / TenantOffboarded).
+// PurgeTrialForTenant removes all trial data without audit entries (called on
+// TenantOffboarded / TenantMembershipsPurged and by the operator purge route).
+// TenantConverted uses ConvertTrialForTenant, which also audits (D-044).
 func (s *TrialService) PurgeTrialForTenant(ctx context.Context, tenantID uuid.UUID) error {
+	return s.purgeTrial(ctx, tenantID, nil)
+}
+
+// ConvertTrialForTenant deletes the tenant's trial assignment and trial
+// overrides on TenantConverted and, in the same transaction, writes one AL-5
+// entry per deleted trial override, reason trial_conversion (LLD §7.2
+// tenant-entitlements-q TenantConverted, ENT-D7, ENT-INV-7; D-044). eventID is
+// the TenantConverted envelope id: a redelivered event reuses the same audit
+// idempotency keys. Subscription-scoped entitlement_overrides are untouched.
+func (s *TrialService) ConvertTrialForTenant(ctx context.Context, tenantID uuid.UUID, eventID string) error {
+	return s.purgeTrial(ctx, tenantID, &trialConversion{eventID: eventID})
+}
+
+// trialConversion marks a purge caused by TenantConverted.
+type trialConversion struct{ eventID string }
+
+// purgeTrial deletes all trial data in one transaction and recomputes. With
+// conv set it first reads the trial overrides it is about to delete and audits
+// each one inside the same transaction.
+func (s *TrialService) purgeTrial(ctx context.Context, tenantID uuid.UUID, conv *trialConversion) error {
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
+		var deleted []domain.TrialEntitlementOverride
+		if conv != nil {
+			ovs, err := s.trials.ListOverrides(txCtx, tenantID)
+			if err != nil {
+				return fmt.Errorf("list trial overrides: %w", err)
+			}
+			deleted = ovs
+		}
 		if err := s.trials.DeleteAllOverrides(txCtx, tenantID); err != nil {
 			return fmt.Errorf("delete trial overrides: %w", err)
 		}
 		if err := s.trials.DeleteAssignment(txCtx, tenantID); err != nil {
 			return fmt.Errorf("delete trial assignment: %w", err)
+		}
+		now := time.Now().UTC()
+		for i := range deleted {
+			recordAudit(txCtx, s.log, "trial", trialConversionAuditEntry(&deleted[i], conv.eventID, now))
 		}
 		return nil
 	})

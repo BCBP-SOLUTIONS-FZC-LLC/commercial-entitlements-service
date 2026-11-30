@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	temporalclient "go.temporal.io/sdk/client"
 
@@ -57,8 +58,10 @@ func main() {
 	}
 	defer tc.Close()
 
-	starter := temporaladapter.NewStarter(tc)
-	if err := starter.StartExpiryFanout(context.Background()); err != nil {
+	starter := temporaladapter.NewStarter(tc, temporaladapter.QueuesFromEnv(os.Getenv))
+	// The hourly CronJob starts at the top of the hour; its start time names
+	// the hour window (LLD §8.7 ent-expiry-fanout:{window_end}).
+	if err := starter.StartExpiryFanout(context.Background(), time.Now().UTC()); err != nil {
 		log.Error("expiry fanout failed", map[string]any{"error": err.Error()})
 		os.Exit(1)
 	}

@@ -133,16 +133,29 @@ func main() {
 
 	acts := temporaladapter.NewActivities(effectSvc, overrideSvc, addonSvc, snapshotRepo)
 
-	w := worker.New(tc, temporaladapter.TaskQueue, worker.Options{})
-	w.RegisterWorkflow(temporaladapter.CatalogFanoutWorkflow)
-	w.RegisterWorkflow(temporaladapter.ExpiryFanoutWorkflow)
-	w.RegisterActivity(acts)
+	// One worker per task queue (LLD §8.6 / §8.7, D-045): CatalogFanoutWorkflow
+	// on TEMPORAL_TASK_QUEUE, ExpiryFanoutWorkflow on TEMPORAL_EXPIRY_TASK_QUEUE.
+	queues := temporaladapter.QueuesFromEnv(os.Getenv)
+	catalogW := worker.New(tc, queues.Catalog, worker.Options{})
+	catalogW.RegisterWorkflow(temporaladapter.CatalogFanoutWorkflow)
+	catalogW.RegisterActivity(acts)
+	expiryW := worker.New(tc, queues.Expiry, worker.Options{})
+	expiryW.RegisterWorkflow(temporaladapter.ExpiryFanoutWorkflow)
+	expiryW.RegisterActivity(acts)
 
-	rawLog.Info("temporal worker starting", map[string]any{"queue": temporaladapter.TaskQueue})
-	if err := w.Run(worker.InterruptCh()); err != nil {
-		fmt.Fprintf(os.Stderr, "worker stopped: %v\n", err)
+	rawLog.Info("temporal worker starting", map[string]any{"catalog_queue": queues.Catalog, "expiry_queue": queues.Expiry})
+	if err := catalogW.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "catalog worker start: %v\n", err)
 		os.Exit(1)
 	}
+	if err := expiryW.Start(); err != nil {
+		catalogW.Stop()
+		fmt.Fprintf(os.Stderr, "expiry worker start: %v\n", err)
+		os.Exit(1)
+	}
+	<-worker.InterruptCh()
+	expiryW.Stop()
+	catalogW.Stop()
 }
 
 func envOr(key, def string) string {

@@ -7,10 +7,10 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
+// Task queues: see starter.go (DefaultCatalogTaskQueue, DefaultExpiryTaskQueue).
 const (
 	CatalogFanoutWorkflowType = "CatalogFanoutWorkflow"
 	ExpiryFanoutWorkflowType  = "ExpiryFanoutWorkflow"
-	TaskQueue                 = "commercial-entitlements"
 )
 
 // CatalogFanoutInput carries the plan code for which all tenant entitlements

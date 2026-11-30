@@ -6,8 +6,10 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -15,6 +17,7 @@ import (
 	pgadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/postgres"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/outbox"
+	pgdomain "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 )
 
@@ -62,6 +65,70 @@ func TestP5Mig001_MigrateSchemaIdempotent(t *testing.T) {
 	createRoleForMigration(t, ctx, dsn)
 	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil), "first migration must succeed")
 	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil), "second migration must be a no-op")
+}
+
+// Test Case ID:      MIG-008
+// Module:            commercial-entitlements · Persistence
+// Feature:           App-role grants — entitlement_snapshots DELETE (D-043)
+// Scenario:          Migrations only, no blanket GRANT; the app role deletes its tenant's snapshot under RLS (ForgetTenant, F1)
+// Expected Result:   has_table_privilege DELETE is true; the row is gone
+func TestMig008_AppRoleCanDeleteSnapshots(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	ctr, err := tcpostgres.Run(ctx, postgresImage,
+		tcpostgres.WithDatabase(dbName),
+		tcpostgres.WithUsername("postgres"),
+		tcpostgres.WithPassword(migratorPassword),
+		tcpostgres.BasicWaitStrategies(),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ctr.Terminate(context.Background()) })
+
+	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	require.NoError(t, err)
+	createRoleForMigration(t, ctx, dsn)
+	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil))
+
+	seedPool, err := dbseedNew(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(seedPool.Close)
+
+	var canDelete bool
+	require.NoError(t, seedPool.RunQueryRow(ctx, func(row pgcommon.Row) error {
+		return row.Scan(&canDelete)
+	}, `SELECT has_table_privilege($1, 'entitlement_snapshots', 'DELETE')`, appRole))
+	assert.True(t, canDelete, "migrations must grant DELETE on entitlement_snapshots to %s", appRole)
+
+	host, err := ctr.Host(ctx)
+	require.NoError(t, err)
+	port, err := ctr.MappedPort(ctx, "5432")
+	require.NoError(t, err)
+	tenantID := uuid.New()
+	appPool, err := pgcommon.NewPool(ctx, pgcommon.Config{
+		DSN:           fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", appRole, appRolePassword, host, port.Port(), dbName),
+		PGBouncerMode: false,
+		GUCProvider: func(ctx context.Context) (pgdomain.GUCSet, bool) {
+			return pgdomain.GUCSet{TenantID: tenantFromCtx(ctx, tenantID).String()}, true
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(appPool.Close)
+
+	countSnapshots := func() int {
+		var n int
+		require.NoError(t, seedPool.RunQueryRow(ctx, func(row pgcommon.Row) error {
+			return row.Scan(&n)
+		}, `SELECT count(*) FROM entitlement_snapshots WHERE tenant_id=$1`, tenantID))
+		return n
+	}
+	repo := pgadapter.NewSnapshotRepository(appPool)
+	_, err = repo.Upsert(withTenant(ctx, tenantID), sampleSnapshot(tenantID, 1))
+	require.NoError(t, err)
+	require.Equal(t, 1, countSnapshots())
+
+	require.NoError(t, repo.Delete(withTenant(ctx, tenantID), tenantID), "app role deletes its tenant's snapshot (ForgetTenant)")
+	assert.Equal(t, 0, countSnapshots(), "the one snapshot row is deleted")
 }
 
 // Test Case ID:      P5-MIG-002

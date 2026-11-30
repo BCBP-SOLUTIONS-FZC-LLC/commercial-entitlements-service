@@ -262,7 +262,7 @@ components:
           type: array
           items:
             type: string
-          description: "Limit keys whose values changed in this version."
+          description: "Limit keys whose values changed in this version. Empty array when only the state, trial profile or feature flags changed."
         previous_version:
           type: integer
           minimum: 0

@@ -100,7 +100,7 @@ All keys are derived by the functions in `valkey/cache.go`. Use these exact stri
 |------------|-----|---------|---------|
 | `ent:tenant:{tenant_id}` | 5 min | `effectiveSetKey` | Latest effective set (GetEffectiveSet fast path) |
 | `ent:plans:{plan_code}` | 10 min | `planKey` | Plan definition cache (CatalogService read-through) |
-| `quota:tenant:{tenant_id}:{limit_key}` | 32 days | `quotaCeilingKey` | Quota enforcer ceiling; set by every Recompute that writes; refreshed (`SET NX` + `EXPIRE`, never overwriting) by no-op recomputes outside a tx and monthly by `quota-reset`; deleted when Core no longer knows the tenant (ENT-D13, R-1, F1) |
+| `quota:tenant:{tenant_id}:llm_token_quota_monthly` | 32 days | `quotaCeilingKey` | **Authoritative** Gateway token ceiling; this service is its only writer (ENT-INV-8, UM-OQ-1). Value `V + Sc` (ENT-D13a) or the sentinel `unlimited` (ENT-D13c). `SET` after every recompute that writes and by monthly `quota-reset` (ENT-D13b); `SET NX` + `EXPIRE` refresh by no-op recomputes outside a tx (R-1); `DEL` only when Core no longer knows the tenant (F1). Writes retried 3× and counted (ENT-D13d) |
 | `quota:usage:{tenant_id}:{limit_key}:{YYYY-MM}` | 32 days | `usageCounterKey` | Per-period usage counter; incremented by quota enforcer; reset by quota-reset reconciler |
 
 **TTL rationale:** `quotaCeilingTTL = 32 * 24 * time.Hour` — slightly longer than a billing month to tolerate clock skew on the first request of a new period (ENT-D13).
@@ -112,7 +112,7 @@ All keys are derived by the functions in `valkey/cache.go`. Use these exact stri
 
 ### ENT-D13: Quota ceiling key
 
-After every `Recompute`, `writeQuotaCeiling` writes `quota:tenant:{tenant_id}:{limit_key}` for `llm_token_quota_monthly` and `api_request_budget_monthly`. The quota enforcer reads this to gate requests without hitting Postgres on every call. If the key is absent, the enforcer falls back to 0 (unlimited, since the ceiling hasn't been established yet).
+After every `Recompute` that commits a new snapshot, `writeQuotaCeiling` SETs `quota:tenant:{tenant_id}:llm_token_quota_monthly` to `V + Sc`: the effective value plus the covered drawdown tokens of the current counter segment (the UTC month, or from a conversion counter reset, ENT-D13e). Unlimited is written as the string `unlimited`. The Rate Limit Service enforces against this key and **refuses a tenant whose key is missing** (fail-closed, ENT-RISK-1), so a missing key is a fault, never "unlimited". If `Sc` cannot be read the write is skipped rather than publishing `V` alone. Only `llm_token_quota_monthly` has a ceiling key.
 
 ### DeleteUsageCounters
 

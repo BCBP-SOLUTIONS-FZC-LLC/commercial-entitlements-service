@@ -149,6 +149,14 @@ func IncBillingRefConflict(eventType, reason string) {
 	}
 }
 
+// IncQuotaCeilingWrite counts one ENT-D13 token ceiling write (ENT-D13d).
+// op is set | refresh | delete; outcome is ok | retried | failed.
+func IncQuotaCeilingWrite(op, outcome string) {
+	if QuotaCeilingWritesTotal != nil {
+		QuotaCeilingWritesTotal.WithLabelValues(op, outcome).Inc()
+	}
+}
+
 // IncRLSViolation increments the RLS-violations counter.
 // violationType should be "cross_tenant_access" for the standard alert.
 func IncRLSViolation(violationType string) {

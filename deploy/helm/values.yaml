@@ -121,6 +121,10 @@ env:
   SHORTFALL_REPEAT_COUNT: "2"
   SHORTFALL_REPEAT_WINDOW_MONTHS: "3"
 
+  # ENT-D13e: conversion resets the token counter and restarts the ceiling's
+  # add-back. Off until Product decides conversion resets counters (E-7 / P-6).
+  FEATURE_CONVERSION_RESET: "false"
+
   # Prometheus pushgateway — reconciler jobs push metrics here when set.
   PROMETHEUS_PUSHGATEWAY_URL: ""
 

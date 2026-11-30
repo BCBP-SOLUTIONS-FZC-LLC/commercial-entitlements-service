@@ -12,6 +12,7 @@ import (
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
 )
 
 // Func is the signature for all reconciler job functions.
@@ -47,6 +48,8 @@ type Context struct {
 	TrialSvc   port.TrialService
 	Cache      port.Cache
 	Snapshots  SnapshotLister
+	// Ceiling supplies the ENT-D13a add-back for quota-reset's ceiling rewrite.
+	Ceiling service.CeilingSources
 	// catalog-refresh (option A, ENT-RISK-4).
 	Plans        PlanSource
 	PlanRefresh  PlanRefresher

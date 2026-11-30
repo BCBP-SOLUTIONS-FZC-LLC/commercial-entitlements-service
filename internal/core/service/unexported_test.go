@@ -555,6 +555,12 @@ func (c *trackingCache) SetQuotaCeiling(_ context.Context, tenantID uuid.UUID, k
 	c.mu.Unlock()
 	return c.err
 }
+func (c *trackingCache) DeleteQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey) error {
+	return nil
+}
+func (c *trackingCache) DeleteUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
+	return nil
+}
 func (c *trackingCache) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil
 }

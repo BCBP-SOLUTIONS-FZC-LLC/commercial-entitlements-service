@@ -455,6 +455,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `ENT_I1_READ_PRINCIPALS` | — (Helm: the enabled `readCallers`, where Istio is enforced; staging and prod: `cluster.local/ns/tender-app/sa/llm-retrieval-generation`) | Comma-separated mTLS principals of the other callers admitted to GET ENT-I1 only (AI team C-1; Workflow W-3/W-4 once enabled). Empty admits none |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to `/api/v1/internal`, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
 | `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it and defers on failure. Requires `USAGE_METERING_BASE_URL` |
+| `FEATURE_AUDIT_EXPIRY_DEFERRED` | `false` | Write AL-5 `billing.token_addon.expiry_deferred` on a pack's first deferral (reconciler `addon-expiry`). On once `iam-audit-log` v0.6.0 is deployed in the environment |
 | `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL for UM-I2 (reconciler `addon-expiry` only) |
 | `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | — | Tenant lifecycle events queue |

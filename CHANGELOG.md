@@ -15,6 +15,13 @@ This service has never been deployed to any environment — there is no released
 
 - The ENT-I1/ENT-T1 response passed `feature_flags` through unchanged, so a set with no flag list answered `null`, although the contract says it is always an array. Workflow Execution and the AI team treat a non-array as unreadable and fall back. It is now always an array (`[]`).
 
+### Added — override and deferral audit entries (Audit Log D-32)
+
+- **Overrides were never audited.** Subscription overrides now write `config.entitlement_override.set` / `.removed` (operator actor, `scope: "subscription"`), and expiry writes `config.entitlement_override.expired` (Commercial system actor). The reconciler's `override-expiry` job now runs `OverrideService.ExpireDueOverrides` with the audit outbox wired; it had its own copy of the loop and wrote nothing.
+- **Trial overrides (ENT-O4)** are audited under the same types with `scope: "trial"`, as Audit Log decided. `PUT …/trial-overrides/:limitKey` accepts an optional `reason`. Their automatic deletion at conversion or purge is not audited.
+- **`billing.token_addon.expiry_deferred`** is written on a pack's first deferral (ENT-D8), behind **`FEATURE_AUDIT_EXPIRY_DEFERRED`** (default `false`). Turn it on per environment once `iam-audit-log` v0.6.0, which adds the type, is deployed there.
+- Every new entry passes `platform-audit` validation (`test/unit/audit_entries_valid_test.go`). LLD rev 1.38.
+
 ### Fixed — every AL-5 audit entry was invalid and dropped
 
 - **Audit Log found all five `recordAudit` call sites invalid.** `platform-audit` validates entries when they are enqueued and drops an invalid one (logged, counted in `platform_audit_invalid_entries_total`); the business transaction still commits, so the entry was silently lost. Nothing was lost in practice, because the service is not deployed.

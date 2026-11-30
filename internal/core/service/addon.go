@@ -73,6 +73,11 @@ type AddonService struct {
 	// settler asks Usage & Metering to settle a pack before it expires (UM-I2,
 	// ENT-D8). Nil: packs expire without settlement (pre-ENT-D8 behaviour).
 	settler port.AddonSettler
+
+	// auditDeferrals writes billing.token_addon.expiry_deferred on a pack's
+	// first deferral (FEATURE_AUDIT_EXPIRY_DEFERRED). Off until iam-audit-log
+	// v0.6.0, which adds the type, is deployed in the environment.
+	auditDeferrals bool
 }
 
 // Ensure AddonService implements port.AddonService at compile time.
@@ -117,6 +122,13 @@ func (s *AddonService) WithShortfallConfig(cfg ShortfallConfig) *AddonService {
 // Wired only when FEATURE_ADDON_EXPIRY_SETTLEMENT is true.
 func (s *AddonService) WithSettler(st port.AddonSettler) *AddonService {
 	s.settler = st
+	return s
+}
+
+// WithDeferralAudit enables the billing.token_addon.expiry_deferred AL-5
+// entry on a pack's first deferral (ENT-D8, Audit Log D-32).
+func (s *AddonService) WithDeferralAudit(on bool) *AddonService {
+	s.auditDeferrals = on
 	return s
 }
 
@@ -761,7 +773,19 @@ const deferExpiryTimeout = 10 * time.Second
 func (s *AddonService) deferExpiry(ctx context.Context, a *domain.QuotaAddon, now time.Time, cause error) expiryOutcome {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deferExpiryTimeout)
 	defer cancel()
-	first, attempts, err := s.addons.RecordExpiryDeferral(wctx, a.ID, a.TenantID, now)
+	var first bool
+	var attempts int
+	err := s.txRunner.RunInTx(wctx, func(txCtx context.Context) error {
+		var err error
+		first, attempts, err = s.addons.RecordExpiryDeferral(txCtx, a.ID, a.TenantID, now)
+		if err != nil {
+			return err
+		}
+		if first && s.auditDeferrals {
+			recordAudit(txCtx, s.log, expiryDeferredEntry(a, now, cause))
+		}
+		return nil
+	})
 	if errors.Is(err, domain.ErrAddonNotFound) {
 		return outcomeSkipped
 	}
@@ -1163,5 +1187,33 @@ func recordAudit(ctx context.Context, log port.Logger, entry port.AuditEntry) {
 			log.Warn("audit: record failed",
 				map[string]interface{}{"entry_type": entry.EntryType, "error": err.Error()})
 		}
+	}
+}
+
+// expiryDeferredEntry is the AL-5 entry for a pack's first deferred expiry
+// (billing.token_addon.expiry_deferred, Audit Log LLD §7.1 rev 0.41): once
+// per pack per due date, keyed on addon_id and expires_at.
+func expiryDeferredEntry(a *domain.QuotaAddon, now time.Time, cause error) port.AuditEntry {
+	tenantID := a.TenantID
+	meta := map[string]any{
+		"limit_key":        string(a.LimitKey),
+		"remaining_tokens": a.RemainingTokens,
+		"reason":           cause.Error(),
+	}
+	key := "expiry_deferred:" + a.ID.String()
+	if a.ExpiresAt != nil {
+		meta["expires_at"] = a.ExpiresAt.UTC().Format(time.RFC3339)
+		key += ":" + a.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return port.AuditEntry{
+		TenantID:        &tenantID,
+		EntryType:       "billing.token_addon.expiry_deferred",
+		Action:          "expiry_deferred",
+		SourceEventType: "TokenAddonExpiryDeferred",
+		Actor:           port.CommercialSystemActor,
+		Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+		OccurredAt:      now,
+		Metadata:        meta,
+		IdempotencyKey:  uuid.NewSHA1(uuid.NameSpaceDNS, []byte(key)).String(),
 	}
 }

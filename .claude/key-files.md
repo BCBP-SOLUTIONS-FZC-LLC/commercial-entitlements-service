@@ -38,7 +38,7 @@ Critical implementation files for `commercial-entitlements`. See also [`architec
 
 - **`internal/adapter/inbound/http/router.go`** — single source of truth for the full route table. Register new routes here and in the corresponding handler file. All routes under `/internal/v1/`.
 
-- **`internal/adapter/inbound/http/middleware.go`** — `internalServiceRequired(billingPrincipal)` (admits `x-service-token` callers, or Billing by last-XFCC mTLS principal), `billingReadOnly(billingPrincipal)` (confines Billing to GET ENT-I1, 403 elsewhere), `principalFromXFCC`, `operatorRequired`, `tenantIDGate`, `tenantAccessRequired` (ENT-T1: `x-tenant-id` = `:id` and `tenant_owner`/`tenant_admin`), `tenantRLSContext` (path tenant as RLS tenant). The 1 MiB operator body limit (`maxBodySize`) is in `router.go`.
+- **`internal/adapter/inbound/http/middleware.go`** — `internalServiceRequired(billingPrincipal, admitted...)` (admits `x-service-token` callers, or Billing / Usage & Metering by last-XFCC mTLS principal), `drawdownCallerRequired(umPrincipal)` (ENT-I3 only for Usage & Metering's principal when set, UM-OQ-3), `billingReadOnly(billingPrincipal)` (confines Billing to GET ENT-I1, 403 elsewhere), `principalFromXFCC`, `operatorRequired`, `tenantIDGate`, `tenantAccessRequired` (ENT-T1: `x-tenant-id` = `:id` and `tenant_owner`/`tenant_admin`), `tenantRLSContext` (path tenant as RLS tenant). The 1 MiB operator body limit (`maxBodySize`) is in `router.go`.
 
 - **`internal/adapter/outbound/postgres/migrations/000001_initial_schema.up.sql`** — full initial schema: all tables, ENUMs, RLS policies, triggers, grants in one consolidated migration. The authoritative source for the data model.
 
@@ -50,6 +50,6 @@ Critical implementation files for `commercial-entitlements`. See also [`architec
 
 - **`deploy/helm/templates/cronjobs.yaml`** — 6 CronJobs (`activeDeadlineSeconds` per job, default 1200) dispatched by `cmd/reconciler --job=<name>`. CronJob names must match the registry keys in `cmd/reconciler/main.go`.
 
-- **`cmd/reconciler/jobs/quota_reset.go`** — `QuotaReset` job. Uses `Cache.DeleteUsageCounters` SCAN+DEL to clear `quota:usage:*:{limitKey}:{prevPeriod}` from Valkey without enumerating tenant IDs. Advisory: `jctx.Cache == nil` skips gracefully.
+- **`cmd/reconciler/jobs/quota_reset.go`** — `QuotaReset` job. Uses `Cache.DeleteUsageCounters` SCAN+DEL to clear `quota:usage:*:{limitKey}:{M−2}` (`clearedPeriod`; M−1 kept for Usage & Metering, UM-OQ-6) from Valkey without enumerating tenant IDs. Advisory: `jctx.Cache == nil` skips gracefully.
 
 - **`.go-arch-lint.yml`** — dependency boundary rules (enforced in CI). Key rule: `internal/core/*` must not import `internal/adapter/*` except `core/service` → `adapters_outbound_metrics`.

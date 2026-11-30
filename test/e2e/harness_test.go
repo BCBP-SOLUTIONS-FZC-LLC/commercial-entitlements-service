@@ -278,6 +278,12 @@ func (c *e2eFakeCache) RefreshQuotaCeiling(_ context.Context, _ uuid.UUID, _ dom
 func (c *e2eFakeCache) SetQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ *int64) error {
 	return nil
 }
+func (c *e2eFakeCache) DeleteQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey) error {
+	return nil
+}
+func (c *e2eFakeCache) DeleteUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
+	return nil
+}
 func (c *e2eFakeCache) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil
 }

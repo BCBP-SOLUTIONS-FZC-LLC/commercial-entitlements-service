@@ -74,6 +74,22 @@ type DrawdownRepository interface {
 	Insert(ctx context.Context, d *domain.QuotaAddonDrawdown) error
 	GetByRequestID(ctx context.Context, tenantID uuid.UUID, requestID uuid.UUID) (*domain.QuotaAddonDrawdown, error)
 	ListByTenantAndKey(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddonDrawdown, error)
+	// SumCoveredInWindow returns Σ tokens_consumed (the covered amount; a
+	// shortfall is recorded separately) of the tenant's drawdowns for limitKey
+	// whose period_start is in [from, to). It is the Sc of the ENT-D13a ceiling.
+	SumCoveredInWindow(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, from, to time.Time) (int64, error)
+}
+
+// CounterResetRepository records conversion counter resets (ENT-D13e,
+// quota_counter_resets). After a reset the ceiling adds back only drawdowns
+// from the reset onwards (domain.CeilingSegment).
+type CounterResetRepository interface {
+	// Record stores the reset for (tenant, limitKey, month of resetAt). A
+	// repeat for the same month keeps the latest reset time.
+	Record(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, resetAt time.Time) error
+	// GetForMonth returns the reset recorded in the month starting at
+	// monthStart, or nil with no error when there is none.
+	GetForMonth(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, monthStart time.Time) (*time.Time, error)
 }
 
 // ShortfallRepository persists and retrieves shortfall records.
@@ -145,23 +161,35 @@ type TemporalStarter interface {
 
 // ── Cache interface ────────────────────────────────────────────────────────
 
-// Cache is the advisory Valkey/Redis cache for the entitlements service.
-// All operations fail silently (errors are returned to callers who choose
-// to ignore them).
+// Cache is the Valkey/Redis cache for the entitlements service. The ent:*
+// keys are advisory (CACHE-1): callers ignore their errors. The ENT-D13 token
+// ceiling is not a cache but the authoritative enforced value (ENT-INV-8,
+// UM-OQ-1): its writes are retried and measured by the adapter (ENT-D13d) and
+// their errors are logged by the caller.
 type Cache interface {
 	GetEffectiveSet(ctx context.Context, tenantID uuid.UUID) (*domain.EffectiveSet, error)
 	SetEffectiveSet(ctx context.Context, tenantID uuid.UUID, es *domain.EffectiveSet) error
 	InvalidateEffectiveSet(ctx context.Context, tenantID uuid.UUID) error
 
-	// ENT-D13: quota ceiling write for downstream quota enforcer.
+	// SetQuotaCeiling writes (SET, replacing any value) the ENT-D13 token
+	// ceiling. A nil ceiling is written as domain.QuotaCeilingUnlimited, never
+	// as a deleted key (ENT-D13c).
 	SetQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, ceiling *int64) error
 	// RefreshQuotaCeiling restores a missing ceiling key with the given value
 	// and extends the TTL of an existing one WITHOUT replacing its value
 	// (R-1): a refresh from an older snapshot must never overwrite a newer
-	// ceiling a concurrent recompute wrote. A nil ceiling (unlimited) is a no-op.
+	// ceiling a concurrent recompute wrote. A nil ceiling restores the
+	// unlimited sentinel (ENT-D13c).
 	RefreshQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, ceiling *int64) error
-	// ENT-D13: usage counter reset at billing period rollover.
+	// DeleteQuotaCeiling removes the ceiling key. Only for a tenant Core no
+	// longer knows (ForgetTenant, F1): the Rate Limit Service then refuses it.
+	DeleteQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) error
+	// ENT-D13: unused; quota-reset deletes month M−2 via DeleteUsageCounters
+	// (UM-OQ-6). Removal tracked as EN-B 1.
 	ResetUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error
+	// DeleteUsageCounter deletes one tenant's usage counter for a period
+	// (conversion counter reset, ENT-D13e).
+	DeleteUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error
 	// DeleteUsageCounters deletes all quota:usage:*:{limitKey}:{period} keys via
 	// SCAN+DEL so the reconciler can flush stale counters without enumerating tenants.
 	DeleteUsageCounters(ctx context.Context, limitKey domain.LimitKey, period string) (int64, error)

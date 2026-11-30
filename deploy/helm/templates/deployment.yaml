@@ -64,6 +64,11 @@ spec:
             - name: BILLING_CALLER_PRINCIPAL
               value: {{ printf "%s/ns/%s/sa/%s" .Values.callers.istio.trustDomain .Values.billingCaller.namespace .Values.billingCaller.serviceAccountName | quote }}
             {{- end }}
+            {{- if and .Values.usageMeteringCaller.enabled .Values.callers.enabled .Values.callers.istio.enabled }}
+            # UM-OQ-3: Usage & Metering's mTLS principal — the only caller admitted to ENT-I3.
+            - name: USAGE_METERING_CALLER_PRINCIPAL
+              value: {{ printf "%s/ns/%s/sa/%s" .Values.callers.istio.trustDomain .Values.usageMeteringCaller.namespace .Values.usageMeteringCaller.serviceAccountName | quote }}
+            {{- end }}
             {{- range $key, $val := .Values.env }}
             - name: {{ $key }}
               value: {{ $val | quote }}

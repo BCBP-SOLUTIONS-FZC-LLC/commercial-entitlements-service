@@ -35,7 +35,7 @@ graph TD
 
     subgraph adapters_out["Outbound Adapters — internal/adapter/outbound/"]
         postgres["postgres/\nEntitlementRepository · OverrideRepository\nAddonRepository · ShortfallRepository · TrialRepository\nIdempotencyRepository (inbox.NewStore)\nplan_catalog_cache table access\nOptimistic locking (record_version) on 7 tables (CONC-1)\nmigrations/ 000001_initial_schema + 000002_addon_billing_ref"]
-        valkey["valkey/\nValkeyCache\neff-set: ent:tenant:{id}  TTL 300s\nplan-def: ent:plans:{code}  TTL 600s\nquota-ceil: quota:tenant:{id}:{key}  TTL 32d\nusage-ctr: quota:usage:{id}:{key}:{period}  TTL=period end"]
+        valkey["valkey/\nValkeyCache\neff-set: ent:tenant:{id}  TTL 300s\nplan-def: ent:plans:{code}  TTL 600s\nquota-ceil: quota:tenant:{id}:{key}  TTL 32d\nusage-ctr: quota:usage:{id}:{key}:{period}  TTL by Rate Limit Service; M−2 deleted by quota-reset"]
         eventbus["eventbus/\nPublisher.EnqueueOrdered keyed {tenant_id} under advisory lock\nGlueCodec (commercial-entitlements-events)\nschemas/tenant_entitlements_changed.json embedded via go:embed"]
         iamclient["iamclient/\nIAMCatalogClient (HTTP)\nGET /internal/plans from IAM_CATALOG_BASE_URL"]
         auditrecorder["auditrecorder/\nplatform-audit auditoutbox.Enqueuer\npending_audit_entries in business tx (PA-INV-3)"]
@@ -177,7 +177,7 @@ Optimistic locking (`record_version` in `WHERE`, `ErrOptimisticLockConflict` on 
 | `ent:tenant:{tenantID}` | 300s | `RecomputeEntitlements` | Override/addon/trial mutation |
 | `ent:plans:{planCode}` | 600s | `catalog-refresh` | Billing plan-change event |
 | `quota:tenant:{tenantID}:{limitKey}` | 32 days | `RecomputeEntitlements` | Addon grant/expire/refund |
-| `quota:usage:{tenantID}:{limitKey}:{period}` | period end | Drawdown commit | `quota-reset` reconciler |
+| `quota:usage:{tenantID}:{limitKey}:{period}` | Set by the Rate Limit Service (Entitlements sets none) | Rate Limit Service (`INCR`) | `quota-reset` reconciler deletes month M−2 (UM-OQ-6) |
 
 **CACHE-1:** Valkey is advisory only. Cache errors degrade gracefully — service falls back to Postgres. No RLS on Valkey; tenant isolation is enforced at the repository layer before any cache write.
 

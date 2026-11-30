@@ -104,7 +104,7 @@ func rlsRouter() (*Router, *rlsFakes) {
 	return r, f
 }
 
-func serve(r *Router, method, path string, headers map[string]string) *httptest.ResponseRecorder {
+func serveRLS(r *Router, method, path string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, nil)
 	for k, v := range headers {
 		req.Header.Set(k, v)
@@ -127,7 +127,7 @@ func requireGUC(t *testing.T, ctx context.Context) pgdomain.GUCSet {
 func TestRLSContext_TenantRoute_GUCSetFromPathAndHeaders(t *testing.T) {
 	r, f := rlsRouter()
 	tenant, user := uuid.NewString(), uuid.NewString()
-	w := serve(r, http.MethodGet, "/api/v1/tenants/"+tenant+"/entitlements", map[string]string{
+	w := serveRLS(r, http.MethodGet, "/api/v1/tenants/"+tenant+"/entitlements", map[string]string{
 		"x-user-id": user, "x-tenant-id": tenant, "x-tenant-roles": "tenant_admin",
 	})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -140,7 +140,7 @@ func TestRLSContext_TenantRoute_GUCSetFromPathAndHeaders(t *testing.T) {
 func TestRLSContext_InternalRoute_UsesPathTenantNotCallerTenant(t *testing.T) {
 	r, f := rlsRouter()
 	pathTenant, callerTenant, user := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	w := serve(r, http.MethodGet, "/api/v1/internal/tenants/"+pathTenant+"/entitlements", map[string]string{
+	w := serveRLS(r, http.MethodGet, "/api/v1/internal/tenants/"+pathTenant+"/entitlements", map[string]string{
 		headerServiceToken: "qa", "x-user-id": user, "x-tenant-id": callerTenant, "x-tenant-roles": "commercial-system",
 	})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -154,7 +154,7 @@ func TestRLSContext_InternalRoute_UsesPathTenantNotCallerTenant(t *testing.T) {
 func TestRLSContext_OperatorRoute_UsesPathTenantNotCallerTenant(t *testing.T) {
 	r, f := rlsRouter()
 	pathTenant, callerTenant, user := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	w := serve(r, http.MethodGet, "/api/v1/operator/tenants/"+pathTenant+"/entitlements/overrides", map[string]string{
+	w := serveRLS(r, http.MethodGet, "/api/v1/operator/tenants/"+pathTenant+"/entitlements/overrides", map[string]string{
 		"x-user-id": user, "x-tenant-id": callerTenant, "x-tenant-roles": RoleOperator,
 	})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -169,7 +169,7 @@ func TestRLSContext_OperatorRoute_UsesPathTenantNotCallerTenant(t *testing.T) {
 
 func TestRLSContext_OperatorPlans_NoGUCSet(t *testing.T) {
 	r, f := rlsRouter()
-	w := serve(r, http.MethodGet, "/api/v1/operator/plans", map[string]string{
+	w := serveRLS(r, http.MethodGet, "/api/v1/operator/plans", map[string]string{
 		"x-user-id": uuid.NewString(), "x-tenant-id": uuid.NewString(), "x-tenant-roles": RoleOperator,
 	})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -182,8 +182,8 @@ func TestRLSContext_OperatorPlans_NoGUCSet(t *testing.T) {
 // that does (Pinger.Health), so it is the one that can be checked.
 func TestRLSContext_HealthRoutes_NoGUCSet(t *testing.T) {
 	r, f := rlsRouter()
-	assert.Equal(t, http.StatusOK, serve(r, http.MethodGet, "/healthz", nil).Code)
-	w := serve(r, http.MethodGet, "/readyz", nil)
+	assert.Equal(t, http.StatusOK, serveRLS(r, http.MethodGet, "/healthz", nil).Code)
+	w := serveRLS(r, http.MethodGet, "/readyz", nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, 1, f.pg.calls)
 	_, ok := pgcommon.GUCSetFromContext(f.pg.ctx)
@@ -194,7 +194,7 @@ func TestRLSContext_HealthRoutes_NoGUCSet(t *testing.T) {
 
 func TestRLSContext_InvalidPathUUID_400_ServiceNotCalled(t *testing.T) {
 	r, f := rlsRouter()
-	w := serve(r, http.MethodGet, "/api/v1/operator/tenants/not-a-uuid/entitlements/overrides", map[string]string{
+	w := serveRLS(r, http.MethodGet, "/api/v1/operator/tenants/not-a-uuid/entitlements/overrides", map[string]string{
 		"x-user-id": uuid.NewString(), "x-tenant-id": uuid.NewString(), "x-tenant-roles": RoleOperator,
 	})
 	assert.Equal(t, http.StatusBadRequest, w.Code)

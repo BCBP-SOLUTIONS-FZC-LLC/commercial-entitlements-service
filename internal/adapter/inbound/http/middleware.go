@@ -58,21 +58,48 @@ func operatorRequired() gin.HandlerFunc {
 //     connection, so with PeerAuthentication STRICT a caller cannot forge it.
 //     billingReadOnly then confines that caller to GET ENT-I1.
 //
+// Each principal in admitted (UM-OQ-3: Usage & Metering's, which calls
+// ENT-I1 and ENT-I3 with its mesh identity) is admitted the same way.
+//
 // Without a mesh (local dev) the header is caller-controlled, exactly as
 // x-service-token presence is; the Istio AuthorizationPolicy is the
-// authoritative layer in staging and prod. An empty billingPrincipal
-// disables principal admission.
-func internalServiceRequired(billingPrincipal string) gin.HandlerFunc {
+// authoritative layer in staging and prod. Empty principals are ignored, so
+// with none set principal admission is disabled.
+func internalServiceRequired(billingPrincipal string, admitted ...string) gin.HandlerFunc {
+	principals := make([]string, 0, 1+len(admitted))
+	for _, p := range append([]string{billingPrincipal}, admitted...) {
+		if p != "" {
+			principals = append(principals, p)
+		}
+	}
 	return func(c *gin.Context) {
 		if c.GetHeader(headerServiceToken) != "" {
 			c.Next()
 			return
 		}
-		if billingPrincipal != "" && principalFromXFCC(c.GetHeader(headerXFCC)) == billingPrincipal {
+		if len(principals) > 0 && slices.Contains(principals, principalFromXFCC(c.GetHeader(headerXFCC))) {
 			c.Next()
 			return
 		}
 		gincommon.AbortWithProblem(c, problem.NewUnauthorizedError("This endpoint is only accessible from internal services."))
+	}
+}
+
+// drawdownCallerRequired restricts ENT-I3 (a write) to Usage & Metering's
+// mTLS principal (UM-OQ-3, Entitlements LLD §5.4). internalServiceRequired
+// admits any caller that sends a non-empty x-service-token, so on its own it
+// would let any in-mesh service record a drawdown. When umPrincipal is set,
+// a request whose verified X-Forwarded-Client-Cert principal is not
+// umPrincipal gets 403, whatever token it sends. Empty umPrincipal (local dev,
+// no mesh to forward the header) leaves ENT-I3 admitted as before; Helm sets
+// it only where Istio is enforced.
+func drawdownCallerRequired(umPrincipal string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if umPrincipal == "" || principalFromXFCC(c.GetHeader(headerXFCC)) == umPrincipal {
+			c.Next()
+			return
+		}
+		gincommon.AbortWithProblem(c, problem.NewForbiddenError("ENT-I3 is only accessible to commercial-usage-metering."))
 	}
 }
 

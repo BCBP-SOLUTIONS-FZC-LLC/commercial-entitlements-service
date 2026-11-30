@@ -115,7 +115,11 @@ func main() {
 	trialRepo := pgadapter.NewTrialRepository(pool)
 	iamClient := iamclientadapter.New(rawLog)
 	catalogSvc := service.NewCatalogService(iamClient, cache, nil).WithLogger(rawLog)
-	effectSvc := service.NewEffectiveSetService(snapshotRepo, overrideRepo, addonRepo, trialRepo, catalogSvc, iamClient, cache, txRunner)
+	effectSvc := service.NewEffectiveSetService(snapshotRepo, overrideRepo, addonRepo, trialRepo, catalogSvc, iamClient, cache, txRunner).
+		WithCeilingSources(service.CeilingSources{
+			Drawdowns: drawdownRepo,
+			Resets:    pgadapter.NewCounterResetRepository(pool),
+		})
 	overrideSvc := service.NewOverrideService(overrideRepo, effectSvc, txRunner)
 	addonSvc := service.NewAddonService(addonRepo, drawdownRepo, shortfallRepo, effectSvc, txRunner)
 

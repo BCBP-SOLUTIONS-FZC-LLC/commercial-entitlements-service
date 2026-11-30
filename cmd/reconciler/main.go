@@ -250,8 +250,13 @@ func run() int {
 	snapshotRepo := pgadapter.NewSnapshotRepository(pool)
 	catalogCacheRepo := pgadapter.NewCatalogCacheRepository(pool)
 	catalogSvc := service.NewCatalogService(iamClient, cache, nil).WithLogger(rawLog)
+	ceilingSrc := service.CeilingSources{
+		Drawdowns: pgadapter.NewDrawdownRepository(pool),
+		Resets:    pgadapter.NewCounterResetRepository(pool),
+	}
 	effectSvc := service.NewEffectiveSetService(snapshotRepo, overrideRepo, addonRepo,
 		pgadapter.NewTrialRepository(pool), catalogSvc, iamClient, cache, txRunner).WithLogger(rawLog).
+		WithCeilingSources(ceilingSrc).
 		WithRecomputeHook(func(cause domain.EffectiveSetCause, noop, failed bool, d time.Duration) {
 			outcome := metrics.OutcomeComputed
 			if failed {
@@ -272,6 +277,7 @@ func run() int {
 		OutboxRunner:           outboxRunner,
 		Cache:                  cache,
 		Snapshots:              snapshotRepo,
+		Ceiling:                ceilingSrc,
 		EffectSvc:              effectSvc,
 		ExpiryAudit:            service.ExpiryAuditEntries{},
 		Plans:                  iamClient,

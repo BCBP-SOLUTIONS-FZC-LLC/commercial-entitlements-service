@@ -121,6 +121,10 @@ env:
   SHORTFALL_REPEAT_COUNT: "2"
   SHORTFALL_REPEAT_WINDOW_MONTHS: "3"
 
+  # ENT-D13e: conversion resets the token counter and restarts the ceiling's
+  # add-back. Off until Product decides conversion resets counters (E-7 / P-6).
+  FEATURE_CONVERSION_RESET: "false"
+
   # Prometheus pushgateway — reconciler jobs push metrics here when set.
   PROMETHEUS_PUSHGATEWAY_URL: ""
 
@@ -288,6 +292,20 @@ billingCaller:
     kubernetes.io/metadata.name: billing
   podSelector:
     app.kubernetes.io/name: commercial-billing
+
+# Usage & Metering records add-on drawdowns (ENT-I3) and reads ENT-I1 (UM-OQ-3).
+# It runs in the commercial namespace, which callers.istio.existingCallerNamespaces
+# already admits, so no ALLOW rule is needed. Where Istio is enforced
+# (callers.enabled and callers.istio.enabled):
+#   - a DENY AuthorizationPolicy refuses POST */entitlements/drawdown from any
+#     other principal;
+#   - USAGE_METERING_CALLER_PRINCIPAL is set, and the app's
+#     drawdownCallerRequired answers 403 to any other principal on ENT-I3.
+# Without Istio (dev) neither renders: there is no verified principal to check.
+usageMeteringCaller:
+  enabled: true
+  namespace: commercial
+  serviceAccountName: commercial-usage-metering
 
 # Callers admission — L7 Istio enforcement toggled per env.
 # Default false; set true in values-staging/prod.yaml once Istio is confirmed.

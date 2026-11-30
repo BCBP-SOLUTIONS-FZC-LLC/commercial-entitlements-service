@@ -45,6 +45,13 @@ type RouterConfig struct {
 	// to GET ENT-I1 (B-2). Empty disables principal admission.
 	BillingPrincipal string
 
+	// UsageMeteringPrincipal is Usage & Metering's mTLS principal
+	// ("cluster.local/ns/commercial/sa/commercial-usage-metering"). A request
+	// carrying it is admitted to the internal group, and when set it is the
+	// only caller admitted to ENT-I3 (UM-OQ-3). Empty leaves ENT-I3 open to
+	// any admitted internal caller (local dev without a mesh).
+	UsageMeteringPrincipal string
+
 	Postgres  Pinger
 	Cache     Pinger
 	Outbox    Pinger
@@ -93,6 +100,11 @@ func maxBodySize() gin.HandlerFunc {
 //   - /api/v1/operator/**                              (operator endpoints)
 func NewRouter(cfg RouterConfig) *Router {
 	engine := gin.New()
+	// Route on the escaped path (values are still unescaped). Istio's BASE
+	// path normalisation does not decode %2F, so ".../entitlements%2Fdrawdown"
+	// misses the ENT-I3 DENY policy's suffix match; with RawPath routing it
+	// matches no route here (404) instead of reaching ENT-I3 (UM-OQ-3).
+	engine.UseRawPath = true
 
 	// ObservabilityMiddlewares installs Prometheus + OTel spans + access log +
 	// request timeout. Must be first so all other handlers are traced.
@@ -155,23 +167,25 @@ func NewRouter(cfg RouterConfig) *Router {
 	api := engine.Group("/api/v1")
 
 	// Internal service-to-service routes (ENT-I1, ENT-I2, ENT-I3).
-	// internalServiceRequired admits x-service-token callers and Billing by its
-	// mTLS principal; billingReadOnly confines Billing to GET ENT-I1.
+	// internalServiceRequired admits x-service-token callers and Billing and
+	// Usage & Metering by their mTLS principals; billingReadOnly confines
+	// Billing to GET ENT-I1; drawdownCallerRequired confines ENT-I3 to Usage &
+	// Metering's principal (UM-OQ-3).
 	internal := api.Group("/internal")
 	// D-016: gateway identity (x-user-id + x-tenant-id) is required first, so a
 	// bare x-service-token (or Billing principal) without identity headers is a
 	// 401 before anything is processed (LLD §5.2).
 	internal.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
-	internal.Use(internalServiceRequired(cfg.BillingPrincipal))
+	internal.Use(internalServiceRequired(cfg.BillingPrincipal, cfg.UsageMeteringPrincipal))
 	internal.Use(billingReadOnly(cfg.BillingPrincipal))
 	{
 		internalTenant := internal.Group("/tenants/:id")
 		internalTenant.Use(tenantIDGate())
-		internalTenant.Use(tenantRLSContext())                                                 // D-013: RLS tenant = path :id
-		internalTenant.GET("/entitlements", cfg.EntitlementHandler.GetEffectiveSetInternal)    // ENT-I1
-		internalTenant.POST("/entitlements/recompute", cfg.EntitlementHandler.Recompute)       // ENT-I1b
-		internalTenant.GET("/plans/current", cfg.PlansHandler.GetCurrentPlan)                  // ENT-I2
-		internalTenant.POST("/entitlements/drawdown", cfg.AddonHandler.RecordDrawdownInternal) // ENT-I3
+		internalTenant.Use(tenantRLSContext())                                                                                                     // D-013: RLS tenant = path :id
+		internalTenant.GET("/entitlements", cfg.EntitlementHandler.GetEffectiveSetInternal)                                                        // ENT-I1
+		internalTenant.POST("/entitlements/recompute", cfg.EntitlementHandler.Recompute)                                                           // ENT-I1b
+		internalTenant.GET("/plans/current", cfg.PlansHandler.GetCurrentPlan)                                                                      // ENT-I2
+		internalTenant.POST("/entitlements/drawdown", drawdownCallerRequired(cfg.UsageMeteringPrincipal), cfg.AddonHandler.RecordDrawdownInternal) // ENT-I3
 	}
 
 	// Tenant-scoped JWT routes (ENT-T1).

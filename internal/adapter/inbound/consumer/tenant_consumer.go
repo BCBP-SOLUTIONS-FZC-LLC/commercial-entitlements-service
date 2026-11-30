@@ -3,6 +3,9 @@ package consumer
 import (
 	"context"
 	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 
@@ -21,7 +24,23 @@ type TenantEventConsumer struct {
 	trialSvc  port.TrialService
 	addons    port.AddonForfeiter
 	forget    port.TenantForgetter
+	resetter  ConversionCounterResetter
 	log       port.Logger
+}
+
+// ConversionCounterResetter resets a converting tenant's token counter and
+// rewrites its ceiling (ENT-D13e).
+type ConversionCounterResetter interface {
+	ResetConversionCounter(ctx context.Context, tenantID uuid.UUID, resetAt time.Time) error
+}
+
+// WithConversionCounterReset wires the conversion counter reset (ENT-D13e).
+// Wire it only when Product has decided that conversion resets the counters
+// (E-7 / P-6, FEATURE_CONVERSION_RESET); unwired, TenantConverted leaves the
+// counter alone.
+func (c *TenantEventConsumer) WithConversionCounterReset(r ConversionCounterResetter) *TenantEventConsumer {
+	c.resetter = r
+	return c
 }
 
 // WithTenantForgetter wires the snapshot drop for tenants Core no longer knows (F1).
@@ -101,6 +120,17 @@ func (c *TenantEventConsumer) handleOffboard(ctx context.Context, env events.Env
 		if err := c.trialSvc.PurgeTrialForTenant(ctx, payload.TenantID); err != nil {
 			c.log.Warn("tenant consumer: purge trial failed",
 				map[string]interface{}{"tenant_id": payload.TenantID, "error": err.Error()})
+		}
+	}
+	if env.Type == "TenantConverted" && c.resetter != nil {
+		// ENT-D13e: the reset time is the event's time, the same conversion
+		// moment Usage & Metering splits the period at.
+		resetAt := env.Timestamp
+		if resetAt.IsZero() {
+			resetAt = time.Now().UTC()
+		}
+		if err := c.resetter.ResetConversionCounter(ctx, payload.TenantID, resetAt); err != nil {
+			return err
 		}
 	}
 	_, err := c.effectSvc.Recompute(ctx, payload.TenantID, domain.CauseTenantLifecycle)

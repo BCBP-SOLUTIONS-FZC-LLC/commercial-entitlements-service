@@ -112,7 +112,8 @@ Current migrations in `internal/adapter/outbound/postgres/migrations/`:
 - **`000005_quota_addon_refunds`** — append-only refund ledger keyed by Billing `refund_id` (F-3); system of record for refunded amounts.
 - **`000006_quota_addon_status_refunded`** — adds `refunded` to `quota_addon_status` (ENT-D16).
 - **`000007_quota_addon_status_forfeited`** — adds `forfeited` to `quota_addon_status` (E-9): active packs are forfeited, not deleted, on `TenantMembershipsPurged` (drawdown/refund ledgers reference them `ON DELETE RESTRICT`).
-- **`000008_grant_snapshot_delete`** — grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app` (D-043): the server's gone-tenant cleanup (`ForgetTenant`, F1) deletes snapshots on the app pool.
+- **`000008_quota_counter_resets`** — table `quota_counter_resets` (ENT-D13e, UM-OQ-1): one row per tenant, limit key and month with the latest conversion counter reset; RLS + `tenant_isolation_quota_counter_resets`; app role `SELECT, INSERT, UPDATE`.
+- **`000009_grant_snapshot_delete`** — grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app` (D-043): the server's gone-tenant cleanup (`ForgetTenant`, F1) deletes snapshots on the app pool.
 
 `postgres.MigrateSchema` runs `outbox.ApplySchema` then `auditoutbox.ApplySchema` **then** domain migrations (MIG-2). Runs once per release via the Helm pre-install/pre-upgrade hook Job (`cmd/migrate`); server runs at startup only when `RUN_MIGRATIONS` is unset or true.
 

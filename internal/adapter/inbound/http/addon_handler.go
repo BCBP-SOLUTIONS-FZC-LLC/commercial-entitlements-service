@@ -173,6 +173,8 @@ func (h *AddonHandler) ListDrawdowns(c *gin.Context) {
 //	@Param		body	body		RecordDrawdownBody	true	"Drawdown request"
 //	@Success	201		{object}	DrawdownResponse
 //	@Failure	400		{object}	map[string]interface{}
+//	@Failure	401		{object}	map[string]interface{}	"No x-service-token and no admitted mTLS principal"
+//	@Failure	403		{object}	map[string]interface{}	"Caller is not commercial-usage-metering (UM-OQ-3)"
 //	@Router		/api/v1/internal/tenants/{id}/entitlements/drawdown [post]
 func (h *AddonHandler) RecordDrawdownInternal(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

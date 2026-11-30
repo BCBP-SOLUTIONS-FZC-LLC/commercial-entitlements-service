@@ -3,7 +3,7 @@ flowchart TD
         K1["ent:tenant:{tenantID}\nEffective set for a tenant\nTTL 300s\nWritten by: RecomputeEntitlements\nRead by: GetEffectiveSet\nInvalidated by: any override/addon/trial mutation"]
         K2["ent:plans:{planCode}\nPlan definition from IAM Catalog\nTTL 600s\nWritten by: catalog-refresh binary\nRead by: RecomputeEntitlements\nInvalidated by: catalog-refresh"]
         K3["quota:tenant:{tenantID}:{limitKey}\nComputed quota ceiling (plan + addons)\nTTL 32 days (quotaCeilingTTL)\nWritten by: RecomputeEntitlements\nRead by: drawdown check\nSet by: recompute that writes a snapshot\nRefreshed (SET NX + EXPIRE): no-op recompute\noutside a tx + monthly quota-reset (R-1)\nDeleted: tenant gone after offboard/purge (F1)"]
-        K4["quota:usage:{tenantID}:{limitKey}:{period}\nUsage counter (drawdowns in period)\nTTL = end of billing period\nWritten by: Drawdown commit\nRead by: drawdown check (ENT-INV-3)\nInvalidated by: quota-reset reconciler"]
+        K4["quota:usage:{tenantID}:{limitKey}:{period}\nUsage counter (tokens used in period)\nTTL set by Rate Limit Service (Entitlements sets none)\nWritten by: Rate Limit Service (INCR)\nRead by: Rate Limit Service, Usage & Metering\nDeleted: month M−2 by quota-reset reconciler (UM-OQ-6)"]
     end
 
     subgraph invariants["Cache Invariants"]
@@ -15,5 +15,5 @@ flowchart TD
         I2["Addon grant/expire/refund → delete quota:tenant:{id}:{key}"]
         I3["Billing event (plan change) → delete ent:tenant:{id} + ent:plans:{code}"]
         I4["Trial assign/end → delete ent:tenant:{id}"]
-        I5["Quota reset reconciler → delete quota:usage:{id}:*:{period}"]
+        I5["Quota reset reconciler → delete quota:usage:{id}:*:{M−2 period}"]
     end

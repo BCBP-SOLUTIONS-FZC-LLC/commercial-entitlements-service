@@ -122,7 +122,11 @@ func main() {
 	catalogSvc := service.NewCatalogService(iamClient, cache, starter).
 		WithLogger(rawLog).
 		WithCatalogCache(catalogCacheRepo)
-	effectSvc := service.NewEffectiveSetService(snapshotRepo, overrideRepo, addonRepo, trialRepo, catalogSvc, iamClient, cache, txRunner)
+	effectSvc := service.NewEffectiveSetService(snapshotRepo, overrideRepo, addonRepo, trialRepo, catalogSvc, iamClient, cache, txRunner).
+		WithCeilingSources(service.CeilingSources{
+			Drawdowns: pgadapter.NewDrawdownRepository(pool),
+			Resets:    pgadapter.NewCounterResetRepository(pool),
+		})
 	_ = effectSvc
 	ctx := context.Background()
 	planCodes, err := catalogCacheRepo.ListPlanCodes(ctx)

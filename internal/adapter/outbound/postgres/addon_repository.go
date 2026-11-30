@@ -291,6 +291,21 @@ func (r *DrawdownRepository) GetByRequestID(ctx context.Context, tenantID uuid.U
 }
 
 // ListByTenantAndKey returns drawdowns for a tenant+key, newest first.
+// SumCoveredInWindow returns Σ tokens_consumed (covered tokens) of the
+// tenant's drawdowns for limitKey with period_start in [from, to): the Sc of
+// the ENT-D13a ceiling.
+func (r *DrawdownRepository) SumCoveredInWindow(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, from, to time.Time) (int64, error) {
+	var sum int64
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(tokens_consumed), 0)::bigint
+			FROM quota_addon_drawdowns
+			WHERE tenant_id=$1 AND limit_key=$2 AND period_start >= $3 AND period_start < $4`,
+			tenantID, string(limitKey), from.UTC(), to.UTC()).Scan(&sum)
+	})
+	return sum, err
+}
+
 func (r *DrawdownRepository) ListByTenantAndKey(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddonDrawdown, error) {
 	var out []domain.QuotaAddonDrawdown
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {

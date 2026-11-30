@@ -440,6 +440,7 @@ type fakeDrawdownRepo struct {
 	byReqID   map[uuid.UUID]*domain.QuotaAddonDrawdown
 	insertErr error
 	getErr    error
+	sumErr    error
 }
 
 func newDrawdownRepo() *fakeDrawdownRepo {
@@ -475,6 +476,21 @@ func (r *fakeDrawdownRepo) GetByRequestID(_ context.Context, tenantID uuid.UUID,
 	}
 	cp := *d
 	return &cp, nil
+}
+
+func (r *fakeDrawdownRepo) SumCoveredInWindow(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, from, to time.Time) (int64, error) {
+	if r.sumErr != nil {
+		return 0, r.sumErr
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var sum int64
+	for _, d := range r.drawdowns {
+		if d.TenantID == tenantID && d.LimitKey == limitKey && !d.PeriodStart.Before(from) && d.PeriodStart.Before(to) {
+			sum += d.TokensConsumed
+		}
+	}
+	return sum, nil
 }
 
 func (r *fakeDrawdownRepo) ListByTenantAndKey(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddonDrawdown, error) {
@@ -778,6 +794,10 @@ type fakeCache struct {
 	effectiveSets map[uuid.UUID]*domain.EffectiveSet
 	plans         map[string]*domain.Plan
 	ceilings      map[string]*int64
+	// ENT-D13c/e: ceiling deletes (gone tenants only) and counter deletes.
+	ceilingDeletes int
+	counterDeletes []string
+	deleteCountErr error
 
 	getEffSetFn     func(ctx context.Context, tenantID uuid.UUID) (*domain.EffectiveSet, error)
 	setEffSetErr    error
@@ -825,9 +845,7 @@ func (c *fakeCache) InvalidateEffectiveSet(_ context.Context, tenantID uuid.UUID
 }
 
 func (c *fakeCache) RefreshQuotaCeiling(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, ceiling *int64) error {
-	if ceiling == nil {
-		return nil
-	}
+	// nil restores the unlimited sentinel (ENT-D13c), stored as a nil value.
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	k := tenantID.String() + ":" + string(limitKey)
@@ -845,6 +863,24 @@ func (c *fakeCache) SetQuotaCeiling(_ context.Context, tenantID uuid.UUID, limit
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ceilings[tenantID.String()+":"+string(limitKey)] = ceiling
+	return nil
+}
+
+func (c *fakeCache) DeleteQuotaCeiling(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.ceilings, tenantID.String()+":"+string(limitKey))
+	c.ceilingDeletes++
+	return nil
+}
+
+func (c *fakeCache) DeleteUsageCounter(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error {
+	if c.deleteCountErr != nil {
+		return c.deleteCountErr
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.counterDeletes = append(c.counterDeletes, tenantID.String()+":"+string(limitKey)+":"+period)
 	return nil
 }
 

@@ -2894,6 +2894,8 @@ Tender Service namespace, ServiceAccount, and pod label are needed to admit Tend
 
 All errors follow `gincommon.ErrorResponse`: `{"code": "<snake_case>", "message": "…"}`.
 
+> **As built (rev 1.36): what is on the wire.** Every error is an RFC 9457 problem (`application/problem+json`): `type`, `title`, `status`, `detail`, `instance`, `traceId`, `timestamp` and an upper-snake **`errorCode`**. `HandleError` (`internal/adapter/inbound/http/errors.go`) maps each domain error to a status and then to gincommon's **generic** problem type for that status, so the `errorCode` is per status, not per domain code: `400` → `BAD_REQUEST` (binding errors `VALIDATION_FAILED`), `401` → `UNAUTHORIZED`, `403` → `FORBIDDEN`, `404` → `NOT_FOUND`, `409` → `CONFLICT`, `503` → `SERVICE_UNAVAILABLE`, `500` → `INTERNAL_ERROR`. The snake_case codes in the table below are internal (domain sentinels, logs and `detail` text), **not** the `errorCode` a caller sees. Router-level errors carry their own codes: unknown path → `404 ROUTE_NOT_FOUND`; known path, unsupported method → `405 METHOD_NOT_ALLOWED`. Callers that must tell an unknown resource from a client bug match `errorCode`: **ENT-I1 with no snapshot for the tenant answers `404 NOT_FOUND`** (detail `no entitlement snapshot for tenant`), never `ROUTE_NOT_FOUND` or `METHOD_NOT_ALLOWED`.
+
 | HTTP | `code` | Endpoint(s) | Condition |
 |---|---|---|---|
 | 400 | `invalid_limit_key` | ENT-O1/O2/O4 | `:key` not in `entitlement_limit_key` enum |
@@ -2908,7 +2910,7 @@ All errors follow `gincommon.ErrorResponse`: `{"code": "<snake_case>", "message"
 | 400 | `invalid_period_start` | ENT-I3 | `period_start` is not the first day of a month |
 | 403 | `forbidden` | ENT-T1 | `x-tenant-id` does not match `:id` |
 | 403 | `operator_role_required` | ENT-O1/O2/O3/O4/O5 | `platform_operator` role missing |
-| 404 | `tenant_not_found` | ENT-I1/T1 | No snapshot and I-17 returns 404 |
+| 404 | `snapshot_not_found` (wire: `NOT_FOUND`) | ENT-I1/T1 | No entitlement snapshot for the tenant. ENT-I1 reads cache → snapshot and never recomputes on read, so this means the tenant is unknown to this service or not yet computed |
 | 404 | `override_not_found` | ENT-O2/O4(DELETE) | No override exists for `(tenant_id, key)` |
 | 404 | `trial_assignment_not_found` | ENT-O3 (GET) | No trial assignment exists |
 | 405 | `METHOD_NOT_ALLOWED` (type `method-not-allowed`) | any route | Known path, unsupported method (e.g. `DELETE` on ENT-I1); `Allow` lists the supported methods. An unknown path is `404`. Rendered as RFC 9457 by gincommon (`HandleMethodNotAllowed`, rev 1.35) |

@@ -241,7 +241,7 @@ func TestAuditEntries_Overrides(t *testing.T) {
 				assert.Contains(t, e.Metadata, "value")
 				assert.Nil(t, e.Metadata["value"], "null value means unlimited")
 				assert.Equal(t, "evaluation", e.Metadata["reason"])
-				assert.Equal(t, "trial_entitlement_override", e.Target.Type)
+				assert.Equal(t, "entitlement_override", e.Target.Type)
 			},
 		},
 		{

@@ -12,7 +12,8 @@ import (
 
 // Override audit (Audit Log LLD §7.1, D-32). Subscription and trial overrides
 // share config.entitlement_override.set / .removed / .expired, told apart by
-// metadata scope.
+// metadata scope. Both scopes share the target type entitlement_override, so a
+// query by target shows a limit's whole override history (Audit Log D-32).
 const (
 	overrideScopeSubscription = "subscription"
 	overrideScopeTrial        = "trial"
@@ -70,16 +71,9 @@ func (o overrideAudit) entry() port.AuditEntry {
 		Action:          a.action,
 		SourceEventType: a.sourceEventType,
 		Actor:           o.actor,
-		Target:          &port.AuditTarget{Type: overrideTargetType(o.scope), ID: string(o.limitKey)},
+		Target:          &port.AuditTarget{Type: "entitlement_override", ID: string(o.limitKey)},
 		OccurredAt:      o.at,
 		Metadata:        meta,
 		IdempotencyKey:  uuid.NewSHA1(uuid.NameSpaceDNS, []byte(seed)).String(),
 	}
-}
-
-func overrideTargetType(scope string) string {
-	if scope == overrideScopeTrial {
-		return "trial_entitlement_override"
-	}
-	return "entitlement_override"
 }

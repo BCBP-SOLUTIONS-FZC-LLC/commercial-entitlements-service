@@ -100,7 +100,10 @@ type EffectiveSet struct {
 	ComputedAt   time.Time               `json:"computed_at"`
 	// AddonEligibility reports per-resource eligibility for quota add-on purchases.
 	// Billing reads llm_tokens in v1 for the BIL-ADD-1 check (BL-OQ-3).
-	// Keys: "llm_tokens", "api_requests". Reasons: "trial", "not_active", "unlimited_quota".
+	// Keys: "llm_tokens", "api_requests". Reasons: "trial" (api_requests only:
+	// during a trial only token add-ons may be bought, HLD v0.69 P-5),
+	// "not_active" (neither active nor trial; an expired trial is suspended),
+	// "unlimited_quota". llm_tokens is eligible during a trial (E-10).
 	AddonEligibility map[string]AddonResourceEligibility `json:"addon_eligibility"`
 }
 

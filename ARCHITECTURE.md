@@ -20,7 +20,7 @@ The service is organised in concentric Clean Architecture layers. Inner layers h
 graph TD
     subgraph cmd["Composition Roots — cmd/ (six binaries, one image)"]
         server["cmd/server\nwire all deps: pgcommon.NewPool + GUCProvider (RLS-6) + BYPASSRLS sysPool\nRUN_MIGRATIONS false (Helm hook owns it)\n4 SQS consumers (billing/tenant/catalog/membership-entitlements-q)\noutbox runner + auditoutbox runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (≤30s) → outbox (30s) → pools\nterminationGracePeriodSeconds=75"]
-        reconciler["cmd/reconciler\n--job=<name> dispatch, 5 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
+        reconciler["cmd/reconciler\n--job=<name> dispatch, 6 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset · catalog-refresh\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
         worker["cmd/worker\nTemporal workflow worker\ncatalog fan-out workflow"]
         migrate_bin["cmd/migrate\nMIGRATION_DATABASE_URL direct, MIGRATE_TIMEOUT=10m\nHelm pre-install/pre-upgrade hook Job"]
         expiry_bin["cmd/expiry\nstandalone addon/override expiry sweep"]
@@ -35,7 +35,7 @@ graph TD
 
     subgraph adapters_out["Outbound Adapters — internal/adapter/outbound/"]
         postgres["postgres/\nEntitlementRepository · OverrideRepository\nAddonRepository · ShortfallRepository · TrialRepository\nIdempotencyRepository (inbox.NewStore)\nplan_catalog_cache table access\nOptimistic locking (record_version) on 7 tables (CONC-1)\nmigrations/ 000001_initial_schema + 000002_addon_billing_ref"]
-        valkey["valkey/\nValkeyCache\neff-set: ent:tenant:{id}  TTL 300s\nplan-def: ent:plans:{code}  TTL 600s\nquota-ceil: quota:tenant:{id}:{key}  TTL 330s\nusage-ctr: quota:usage:{id}:{key}:{period}  TTL=period end"]
+        valkey["valkey/\nValkeyCache\neff-set: ent:tenant:{id}  TTL 300s\nplan-def: ent:plans:{code}  TTL 600s\nquota-ceil: quota:tenant:{id}:{key}  TTL 32d\nusage-ctr: quota:usage:{id}:{key}:{period}  TTL=period end"]
         eventbus["eventbus/\nPublisher.EnqueueOrdered keyed {tenant_id} under advisory lock\nGlueCodec (commercial-entitlements-events)\nschemas/tenant_entitlements_changed.json embedded via go:embed"]
         iamclient["iamclient/\nIAMCatalogClient (HTTP)\nGET /internal/plans from IAM_CATALOG_BASE_URL"]
         auditrecorder["auditrecorder/\nplatform-audit auditoutbox.Enqueuer\npending_audit_entries in business tx (PA-INV-3)"]
@@ -176,7 +176,7 @@ Optimistic locking (`record_version` in `WHERE`, `ErrOptimisticLockConflict` on 
 |---|---|---|---|
 | `ent:tenant:{tenantID}` | 300s | `RecomputeEntitlements` | Override/addon/trial mutation |
 | `ent:plans:{planCode}` | 600s | `catalog-refresh` | Billing plan-change event |
-| `quota:tenant:{tenantID}:{limitKey}` | 330s | `RecomputeEntitlements` | Addon grant/expire/refund |
+| `quota:tenant:{tenantID}:{limitKey}` | 32 days | `RecomputeEntitlements` | Addon grant/expire/refund |
 | `quota:usage:{tenantID}:{limitKey}:{period}` | period end | Drawdown commit | `quota-reset` reconciler |
 
 **CACHE-1:** Valkey is advisory only. Cache errors degrade gracefully — service falls back to Postgres. No RLS on Valkey; tenant isolation is enforced at the repository layer before any cache write.

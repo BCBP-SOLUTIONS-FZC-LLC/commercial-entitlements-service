@@ -329,6 +329,36 @@ func TestSetQuotaCeiling_NonNil(t *testing.T) {
 	assert.Equal(t, ceiling, val)
 }
 
+// R-1: RefreshQuotaCeiling restores a missing key, but never replaces an
+// existing value; it only extends the TTL.
+func TestRefreshQuotaCeiling_RestoresMissing_NeverOverwrites(t *testing.T) {
+	c := newTestCache(t)
+	ctx := context.Background()
+	tenantID := uuid.New()
+	key := quotaCeilingKey(tenantID, domain.LimitKeyLLMTokenQuotaMonthly)
+
+	older, newer := int64(100), int64(200)
+	require.NoError(t, c.RefreshQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, &older))
+	val, err := c.rdb.Get(ctx, key).Int64()
+	require.NoError(t, err)
+	assert.Equal(t, older, val, "missing key restored")
+
+	require.NoError(t, c.SetQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, &newer))
+	require.NoError(t, c.rdb.Expire(ctx, key, time.Minute).Err())
+	require.NoError(t, c.RefreshQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, &older))
+	val, err = c.rdb.Get(ctx, key).Int64()
+	require.NoError(t, err)
+	assert.Equal(t, newer, val, "a refresh never overwrites")
+	ttl, err := c.rdb.TTL(ctx, key).Result()
+	require.NoError(t, err)
+	assert.Greater(t, ttl, 24*time.Hour, "TTL extended to quotaCeilingTTL")
+
+	require.NoError(t, c.RefreshQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, nil), "nil is a no-op")
+	val, err = c.rdb.Get(ctx, key).Int64()
+	require.NoError(t, err)
+	assert.Equal(t, newer, val)
+}
+
 func TestSetQuotaCeiling_Nil_DeletesKey(t *testing.T) {
 	c := newTestCache(t)
 	ctx := context.Background()

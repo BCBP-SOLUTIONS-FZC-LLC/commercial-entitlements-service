@@ -99,12 +99,26 @@ func TestFetchPlan_CodeMissingFromBulk_ReturnsPlanNotFound(t *testing.T) {
 
 // ── D3: upstream status mapping onto existing domain codes ──────────────────
 
-func TestFetchTenantSubscription_404_IsTenantNotFoundDomainError(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	_, err := c.FetchTenantSubscription(context.Background(), uuid.New())
-	assertDomainCode(t, err, domain.ErrTenantNotFound)
+// Only Core's own TENANT_NOT_FOUND problem means the tenant is gone; any
+// other 404 (wrong base URL, route, mesh) stays retryable as upstream_unavailable.
+func TestFetchTenantSubscription_404_DomainErrors(t *testing.T) {
+	t.Run("Core TENANT_NOT_FOUND problem is tenant_not_found", func(t *testing.T) {
+		c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"type":"about:blank","title":"Not Found","status":404,"errorCode":"TENANT_NOT_FOUND"}`))
+		}))
+		_, err := c.FetchTenantSubscription(context.Background(), uuid.New())
+		assertDomainCode(t, err, domain.ErrTenantNotFound)
+	})
+	t.Run("bare 404 is upstream_unavailable", func(t *testing.T) {
+		c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		_, err := c.FetchTenantSubscription(context.Background(), uuid.New())
+		assertDomainCode(t, err, domain.ErrUpstreamUnavailable)
+		assert.NotErrorIs(t, err, domain.ErrTenantNotFound)
+	})
 }
 
 func TestFetchTenantSubscription_UpstreamFailures_AreUpstreamUnavailable(t *testing.T) {

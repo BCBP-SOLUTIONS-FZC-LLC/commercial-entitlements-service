@@ -271,6 +271,10 @@ func (c *e2eFakeCache) SetEffectiveSet(_ context.Context, _ uuid.UUID, _ *domain
 	return nil
 }
 func (c *e2eFakeCache) InvalidateEffectiveSet(_ context.Context, _ uuid.UUID) error { return nil }
+func (c *e2eFakeCache) RefreshQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ *int64) error {
+	return nil
+}
+
 func (c *e2eFakeCache) SetQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ *int64) error {
 	return nil
 }

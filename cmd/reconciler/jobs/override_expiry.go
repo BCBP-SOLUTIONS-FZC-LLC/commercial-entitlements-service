@@ -45,6 +45,9 @@ func OverrideExpiry(ctx context.Context, jctx *Context) (Result, error) {
 		}
 		if jctx.EffectSvc != nil {
 			if _, err := jctx.EffectSvc.Recompute(ctx, ov.TenantID, domain.CauseOverrideChange); err != nil {
+				// The override is already removed; the tenant's limit stays
+				// stale until its next recompute. Counted so the run is not green.
+				res.Failed++
 				jctx.Logger.Warn("override-expiry: recompute failed",
 					"tenant_id", ov.TenantID, "error", err.Error())
 			}

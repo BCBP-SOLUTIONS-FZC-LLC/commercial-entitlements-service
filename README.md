@@ -70,7 +70,7 @@ See `Makefile` for the complete target list (`make help`).
 | Binary | Source | Purpose |
 |--------|--------|---------|
 | `server` | `cmd/server` | HTTP API + 4 SQS consumers + transactional outbox runner + audit runner |
-| `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`) for expiry, pruning, and quota-reset |
+| `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`) for expiry, pruning, catalog refresh, and quota-reset |
 | `worker` | `cmd/worker` | Temporal workflow worker for catalog fan-out |
 | `migrate` | `cmd/migrate` | Schema migration (Helm pre-upgrade Job) |
 | `expiry` | `cmd/expiry` | One-shot addon/override expiry sweep (can run standalone) |
@@ -437,7 +437,8 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `addon-expiry` | `commercial-entitlements-addon-expiry` | Sweep `quota_addons` where `status='active'` and `expires_at <= now` |
 | `outbox-prune` | `commercial-entitlements-outbox-prune` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` |
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` |
-| `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{prev_period}` at billing period rollover (ENT-D13) |
+| `catalog-refresh` | `commercial-entitlements-catalog-refresh` | Hourly: apply changed Catalog plan definitions to every tenant on the plan, without Temporal (option A, ENT-RISK-4) |
+| `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{prev_period}` at billing period rollover (ENT-D13), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) |
 
 ---
 
@@ -487,7 +488,7 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 
 | Operation | Dependency | Adapter package | Posture | On failure |
 |---|---|---|---|---|
-| Recompute step 1 — fetch tenant plan context (every Recompute) | **IAM Org Membership** `GET /api/v1/internal/tenants/:id/plan-context` (I-17) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry |
+| Recompute step 1 — fetch tenant plan context (every Recompute) | **IAM Org Membership** `GET /api/v1/internal/tenants/:id/plan-context` (I-17) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry (except I-17 `tenant_not_found` after a purge: `TenantMembershipsPurged` and Billing add-on events are acked, E-9 / T-1) |
 | Recompute step 2 — fetch plan definition on cache miss | **iam-catalog-admin** CAT-I2 `GET /api/v1/internal/plans` (bulk; plan picked by code; via `IAM_CATALOG_BASE_URL`) | `outbound/iamclient/` | fail-closed on cold Postgres cache; falls back to Postgres cache on warm cache | Cold cache + IAM outage → `503`; warm cache → serves from Postgres/Valkey |
 | Catalog fan-out — trigger per-tenant Recompute after `PlanCatalogChanged` | **Temporal** (optional) | `temporal/starter.go` | degraded-open | If `TEMPORAL_HOST_PORT` unset or Temporal unavailable, fan-out is skipped; each tenant recomputes on next read |
 | Audit log entries (override set/remove/expiry; add-on grant/revoke/expiry/forfeit; trial-profile assignment) | **Audit Log Service** (AL-5) | `outbound/auditrecorder/` + platform-audit runner | queued (async) | Entries stay in `pending_audit_entries` and deliver after recovery; the request never fails or waits |

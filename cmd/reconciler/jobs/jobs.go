@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/outbox"
+	"github.com/google/uuid"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 )
 
@@ -29,6 +31,12 @@ type PruneableInbox interface {
 	Prune(ctx context.Context, olderThan time.Duration, batchLimit int) (int64, error)
 }
 
+// SnapshotLister pages through every tenant's latest snapshot (reconciler
+// BYPASSRLS pool). Used by quota-reset to refresh ENT-D13 ceilings (R-1).
+type SnapshotLister interface {
+	ListLimitsAfter(ctx context.Context, after uuid.UUID, limit int) ([]domain.EntitlementSnapshot, error)
+}
+
 // Context carries all infrastructure dependencies for a reconciler job run.
 type Context struct {
 	TxRunner   port.TxRunner
@@ -38,7 +46,13 @@ type Context struct {
 	EffectSvc  port.EffectiveSetService
 	TrialSvc   port.TrialService
 	Cache      port.Cache
-	Inbox      PruneableInbox
+	Snapshots  SnapshotLister
+	// catalog-refresh (option A, ENT-RISK-4).
+	Plans        PlanSource
+	PlanRefresh  PlanRefresher
+	AppliedPlans AppliedPlanStore
+	PlanTenants  PlanTenantLister
+	Inbox        PruneableInbox
 
 	OutboxRunner *outbox.Runner
 	Logger       port.SlogStyleLogger

@@ -135,6 +135,15 @@ func (r *SnapshotRepository) GetLatest(ctx context.Context, tenantID uuid.UUID) 
 	return &snap, nil
 }
 
+// Delete removes the tenant's snapshot row. Used when Core no longer knows the
+// tenant (offboarded or purged): LLD §7.2 / §15.2. A missing row is not an error.
+func (r *SnapshotRepository) Delete(ctx context.Context, tenantID uuid.UUID) error {
+	return wrapConnErr(withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM entitlement_snapshots WHERE tenant_id = $1`, tenantID)
+		return err
+	}))
+}
+
 // listTenantIDsByPlanPageSize is the maximum rows returned per
 // ListTenantIDsByPlan call. Keeps the activity memory footprint bounded.
 // When a plan has more tenants the caller (Temporal workflow) must page by
@@ -169,4 +178,73 @@ func (r *SnapshotRepository) ListTenantIDsByPlan(ctx context.Context, planCode s
 		return rows.Err()
 	})
 	return ids, err
+}
+
+// ListLimitsAfter returns up to limit snapshots with tenant_id > after, ordered
+// by tenant_id, carrying only TenantID, State and Limits. Cross-tenant: it is
+// for the reconciler's BYPASSRLS pool (quota-reset ceiling refresh, R-1); on
+// the app pool RLS returns only the bound tenant's row.
+func (r *SnapshotRepository) ListLimitsAfter(ctx context.Context, after uuid.UUID, limit int) ([]domain.EntitlementSnapshot, error) {
+	var out []domain.EntitlementSnapshot
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT tenant_id, state, limits
+			FROM entitlement_snapshots
+			WHERE tenant_id > $1
+			ORDER BY tenant_id
+			LIMIT $2`, after, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var snap domain.EntitlementSnapshot
+			var state string
+			var limitsRaw []byte
+			if err := rows.Scan(&snap.TenantID, &state, &limitsRaw); err != nil {
+				return err
+			}
+			snap.State = domain.EntitlementState(state)
+			if err := json.Unmarshal(limitsRaw, &snap.Limits); err != nil {
+				return fmt.Errorf("unmarshal limits for %s: %w", snap.TenantID, err)
+			}
+			out = append(out, snap)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, wrapConnErr(err)
+	}
+	return out, nil
+}
+
+// ListTenantIDsByPlanAfter returns up to limit tenant IDs whose latest snapshot
+// is on planCode and whose tenant_id > after, ordered by tenant_id (keyset
+// paging). Cross-tenant: for the reconciler's BYPASSRLS pool (catalog-refresh
+// job, option A); on the app pool RLS returns only the bound tenant.
+func (r *SnapshotRepository) ListTenantIDsByPlanAfter(ctx context.Context, planCode string, after uuid.UUID, limit int) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT tenant_id FROM entitlement_snapshots
+			WHERE plan = $1 AND tenant_id > $2
+			ORDER BY tenant_id
+			LIMIT $3`, planCode, after, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uuid.UUID
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, wrapConnErr(err)
+	}
+	return ids, nil
 }

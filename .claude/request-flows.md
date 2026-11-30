@@ -11,8 +11,12 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
        → {plan, status: "active"|"trial"|..., feature_flags{name: value}}  (flags merged per key over the plan's)
   2. CatalogService.GetPlan(ctx, planCode)
        → Valkey GET ent:plan:{planCode}  → hit: use cached
-       → miss → CatalogCacheRepository.GetPlan → hit: use cached, warm Valkey
-       → miss → IAMClient.FetchPlan (bulk GET /api/v1/internal/plans, pick code) → store in DB + Valkey
+       → miss → IAMClient.FetchPlan (bulk GET /api/v1/internal/plans, pick code)
+                [plan_catalog_cache is not read here]
+                → no trial_profiles? → IAMClient.FetchAllPlans (CAT-I2, 2 s timeout) and take
+                  only its trial_profiles (error or still none → use the first read, log)
+                → store in Valkey (ent:plans:{code}, 10 min); plan_catalog_cache is written
+                  only by cmd/catalog-refresh
   3. Build limits map from plan.BaseLimits()
   4. if state == trial:
        TrialRepository.GetAssignment(ctx, tenantID)
@@ -117,6 +121,8 @@ SQS tenant-entitlements-q → TenantEventConsumer.Handle
         TrialService.PurgeTrialForTenant(ctx, tenantID)  (error logged, not returned)
           RunInTx: DELETE tenant_trial_assignments, DELETE trial_entitlement_overrides
         EffectiveSetService.Recompute(ctx, tenantID, TenantLifecycle)
+          on I-17 TENANT_NOT_FOUND for TenantOffboarded/TenantMembershipsPurged:
+            EffectiveSetService.ForgetTenant (delete snapshot; drop ent:tenant + ceiling) → ack (F1)
       COMMIT
 ```
 
@@ -126,6 +132,7 @@ SQS tenant-entitlements-q → TenantEventConsumer.Handle
 SQS membership-entitlements-q → MembershipConsumer.Handle
   TenantMembershipsPurged → AddonService.ForfeitAddonsAtPurge (in inbox tx; active packs → forfeited,
                             AL-5 billing.token_addon.revoked; error → redelivery) → Recompute(TenantLifecycle)
+                          → on I-17 TENANT_NOT_FOUND: ForgetTenant (delete snapshot, drop cache) → ack (F1)
   TenantStateChanged → (published by O&M via transactional outbox after DB commit — I-17 read is always safe)
     cause TrialReactivated                                  → Recompute(TenantLifecycle)
     cause TenantPlanChanged|TenantSubscriptionCancelled|

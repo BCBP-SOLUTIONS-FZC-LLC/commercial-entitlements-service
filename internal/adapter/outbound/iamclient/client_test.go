@@ -190,11 +190,33 @@ func TestFetchTenantSubscription_CoreFeatureFlagsObject_Decodes(t *testing.T) {
 
 func TestFetchTenantSubscription_404_ReturnsErrTenantNotFound(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"type":"about:blank","title":"Not Found","status":404,"errorCode":"TENANT_NOT_FOUND"}`))
 	}))
 	_, err := c.FetchTenantSubscription(context.Background(), uuid.New())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, domain.ErrTenantNotFound)
+}
+
+// A 404 that is not Core's tenant_not_found (wrong base URL, renamed route,
+// mesh) must not look like a purged tenant: callers would forfeit paid packs.
+func TestFetchTenantSubscription_404_NotCoreTenantNotFound_IsRetryable(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty":      "",
+		"other code": `{"status":404,"errorCode":"ROUTE_NOT_FOUND"}`,
+		"html":       "<html>404 page not found</html>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(body))
+			}))
+			_, err := c.FetchTenantSubscription(context.Background(), uuid.New())
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, domain.ErrTenantNotFound)
+		})
+	}
 }
 
 func TestFetchTenantSubscription_500_ReturnsError(t *testing.T) {

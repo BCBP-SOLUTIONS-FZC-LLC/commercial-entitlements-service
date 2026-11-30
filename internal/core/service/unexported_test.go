@@ -545,6 +545,10 @@ func (c *trackingCache) SetEffectiveSet(_ context.Context, _ uuid.UUID, _ *domai
 	return nil
 }
 func (c *trackingCache) InvalidateEffectiveSet(_ context.Context, _ uuid.UUID) error { return nil }
+func (c *trackingCache) RefreshQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ *int64) error {
+	return nil
+}
+
 func (c *trackingCache) SetQuotaCeiling(_ context.Context, tenantID uuid.UUID, key domain.LimitKey, ceiling *int64) error {
 	c.mu.Lock()
 	c.ceilingCalls = append(c.ceilingCalls, ceilingCall{tenantID, key, ceiling})

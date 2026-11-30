@@ -11,8 +11,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -186,10 +188,19 @@ func (c *Client) FetchTenantSubscription(ctx context.Context, tenantID uuid.UUID
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	// LLD §17: I-17 404 → tenant_not_found; any other failure → upstream_unavailable.
+	// LLD §17: Core's TENANT_NOT_FOUND 404 → tenant_not_found; any other 404 or
+	// failure → upstream_unavailable (retryable).
 	switch resp.StatusCode {
 	case http.StatusNotFound:
-		return nil, domain.NewError(domain.ErrTenantNotFound, fmt.Sprintf("tenant %s not found in Core (I-17)", tenantID))
+		// Only Core's own answer means the tenant is gone (purged or
+		// offboarded, soft-deleted rows are hidden from I-17). A 404 from a
+		// wrong base URL, a renamed route or the mesh must stay retryable:
+		// callers forfeit paid add-on packs on ErrTenantNotFound (T-1, E-9).
+		if isTenantNotFoundProblem(resp) {
+			return nil, domain.NewError(domain.ErrTenantNotFound, fmt.Sprintf("tenant %s not found in Core (I-17)", tenantID))
+		}
+		return nil, domain.NewError(domain.ErrUpstreamUnavailable,
+			fmt.Sprintf("iam: fetch subscription for %s: 404 without errorCode %s", tenantID, tenantNotFoundCode))
 	case http.StatusOK:
 	default:
 		return nil, domain.NewError(domain.ErrUpstreamUnavailable, fmt.Sprintf("iam: fetch subscription for %s: unexpected status %d", tenantID, resp.StatusCode))
@@ -200,4 +211,20 @@ func (c *Client) FetchTenantSubscription(ctx context.Context, tenantID uuid.UUID
 		return nil, domain.NewError(domain.ErrUpstreamUnavailable, fmt.Sprintf("iam: decode subscription response: %v", err))
 	}
 	return &out, nil
+}
+
+// tenantNotFoundCode is iam-org-membership's RFC 9457 errorCode for an
+// unknown tenant on I-17 (domain ErrTenantNotFound, upper-snake).
+const tenantNotFoundCode = "TENANT_NOT_FOUND"
+
+// isTenantNotFoundProblem reports whether a 404 body is Core's
+// application/problem+json with errorCode TENANT_NOT_FOUND.
+func isTenantNotFoundProblem(resp *http.Response) bool {
+	var p struct {
+		ErrorCode string `json:"errorCode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&p); err != nil {
+		return false
+	}
+	return strings.EqualFold(p.ErrorCode, tenantNotFoundCode)
 }

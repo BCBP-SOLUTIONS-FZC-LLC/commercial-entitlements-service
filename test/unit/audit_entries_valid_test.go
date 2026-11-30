@@ -84,7 +84,7 @@ func TestAuditEntries_PassPlatformAuditValidation(t *testing.T) {
 			},
 		},
 		{
-			name: "trial assignment", entryType: "config.trial_profile.set", action: "set",
+			name: "trial assignment", entryType: "config.trial_assignment.set", action: "set",
 			sourceEventType: "TrialAssignmentSet", actorType: port.AuditActorUser,
 			run: func(t *testing.T, rec port.AuditRecorder) {
 				_, err := newTrialServiceWithAudit(rec).AssignTrialProfile(context.Background(),

@@ -183,7 +183,7 @@ func TestAssignTrialProfile_WritesAuditEntry(t *testing.T) {
 
 	require.Len(t, rec.entries, 2)
 	first, second := rec.entries[0], rec.entries[1]
-	assert.Equal(t, "config.trial_profile.set", first.EntryType)
+	assert.Equal(t, "config.trial_assignment.set", first.EntryType)
 	assert.Equal(t, tenantID, *first.TenantID)
 	assert.Equal(t, port.AuditActor{Type: port.AuditActorUser, ID: actor.String()}, first.Actor)
 	assert.Equal(t, "set", first.Action)

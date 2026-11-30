@@ -98,9 +98,10 @@ func (s *TrialService) AssignTrialProfile(ctx context.Context, req port.AssignTr
 		}
 		recordAudit(txCtx, s.log, port.AuditEntry{
 			TenantID: &req.TenantID,
-			// Entry type not yet in Audit Log's taxonomy (AL-5 would answer
-			// 422): name and tier being agreed with Audit Log.
-			EntryType:       "config.trial_profile.set",
+			// Agreed with Audit Log (D-32), ships in iam-audit-log v0.6.0;
+			// until that release is deployed AL-5 answers 422 and
+			// platform-audit parks the row for requeue.
+			EntryType:       "config.trial_assignment.set",
 			Action:          "set",
 			SourceEventType: "TrialAssignmentSet",
 			Actor:           port.OperatorActor(req.SetBy),

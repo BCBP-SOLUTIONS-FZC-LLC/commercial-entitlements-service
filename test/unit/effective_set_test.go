@@ -452,6 +452,8 @@ func TestRecompute_AddonBalance_AddsToLimit(t *testing.T) {
 	es, err := svc.Recompute(context.Background(), tenantID, domain.CauseAddonChange)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1_050_000), *es.Limits[domain.LimitKeyLLMTokenQuotaMonthly].Value)
+	// EN-4: the balance included in value is reported separately.
+	assert.Equal(t, int64(50_000), es.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
 }
 
 func TestRecompute_AddonBalance_IgnoredWhenPlanUnlimited(t *testing.T) {
@@ -477,6 +479,51 @@ func TestRecompute_AddonBalance_IgnoredWhenPlanUnlimited(t *testing.T) {
 	es, err := svc.Recompute(context.Background(), tenantID, domain.CauseAddonChange)
 	require.NoError(t, err)
 	assert.True(t, es.Limits[domain.LimitKeyLLMTokenQuotaMonthly].IsUnlimited())
+	assert.Zero(t, es.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance, "EN-4: absent when value is null")
+}
+
+// EN-4 / UM-5: addon_balance is only on llm_token_quota_monthly. API-budget
+// packs still raise their own value, without a balance field; the balance is
+// stored on the snapshot so ENT-I1 reads it with the same version.
+func TestRecompute_AddonBalance_OnlyOnTokenKeyAndStored(t *testing.T) {
+	tenantID := uuid.New()
+	addons := newAddonRepo()
+	now := time.Now().UTC()
+	for key, n := range map[domain.LimitKey]int64{
+		domain.LimitKeyLLMTokenQuotaMonthly:    30_000,
+		domain.LimitKeyAPIRequestBudgetMonthly: 500,
+	} {
+		_ = addons.Insert(context.Background(), &domain.QuotaAddon{
+			ID: uuid.New(), TenantID: tenantID, LimitKey: key,
+			TotalTokens: n, RemainingTokens: n, Status: domain.AddonStatusActive,
+			CreatedAt: now, UpdatedAt: now, RecordVersion: 1,
+		})
+	}
+	plan := samplePlan("starter")
+	catalog := &fakeCatalogSvc{getPlanFn: func(_ context.Context, _ string) (*domain.Plan, error) { return plan, nil }}
+	snaps := newSnapshotRepo()
+	svc := newEffectSvc(snaps, newOverrideRepo(), addons, newTrialRepo(), catalog, &fakeIAMClient{}, nil, newTxRunner())
+
+	es, err := svc.Recompute(context.Background(), tenantID, domain.CauseAddonChange)
+	require.NoError(t, err)
+	assert.Equal(t, int64(30_000), es.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
+	api := es.Limits[domain.LimitKeyAPIRequestBudgetMonthly]
+	assert.Equal(t, *plan.APIRequestBudgetMonthly+500, *api.Value)
+	assert.Zero(t, api.AddonBalance)
+
+	snap, err := snaps.GetLatest(context.Background(), tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(30_000), snap.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
+}
+
+// EN-4: no active packs → no balance (omitted on ENT-I1).
+func TestRecompute_AddonBalance_ZeroWithoutPacks(t *testing.T) {
+	plan := samplePlan("starter")
+	catalog := &fakeCatalogSvc{getPlanFn: func(_ context.Context, _ string) (*domain.Plan, error) { return plan, nil }}
+	svc := newEffectSvc(newSnapshotRepo(), newOverrideRepo(), newAddonRepo(), newTrialRepo(), catalog, &fakeIAMClient{}, nil, newTxRunner())
+	es, err := svc.Recompute(context.Background(), uuid.New(), domain.CausePlanChange)
+	require.NoError(t, err)
+	assert.Zero(t, es.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
 }
 
 // ── Cache write (ENT-D13) ──────────────────────────────────────────────────
@@ -786,4 +833,47 @@ func TestRecompute_TrialOverrideListError_PropagatesError(t *testing.T) {
 	_, err := svc.Recompute(context.Background(), tenantID, domain.CausePlanChange)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list trial overrides")
+}
+
+// EN-4: when the total stays the same but the add-on balance moves (an
+// override raised by exactly the pack balance that was drawn), the recompute
+// must write a new snapshot, not take the ENT-INV-6 no-op path, or ENT-I1
+// keeps the stale addon_balance.
+func TestRecompute_AddonBalanceOnlyChange_WritesNewVersion(t *testing.T) {
+	ctx := context.Background()
+	tenantID := uuid.New()
+	addons, overrides, snaps := newAddonRepo(), newOverrideRepo(), newSnapshotRepo()
+	now := time.Now().UTC()
+	pack := &domain.QuotaAddon{
+		ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TotalTokens: 50_000, RemainingTokens: 50_000, Status: domain.AddonStatusActive,
+		CreatedAt: now, UpdatedAt: now, RecordVersion: 1,
+	}
+	require.NoError(t, addons.Insert(ctx, pack))
+	plan := samplePlan("starter")
+	catalog := &fakeCatalogSvc{getPlanFn: func(_ context.Context, _ string) (*domain.Plan, error) { return plan, nil }}
+	svc := newEffectSvc(snaps, overrides, addons, newTrialRepo(), catalog, &fakeIAMClient{}, nil, newTxRunner())
+
+	first, err := svc.Recompute(ctx, tenantID, domain.CauseAddonChange)
+	require.NoError(t, err)
+	total := *first.Limits[domain.LimitKeyLLMTokenQuotaMonthly].Value
+
+	// Same total: the pack is drawn to 0 and an override adds the same amount.
+	pack.RemainingTokens = 0
+	pack.RecordVersion++
+	require.NoError(t, addons.Update(ctx, pack))
+	require.NoError(t, overrides.Upsert(ctx, &domain.Override{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, Value: &total,
+		Reason: "test", RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}))
+
+	second, err := svc.Recompute(ctx, tenantID, domain.CauseOverrideChange)
+	require.NoError(t, err)
+	assert.Equal(t, total, *second.Limits[domain.LimitKeyLLMTokenQuotaMonthly].Value)
+	assert.Zero(t, second.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
+	assert.Greater(t, second.Version, first.Version, "balance-only change is not a no-op")
+
+	snap, err := snaps.GetLatest(ctx, tenantID)
+	require.NoError(t, err)
+	assert.Zero(t, snap.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
 }

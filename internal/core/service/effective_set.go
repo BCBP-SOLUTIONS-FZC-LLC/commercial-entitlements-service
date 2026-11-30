@@ -94,8 +94,13 @@ func (s *EffectiveSetService) logger() port.Logger {
 	return port.NopLogger{}
 }
 
-// GetEffectiveSet returns the latest cached/snapshotted entitlement set for the
-// tenant. It does NOT recompute; use Recompute for a fresh computation.
+// GetEffectiveSet returns the tenant's effective entitlement set: the Valkey
+// entry, else the Postgres snapshot. On a first-ever request (neither exists)
+// it computes the set synchronously, which writes the first snapshot, publishes
+// it and warms the cache (LLD §5.4 ENT-I1 "Cache path", §6.2, §8.1c; D-011).
+// That compute fails with tenant_not_found when Core I-17 does not know the
+// tenant and upstream_unavailable when I-17 cannot be reached; nothing is
+// written then. A stored set is never recomputed here; use Recompute.
 func (s *EffectiveSetService) GetEffectiveSet(ctx context.Context, tenantID uuid.UUID) (*domain.EffectiveSet, error) {
 	// Advisory cache first.
 	if s.cache != nil {
@@ -107,7 +112,13 @@ func (s *EffectiveSetService) GetEffectiveSet(ctx context.Context, tenantID uuid
 	snap, err := s.snapshots.GetLatest(ctx, tenantID)
 	if err != nil {
 		if errors.Is(err, domain.ErrSnapshotNotFound) {
-			return nil, domain.NewError(domain.ErrSnapshotNotFound, "no entitlement snapshot for tenant")
+			// First-ever request: cold compute. The LLD names no cause for it;
+			// plan_change records that the tenant's plan set was established.
+			es, rErr := s.Recompute(ctx, tenantID, domain.CausePlanChange)
+			if rErr != nil {
+				return nil, fmt.Errorf("cold compute: %w", rErr)
+			}
+			return es, nil
 		}
 		return nil, fmt.Errorf("get snapshot: %w", err)
 	}

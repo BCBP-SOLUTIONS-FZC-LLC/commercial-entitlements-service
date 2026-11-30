@@ -81,7 +81,7 @@ func TestEntitlementHandler_Recompute_ServiceError(t *testing.T) {
 
 func TestOverrideHandler_List_200(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewOverrideHandler(&fakeOverrideSvc{listRes: []domain.Override{}})
+	h := NewOverrideHandler(&fakeOverrideSvc{listRes: []domain.Override{}}, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodGet, "/", tenantID, nil)
 	h.List(c)
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -89,7 +89,7 @@ func TestOverrideHandler_List_200(t *testing.T) {
 
 func TestOverrideHandler_List_ServiceError(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewOverrideHandler(&fakeOverrideSvc{listErr: errors.New("db error")})
+	h := NewOverrideHandler(&fakeOverrideSvc{listErr: errors.New("db error")}, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodGet, "/", tenantID, nil)
 	h.List(c)
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
@@ -98,7 +98,7 @@ func TestOverrideHandler_List_ServiceError(t *testing.T) {
 func TestOverrideHandler_Get_200(t *testing.T) {
 	tenantID := uuid.New()
 	val := int64(100)
-	h := NewOverrideHandler(&fakeOverrideSvc{getRes: &domain.Override{TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit, Value: &val}})
+	h := NewOverrideHandler(&fakeOverrideSvc{getRes: &domain.Override{TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit, Value: &val}}, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodGet, "/", tenantID, nil)
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	h.Get(c)
@@ -107,7 +107,7 @@ func TestOverrideHandler_Get_200(t *testing.T) {
 
 func TestOverrideHandler_Get_NotFound(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewOverrideHandler(&fakeOverrideSvc{getErr: domain.NewError(domain.ErrOverrideNotFound, "not found")})
+	h := NewOverrideHandler(&fakeOverrideSvc{getErr: domain.NewError(domain.ErrOverrideNotFound, "not found")}, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodGet, "/", tenantID, nil)
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	h.Get(c)
@@ -117,7 +117,7 @@ func TestOverrideHandler_Get_NotFound(t *testing.T) {
 func TestOverrideHandler_Set_200(t *testing.T) {
 	tenantID := uuid.New()
 	val := int64(50)
-	h := NewOverrideHandler(&fakeOverrideSvc{setRes: &domain.Override{TenantID: tenantID, Value: &val}})
+	h := NewOverrideHandler(&fakeOverrideSvc{setRes: &domain.Override{TenantID: tenantID, Value: &val}}, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodPut, "/", tenantID, map[string]any{"value": 50, "reason": "test", "record_version": 0})
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	withOperatorRole(c, tenantID, uuid.New().String())
@@ -125,9 +125,52 @@ func TestOverrideHandler_Set_200(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
+// D-028: ENT-O1 success body is the updated effective set (LLD §5.4), not the
+// override record.
+func TestOverrideHandler_Set_ReturnsEffectiveSet(t *testing.T) {
+	tenantID := uuid.New()
+	val := int64(50)
+	es := &domain.EffectiveSet{
+		TenantID: tenantID, Version: 7, PlanCode: "pro", State: domain.EntitlementStateActive,
+		Limits:           map[domain.LimitKey]domain.LimitValue{domain.LimitKeyTenderLimit: {Value: &val}},
+		AddonEligibility: map[string]domain.AddonResourceEligibility{},
+	}
+	h := NewOverrideHandler(&fakeOverrideSvc{setRes: &domain.Override{TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit, Value: &val}},
+		&fakeEffectiveSvc{getEffSet: es})
+	c, w := newHandlerCtx(http.MethodPut, "/", tenantID, map[string]any{"value": 50, "reason": "test", "record_version": 0})
+	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
+	withOperatorRole(c, tenantID, uuid.New().String())
+	h.Set(c)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	assert.Equal(t, tenantID.String(), body["tenant_id"])
+	assert.EqualValues(t, 7, body["version"])
+	assert.Equal(t, "pro", body["plan_code"])
+	assert.NotContains(t, body, "record_version", "the override record must not be returned")
+	limits, ok := body["limits"].(map[string]any)
+	require.True(t, ok)
+	assert.EqualValues(t, 50, limits["tender_limit"].(map[string]any)["value"])
+}
+
+// D-028: the override is stored but the effective set cannot be read → the
+// read error is returned, never the override record.
+func TestOverrideHandler_Set_EffectiveSetReadError(t *testing.T) {
+	tenantID := uuid.New()
+	val := int64(50)
+	h := NewOverrideHandler(&fakeOverrideSvc{setRes: &domain.Override{TenantID: tenantID, Value: &val}},
+		&fakeEffectiveSvc{getEffErr: domain.NewError(domain.ErrUpstreamUnavailable, "core down")})
+	c, w := newHandlerCtx(http.MethodPut, "/", tenantID, map[string]any{"value": 50, "reason": "test", "record_version": 0})
+	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
+	withOperatorRole(c, tenantID, uuid.New().String())
+	h.Set(c)
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+}
+
 func TestOverrideHandler_Set_BindError(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewOverrideHandler(&fakeOverrideSvc{})
+	h := NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodPut, "/", tenantID, nil)
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	h.Set(c)
@@ -136,7 +179,7 @@ func TestOverrideHandler_Set_BindError(t *testing.T) {
 
 func TestOverrideHandler_Remove_204(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewOverrideHandler(&fakeOverrideSvc{})
+	h := NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodDelete, "/", tenantID, map[string]any{"reason": "cleanup"})
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	withOperatorRole(c, tenantID, uuid.New().String())
@@ -147,7 +190,7 @@ func TestOverrideHandler_Remove_204(t *testing.T) {
 
 func TestOverrideHandler_Remove_ServiceError(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewOverrideHandler(&fakeOverrideSvc{removeErr: domain.NewError(domain.ErrOverrideNotFound, "not found")})
+	h := NewOverrideHandler(&fakeOverrideSvc{removeErr: domain.NewError(domain.ErrOverrideNotFound, "not found")}, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodDelete, "/", tenantID, nil)
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	withOperatorRole(c, tenantID, uuid.New().String())
@@ -157,7 +200,7 @@ func TestOverrideHandler_Remove_ServiceError(t *testing.T) {
 
 func TestOverrideHandler_History_200(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewOverrideHandler(&fakeOverrideSvc{histRes: []domain.OverrideHistory{}})
+	h := NewOverrideHandler(&fakeOverrideSvc{histRes: []domain.OverrideHistory{}}, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodGet, "/", tenantID, nil)
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	h.History(c)

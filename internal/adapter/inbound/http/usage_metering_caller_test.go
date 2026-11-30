@@ -26,7 +26,7 @@ func umRouter(umPrincipal string) *Router {
 	return NewRouter(RouterConfig{
 		GinConfig:              gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler:     NewEntitlementHandler(&fakeEffectiveSvc{}),
-		OverrideHandler:        NewOverrideHandler(&fakeOverrideSvc{}),
+		OverrideHandler:        NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
 		AddonHandler:           NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:       NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:           NewTrialHandler(&fakeTrialSvc{}),

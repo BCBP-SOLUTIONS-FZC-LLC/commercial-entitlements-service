@@ -89,7 +89,7 @@ func rlsRouter() (*Router, *rlsFakes) {
 	r := NewRouter(RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(f.eff),
-		OverrideHandler:    NewOverrideHandler(f.ovr),
+		OverrideHandler:    NewOverrideHandler(f.ovr, &fakeEffectiveSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),

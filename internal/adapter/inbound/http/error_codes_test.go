@@ -138,7 +138,7 @@ func TestOverrideHandler_Set_ReasonMissingOrEmpty_ReasonRequired(t *testing.T) {
 	for name, body := range bodies {
 		t.Run(name, func(t *testing.T) {
 			tenantID := uuid.New()
-			h := NewOverrideHandler(&fakeOverrideSvc{setErr: reasonRequiredErr()})
+			h := NewOverrideHandler(&fakeOverrideSvc{setErr: reasonRequiredErr()}, &fakeEffectiveSvc{})
 			c, w := newHandlerCtx(http.MethodPut, "/", tenantID, body)
 			c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 			withOperatorRole(c, tenantID, uuid.New().String())

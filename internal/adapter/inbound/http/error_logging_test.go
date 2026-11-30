@@ -63,7 +63,7 @@ func TestHandleError_500_LogsCauseServerSide_NotInBody(t *testing.T) {
 	r := NewRouter(RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test", Logger: logs},
 		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{getEffErr: fmt.Errorf("list addons: %w", errors.New(secretCause))}),
-		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),

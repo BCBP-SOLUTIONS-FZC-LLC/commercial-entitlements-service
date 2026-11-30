@@ -66,7 +66,12 @@ caller → EffectiveSetService.GetEffectiveSet(ctx, tenantID)
   4. return es
 ```
 
-If no snapshot exists: `domain.ErrSnapshotNotFound` → caller may trigger a `Recompute`.
+If no snapshot exists (first-ever request, LLD §8.1c, D-011): synchronous
+`Recompute(ctx, tenantID, plan_change)` — I-17 + plan cache, first snapshot
+upsert + `TenantEntitlementsChanged` + cache warm — and its set is returned.
+I-17 `tenant_not_found` → `404 tenant_not_found`; I-17 unreachable →
+`503 upstream_unavailable`; nothing is written on either error. Serves ENT-I1
+and ENT-T1.
 
 ## Quota Addon Drawdown (ENT-INV-3 Idempotency)
 
@@ -178,6 +183,9 @@ caller → PUT /overrides/:limit_key
       3. EffectiveSetService.Recompute(ctx, tenantID, OverrideChange)
          [this is the read-path trigger; also warms quota ceiling]
       4. IncOverrideSet(limitKey)
+  → OverrideHandler.Set: EffectiveSetService.GetEffectiveSet → 200 with the
+    updated effective set, ENT-I1 shape (LLD ENT-O1 success response, D-028);
+    the override record is read with GET /overrides/:limit_key
 ```
 
 ## Trial Assignment Set (ENT-O3)

@@ -36,7 +36,7 @@ func bodyLimitRouter(ovr port.OverrideService, addons port.AddonService) *Router
 	return NewRouter(RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{}),
-		OverrideHandler:    NewOverrideHandler(ovr),
+		OverrideHandler:    NewOverrideHandler(ovr, &fakeEffectiveSvc{}),
 		AddonHandler:       NewAddonHandler(addons),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),

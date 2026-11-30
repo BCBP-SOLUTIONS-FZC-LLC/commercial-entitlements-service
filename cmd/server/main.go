@@ -334,7 +334,7 @@ func main() {
 	trialSvc := service.NewTrialService(trialRepo, effectSvc, txRunner).WithLogger(log)
 
 	entitlementH := httpadapter.NewEntitlementHandler(effectSvc)
-	overrideH := httpadapter.NewOverrideHandler(overrideSvc)
+	overrideH := httpadapter.NewOverrideHandler(overrideSvc, effectSvc)
 	addonH := httpadapter.NewAddonHandler(addonSvc)
 	shortfallH := httpadapter.NewShortfallHandler(addonSvc)
 	trialH := httpadapter.NewTrialHandler(trialSvc)

@@ -31,7 +31,7 @@ func (f *capturingOverrideSvc) SetOverride(_ context.Context, req port.SetOverri
 func putOverride(t *testing.T, svc port.OverrideService, body any) int {
 	t.Helper()
 	tenantID := uuid.New()
-	h := NewOverrideHandler(svc)
+	h := NewOverrideHandler(svc, &fakeEffectiveSvc{})
 	c, w := newHandlerCtx(http.MethodPut, "/", tenantID, body)
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	withOperatorRole(c, tenantID, uuid.New().String())

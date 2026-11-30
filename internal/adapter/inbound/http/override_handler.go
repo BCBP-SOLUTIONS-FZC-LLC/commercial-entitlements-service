@@ -16,11 +16,13 @@ import (
 // OverrideHandler handles operator override CRUD (ENT-O1, ENT-O2).
 type OverrideHandler struct {
 	overrideSvc port.OverrideService
+	effectSvc   port.EffectiveSetService
 }
 
-// NewOverrideHandler wires up the OverrideHandler.
-func NewOverrideHandler(overrideSvc port.OverrideService) *OverrideHandler {
-	return &OverrideHandler{overrideSvc: overrideSvc}
+// NewOverrideHandler wires up the OverrideHandler. effectSvc serves the ENT-O1
+// success body, the tenant's effective set after the change (D-028).
+func NewOverrideHandler(overrideSvc port.OverrideService, effectSvc port.EffectiveSetService) *OverrideHandler {
+	return &OverrideHandler{overrideSvc: overrideSvc, effectSvc: effectSvc}
 }
 
 // List handles GET /api/v1/operator/tenants/:id/entitlements/overrides (ENT-O1).
@@ -76,7 +78,7 @@ func (h *OverrideHandler) Get(c *gin.Context) {
 //	@Param		id			path		string			true	"Tenant UUID"
 //	@Param		limitKey	path		string			true	"Limit key"
 //	@Param		body		body		SetOverrideBody	true	"Override value and reason"
-//	@Success	200			{object}	OverrideResponse
+//	@Success	200			{object}	EffectiveSetResponse
 //	@Failure	400			{object}	map[string]interface{}
 //	@Failure	409			{object}	map[string]interface{}
 //	@Failure	413			{object}	map[string]interface{}
@@ -92,7 +94,7 @@ func (h *OverrideHandler) Set(c *gin.Context) {
 		return
 	}
 
-	o, err := h.overrideSvc.SetOverride(c.Request.Context(), port.SetOverrideRequest{
+	_, err := h.overrideSvc.SetOverride(c.Request.Context(), port.SetOverrideRequest{
 		TenantID:      tenantID,
 		LimitKey:      key,
 		Value:         body.Value,
@@ -106,7 +108,16 @@ func (h *OverrideHandler) Set(c *gin.Context) {
 		return
 	}
 	metrics.IncOverrideSet(key)
-	c.JSON(http.StatusOK, overrideToResponse(o))
+	// LLD §5.4 ENT-O1: 200 with the updated effective set, same shape as
+	// ENT-I1 (D-028). SetOverride has already recomputed and re-cached the set,
+	// so this read returns it; if that recompute failed (non-fatal) it returns
+	// the set actually in force, whose version shows it was not updated.
+	es, err := h.effectSvc.GetEffectiveSet(c.Request.Context(), tenantID)
+	if err != nil {
+		HandleError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, effectiveSetToResponse(es))
 }
 
 // Remove handles DELETE /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey.

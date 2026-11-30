@@ -18,7 +18,7 @@ func buildTestRouter(docs DocsConfig) *Router {
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		Docs:               docs,
 		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{}),
-		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
@@ -55,7 +55,7 @@ func TestRouter_Readyz_UnhealthyDep_503(t *testing.T) {
 	cfg := RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{}),
-		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
@@ -73,7 +73,7 @@ func TestRouter_Readyz_UnhealthyConsumer_503(t *testing.T) {
 	cfg := RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{}),
-		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
@@ -99,7 +99,7 @@ func TestRouter_Livez_Unhealthy_503(t *testing.T) {
 	cfg := RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{}),
-		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),

@@ -152,7 +152,7 @@ func buildE2ERouter(appPool *pgcommon.Pool, _ uuid.UUID) *httpadapter.Router {
 	return httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig:          ginCfg,
 		EntitlementHandler: httpadapter.NewEntitlementHandler(effectSvc),
-		OverrideHandler:    httpadapter.NewOverrideHandler(overrideSvc),
+		OverrideHandler:    httpadapter.NewOverrideHandler(overrideSvc, effectSvc),
 		AddonHandler:       httpadapter.NewAddonHandler(addonSvc),
 		ShortfallHandler:   httpadapter.NewShortfallHandler(addonSvc),
 		TrialHandler:       httpadapter.NewTrialHandler(trialSvc),
@@ -267,7 +267,15 @@ func (f *e2eFakeIAMClient) FetchAllPlans(_ context.Context) ([]*domain.Plan, err
 	return out, nil
 }
 
+// e2eTenantUnknownToCore is the one tenant the fake I-17 does not know: it
+// answers Core's TENANT_NOT_FOUND, so ENT-I1's cold compute returns 404
+// tenant_not_found (LLD §5.4). Every other tenant is a Starter active tenant.
+var e2eTenantUnknownToCore = uuid.MustParse("00000000-0000-4000-8000-00000000d011")
+
 func (f *e2eFakeIAMClient) FetchTenantSubscription(_ context.Context, tenantID uuid.UUID) (*port.TenantSubscription, error) {
+	if tenantID == e2eTenantUnknownToCore {
+		return nil, domain.NewError(domain.ErrTenantNotFound, "tenant not found in Core (I-17)")
+	}
 	return &port.TenantSubscription{
 		TenantID: tenantID, PlanCode: "starter",
 		State: "active", RecordVersion: 1,

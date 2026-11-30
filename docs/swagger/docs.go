@@ -683,7 +683,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/http.OverrideResponse"
+                            "$ref": "#/definitions/http.EffectiveSetResponse"
                         }
                     },
                     "400": {

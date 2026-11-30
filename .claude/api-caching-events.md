@@ -17,7 +17,7 @@ Called by in-mesh services that need raw entitlement data or quota enforcement. 
 
 | Method & Full Path | Ref | Purpose | Handler |
 |---|---|---|---|
-| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no recompute) | `EntitlementHandler.GetEffectiveSetInternal` |
+| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404 tenant_not_found`, I-17 down → `503 upstream_unavailable`) | `EntitlementHandler.GetEffectiveSetInternal` |
 | `POST /api/v1/internal/tenants/:id/entitlements/recompute` | ENT-I1b | Trigger full 5-step recompute; body `{cause}` | `EntitlementHandler.Recompute` |
 | `GET /api/v1/internal/tenants/:id/plans/current` | ENT-I2 | Get the tenant's current plan definition | `PlansHandler.GetCurrentPlan` |
 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | ENT-I3 | Record a quota drawdown (idempotent via `request_id`) | `AddonHandler.RecordDrawdownInternal` |
@@ -40,7 +40,7 @@ Operator tooling (in-mesh mTLS). All mutations are recorded in `override_history
 |---|---|---|---|
 | `GET /entitlements/overrides` | ENT-O1 | List all active overrides for a tenant | `OverrideHandler.List` |
 | `GET /entitlements/overrides/:limitKey` | ENT-O1 | Get a single active override | `OverrideHandler.Get` |
-| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; `record_version` required (`0` = new), stale → `409 optimistic_lock_conflict`; body over 1 MiB → `413` | `OverrideHandler.Set` |
+| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; `record_version` required (`0` = new), stale → `409 optimistic_lock_conflict`; body over 1 MiB → `413`; `200` body is the updated effective set (ENT-I1 shape, D-028) | `OverrideHandler.Set` |
 | `DELETE /entitlements/overrides/:limitKey` | ENT-O2 | Remove an override | `OverrideHandler.Remove` |
 | `GET /entitlements/overrides/:limitKey/history` | ENT-O1 | Full override lifecycle history | `OverrideHandler.History` |
 

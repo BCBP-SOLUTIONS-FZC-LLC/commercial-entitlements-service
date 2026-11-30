@@ -146,7 +146,7 @@ Called by in-mesh services that need raw entitlement data or quota enforcement.
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
-| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no recompute) |
+| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404 tenant_not_found`, I-17 down → `503 upstream_unavailable`) |
 | `POST /api/v1/internal/tenants/:id/entitlements/recompute` | ENT-I1b | Trigger full 5-step recompute; body `{cause}` |
 | `GET /api/v1/internal/tenants/:id/plans/current` | ENT-I2 | Get the tenant's current plan definition |
 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | ENT-I3 | Record a quota drawdown (idempotent via `request_id`) |
@@ -167,7 +167,7 @@ Operator tooling (in-mesh mTLS). All mutations recorded in `override_history`.
 |---|---|---|
 | `GET /entitlements/overrides` | ENT-O1 | List all active overrides for a tenant |
 | `GET /entitlements/overrides/:limitKey` | ENT-O1 | Get a single active override |
-| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; body needs `record_version` (`0` = new), stale → `409 optimistic_lock_conflict` |
+| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; body needs `record_version` (`0` = new), stale → `409 optimistic_lock_conflict`; `200` returns the updated effective set (ENT-I1 shape) |
 | `DELETE /entitlements/overrides/:limitKey` | ENT-O2 | Remove an override |
 | `GET /entitlements/overrides/:limitKey/history` | ENT-O1 | Full override lifecycle history |
 | `PUT /entitlements/trial-profile` | ENT-O3 | Assign or update trial profile |
@@ -502,7 +502,7 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 | Caller | Endpoints used | Purpose |
 |---|---|---|
 | **Quota Enforcer / Usage & Metering** | ENT-I3 `POST /internal/tenants/:id/entitlements/drawdown` | Record a quota deduction; idempotent via `request_id`; raises shortfall if packs exhausted |
-| **In-mesh services** (any service that gate-checks features) | ENT-I1 `GET /internal/tenants/:id/entitlements` | Read the latest effective set without triggering a recompute |
+| **In-mesh services** (any service that gate-checks features) | ENT-I1 `GET /internal/tenants/:id/entitlements` | Read the latest effective set; only a first-ever read (no snapshot yet) computes it once (LLD §8.1c) |
 | **In-mesh services / BFF** | ENT-I1b `POST /internal/tenants/:id/entitlements/recompute` | Trigger a full 5-step recompute when the caller knows state has changed |
 | **In-mesh services** | ENT-I2 `GET /internal/tenants/:id/plans/current` | Read the tenant's current plan definition from cache |
 | **Operator tooling** | ENT-O1..O7 (overrides, trial profile, addons, shortfalls) | Lifecycle management of overrides, addon packs, trial profiles, shortfall resolution |

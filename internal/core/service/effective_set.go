@@ -19,7 +19,7 @@ import (
 // EffectiveSetService computes a tenant's merged entitlement set from:
 //  1. Plan baseline (from CatalogService)
 //  2. Trial-profile limit overrides (when tenant is in trial)
-//  3. Trial-scoped entitlement overrides set by operators
+//  3. Trial-scoped entitlement overrides set by operators (custom profile only)
 //  4. Operator manual overrides
 //  5. Quota addon balance (additive on top of plan baseline)
 //
@@ -123,7 +123,7 @@ func (s *EffectiveSetService) GetEffectiveSet(ctx context.Context, tenantID uuid
 // set. It applies the merge pipeline in order:
 //  1. Plan baseline
 //  2. Trial-profile limits (when trial assignment present)
-//  3. Trial entitlement overrides (operator-set during trial)
+//  3. Trial entitlement overrides (operator-set; custom profile only)
 //  4. Operator override per-key
 //  5. Quota addon totals (additive)
 //
@@ -169,6 +169,7 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 	// No tenant_trial_assignments row means the default Trial-Specific
 	// profile (CD-6, LLD §4.2), never the paid plan's limits (E-6).
 	var trialProfile *string
+	customTrial := false
 	if state == domain.EntitlementStateTrial {
 		profile := domain.TrialProfileTrialSpecific
 		ta, err := s.trials.GetAssignment(ctx, tenantID)
@@ -183,6 +184,7 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 		}
 		p := string(profile)
 		trialProfile = &p
+		customTrial = profile == domain.TrialProfileCustom
 		if base, ok := trialProfileBase(profile); ok {
 			if profileLimits, found := plan.TrialProfiles[string(base)]; found {
 				applyTrialProfileLimits(limits, profileLimits)
@@ -196,7 +198,10 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 	}
 
 	// --- Step 3: Trial entitlement overrides ---
-	if state == domain.EntitlementStateTrial {
+	// Only the custom profile unlocks trial_entitlement_overrides (LLD §4.2
+	// TTA-4). Rows left from an earlier custom assignment stay stored but are
+	// ignored under any other profile (D-047).
+	if customTrial {
 		trialOvs, err := s.trials.ListOverrides(ctx, tenantID)
 		if err != nil {
 			return nil, fmt.Errorf("list trial overrides: %w", err)

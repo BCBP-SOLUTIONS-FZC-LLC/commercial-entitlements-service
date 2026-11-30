@@ -125,6 +125,38 @@ func TestTrialProfile_Custom_TrialSpecificBasePlusOverrides(t *testing.T) {
 	assert.Equal(t, tsLLM, *limitValue(t, es, domain.LimitKeyLLMTokenQuotaMonthly), "no override → Trial-Specific base")
 }
 
+// D-047: trial_entitlement_overrides are active only when the profile is
+// custom (LLD §4.2 TTA-4, trial_entitlement_overrides). A row left over from
+// an earlier custom assignment must not change the limits of any other
+// profile, including the default (no assignment = trial_specific).
+func TestTrialProfile_NonCustom_TrialOverridesIgnored(t *testing.T) {
+	ovs := map[domain.LimitKey]int64{
+		domain.LimitKeyTenderLimit:           4,
+		domain.LimitKeyWorkflowTemplateLimit: 99,
+		domain.LimitKeyLLMTokenQuotaMonthly:  1,
+	}
+	cases := []struct {
+		name    string
+		profile *domain.TrialProfile
+	}{
+		{"default (no assignment)", nil},
+		{"trial_specific", profilePtr(domain.TrialProfileTrialSpecific)},
+		{"reduced_plan", profilePtr(domain.TrialProfileReducedPlan)},
+		{"full_plan", profilePtr(domain.TrialProfileFullPlan)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := recomputeTrialTenant(t, "trial", tc.profile, nil)
+			got := recomputeTrialTenant(t, "trial", tc.profile, ovs)
+			assert.Equal(t, *want.TrialProfile, *got.TrialProfile)
+			for k := range ovs {
+				assert.Equal(t, limitValue(t, want, k), limitValue(t, got, k),
+					"%s: trial override on %s must be ignored for profile %s", tc.name, k, *got.TrialProfile)
+			}
+		})
+	}
+}
+
 func TestTrialProfile_NotInTrial_ProfileIgnored(t *testing.T) {
 	es := recomputeTrialTenant(t, "active", profilePtr(domain.TrialProfileReducedPlan), nil)
 	assert.Nil(t, es.TrialProfile)

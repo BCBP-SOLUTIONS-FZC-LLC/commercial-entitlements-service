@@ -12,7 +12,7 @@ This service has never been deployed to any environment — there is no released
 - **D-035 operator add-on packs expire after 12 months.** `POST …/entitlements/addons` without `expires_at` sets `expires_at = created_at + 12 months` (LLD ENT-O5 `add`); an explicit `expires_at` is kept. Existing rows are not backfilled.
 - **D-031 1 MiB request body limit on operator routes.** POST/PUT/PATCH bodies under `/api/v1/operator` over 1 MiB (`1 << 20`, the IAM siblings' value) are rejected with `413 PAYLOAD_TOO_LARGE` before the service runs.
 
-### Fixed — QA findings (D-002 to D-043, 2026-11-28 to 2026-11-30)
+### Fixed — QA findings (D-002 to D-043, D-047; 2026-11-28 to 2026-11-30)
 
 - **D-002 Valkey address.** A bare `host:port` such as `redis:6379` is no longer parsed as a `redis://` URL (which fell back to localhost); only `redis://` / `rediss://` prefixes are treated as URLs.
 - **D-012 error codes.** Mapped domain errors return their LLD §17 snake_case code in `errorCode`; an empty or missing `reason` on operator writes is `400 reason_required` from the service instead of a generic binding error.
@@ -30,6 +30,7 @@ This service has never been deployed to any environment — there is no released
 - **D-041 empty `changed_keys`.** `changed_keys` is an empty array, not null, when only state, trial profile or feature flags change; previously such recomputes failed with 500 and rolled back.
 - **D-042 expiry audit entries.** The reconciler's `override-expiry` and `addon-expiry` jobs write the `config.entitlement_override.expired` and `billing.token_addon.expired` AL-5 entries in the expiry transaction, built by the same functions as `OverrideService.ExpireOverrides` and `AddonService.ExpireAddons`; the reconciler now wires the audit recorder. Before, the jobs (the expiry path Helm schedules) wrote no entry.
 - **D-043 snapshot `DELETE` grant.** Migration `000009_grant_snapshot_delete` grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app`, so gone-tenant cleanup (`ForgetTenant`, F1) works on the server; before, `TenantOffboarded` and `TenantMembershipsPurged` for a tenant Core no longer knows failed with `42501`, were retried and dead-lettered.
+- **D-047 trial overrides only for the `custom` profile.** Recompute applies `trial_entitlement_overrides` only when the tenant's trial profile is `custom` (LLD §4.2 TTA-4); before, any trial tenant got them, so rows left from an earlier `custom` assignment changed the limits of `trial_specific`, `reduced_plan` and `full_plan`. The rows stay stored and apply again if the profile goes back to `custom`.
 
 ### Fixed — Usage & Metering hand-off UM-OQ-6 and UM-OQ-3
 

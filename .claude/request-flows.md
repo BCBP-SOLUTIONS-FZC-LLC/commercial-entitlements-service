@@ -24,8 +24,9 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
          → base = trial_specific for trial_specific/custom, reduced_plan for
            reduced_plan, none for full_plan (plan row used as-is)
          → apply plan.TrialProfiles[base] (NULL column = inherit plan) (step 2)
-       TrialRepository.ListOverrides(ctx, tenantID)
-         → apply per-key trial overrides (step 3 override)
+       TrialRepository.ListOverrides(ctx, tenantID) — custom profile only (TTA-4, D-047)
+         → apply per-key trial overrides (step 3 override); under any other
+           profile stored rows are ignored, not read
   5. OverrideRepository.ListByTenant(ctx, tenantID)
        → skip expired (expires_at <= now)
        → apply per-key (step 4 override)

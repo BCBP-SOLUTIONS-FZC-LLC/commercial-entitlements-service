@@ -776,6 +776,12 @@ func TestRecompute_TrialOverrideListError_PropagatesError(t *testing.T) {
 	tenantID := uuid.New()
 	trials := newTrialRepo()
 	trials.listOvErr = errors.New("list trial overrides failed")
+	// Step 3 reads trial overrides only for the custom profile (D-047).
+	now := time.Now().UTC()
+	require.NoError(t, trials.UpsertAssignment(context.Background(), &domain.TenantTrialAssignment{
+		TenantID: tenantID, PlanCode: "starter", Profile: domain.TrialProfileCustom,
+		StartsAt: now, EndsAt: now.Add(30 * 24 * time.Hour), RecordVersion: 1,
+	}))
 	iam := &fakeIAMClient{
 		fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
 			return sampleSub(id, "starter", "trial"), nil

@@ -4,7 +4,7 @@
 
 ### Tenant Isolation — Three Layers
 
-- **Layer 1** — Kubernetes NetworkPolicy: only `commercial` namespace service accounts reach `/api/v1/internal/`; no public internet exposure.
+- **Layer 1** — Kubernetes NetworkPolicy: the `commercial` namespace, plus Billing and each enabled Helm `readCallers` entry (by namespace and pod labels, GET ENT-I1 only), reach `/api/v1/internal/`; no public internet exposure.
 - **Layer 2** — PostgreSQL RLS: `app.tenant_id` GUC, `ENABLE + FORCE ROW LEVEL SECURITY`. GUC bound **transaction-locally** (`SET LOCAL`) by `pgcommon.GUCSetFromContext` on every pool checkout. Never session-scoped (RLS-6).
 - **Layer 3** — Audit-tagged audit log via platform-audit outbox mode.
 
@@ -21,7 +21,7 @@
 
 | Action | Required | Notes |
 |--------|----------|-------|
-| Read effective set | Calling service (in-mesh mTLS) | No JWT; NetworkPolicy enforced; Billing admitted by mTLS principal (`BILLING_CALLER_PRINCIPAL`) |
+| Read effective set | Calling service (in-mesh mTLS) | No JWT; NetworkPolicy enforced; Billing and the ENT-I1 read callers admitted by mTLS principal (`BILLING_CALLER_PRINCIPAL`, `ENT_I1_READ_PRINCIPALS`), confined to GET ENT-I1 |
 | Trigger recompute | Calling service (in-mesh mTLS) | |
 | Set/remove overrides | Operator tooling (in-mesh) | Recorded in override_history |
 | Grant/revoke addon | Operator tooling (in-mesh); Billing only via `TenantQuotaAddOnChanged` event | Billing HTTP is confined to GET ENT-I1 (B-2) |
@@ -147,6 +147,7 @@ See `.env-example` for the full list. Key env vars:
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | SNS topic for produced events |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to the internal group and confined to GET ENT-I1 (B-2). Unset disables principal admission |
+| `ENT_I1_READ_PRINCIPALS` | — (Helm sets it from the enabled `readCallers` where Istio is enforced: staging, prod) | Comma-separated mTLS principals of the other ENT-I1 read callers; each is confined to GET ENT-I1 by `readOnlyCallers` |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to the internal group, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
 | `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it; requires `USAGE_METERING_BASE_URL` |
 | `FEATURE_AUDIT_EXPIRY_DEFERRED` | `false` | Write AL-5 `billing.token_addon.expiry_deferred` on a pack's first deferral (reconciler `addon-expiry`). On once `iam-audit-log` v0.6.0 is deployed in the environment |

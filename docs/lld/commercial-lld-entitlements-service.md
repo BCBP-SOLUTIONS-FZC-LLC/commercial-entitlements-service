@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.38 |
+| Version | 1.39 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.39 | 2026-11-30 | **ENT-I1 read callers admitted (AI team C-1; Workflow W-3/W-4).** Numbered after 1.38 (PR #24). (1) **Generalised Billing's read-only admission.** Helm `readCallers` lists the other callers that read ENT-I1 only; for each enabled entry the NetworkPolicy admits its pods (namespace **and** pod labels), the Istio ALLOW policy admits its principal to `GET /api/v1/internal/tenants/*`, and the server receives the principal in `ENT_I1_READ_PRINCIPALS`. `internalServiceRequired` admits those principals and `readOnlyCallers` (was `billingReadOnly`) confines them, with Billing, to GET ENT-I1 (`403` elsewhere). Rendered only where Istio is enforced (staging, prod): the confinement relies on the verified principal, so dev, which has no mesh, admits no read caller. `namespace`, `serviceAccountName` and a non-empty `podSelector` are required (an empty selector would admit the whole namespace). (2) **Enabled:** the AI team's Retrieval and Generation API (`tender-app/llm-retrieval-generation`, pod label `app.kubernetes.io/name: llm-retrieval-generation`), which reads `feature_flags` (`dedicated_workflow_queue`) at run start, sending `x-request-id` and `x-tenant-id` only. **Off until Workflow confirms the identities:** Workflow Execution API (`workflow-app/workflow-execution-service-api`) and Workflow Definition (`workflow-app/workflow-definition-service`). Until now no environment admitted Workflow, contrary to §10.2, which listed them with every internal route; §10.2 corrected. Tender is not admitted: its identity is unconfirmed. (3) **`feature_flags` is never `null`** in the ENT-I1/ENT-T1 response, as §5.2 states: the DTO sends `[]` for a set with no flags |
 | 1.38 | 2026-11-30 | **Override and deferral audit entries (Audit Log D-32, reply of 2026-11-30).** Numbered after 1.37 (PR #23). (1) **Overrides were never audited.** ENT-O1/O2 now write `config.entitlement_override.set` / `.removed` (`{user, <operator sub>}`, `set`/`EntitlementOverrideSet`, `removed`/`EntitlementOverrideRemoved`, metadata `scope: "subscription"`); override expiry writes `config.entitlement_override.expired` (`{service_account, …00c1}`, `expired`/`EntitlementOverrideExpired`). The reconciler's `override-expiry` job now runs `OverrideService.ExpireDueOverrides` with the audit outbox wired (it had its own loop and wrote nothing). (2) **Trial overrides (ENT-O4)** are audited under the same types with `scope: "trial"` and the same target `{entitlement_override, <limit_key>}` (Audit Log asked for one target type; `scope` tells them apart); ENT-O4 `PUT` accepts an optional `reason`. Their automatic deletion at conversion or purge is not audited. (3) **`billing.token_addon.expiry_deferred`** is written on a pack's first deferral, in the deferral's transaction, behind `FEATURE_AUDIT_EXPIRY_DEFERRED` (default `false`): turn it on per environment once `iam-audit-log` v0.6.0 is deployed. All entries pass `platform-audit` validation in `test/unit/audit_entries_valid_test.go` |
 | 1.37 | 2026-11-30 | **AL-5 entries were invalid and dropped (Audit Log reply to the ENT-D8 hand-off).** Numbered after 1.36 (PR #22). `platform-audit` validates each entry at enqueue and **drops** an invalid one (logged, `platform_audit_invalid_entries_total`; the business transaction still commits, PA-INV-1). All five call sites failed: actor types `platform_operator` / `system` (not in AL-5's vocabulary; `system`'s id not a UUID), and no `action` or `source_event_type`. Fixed: operator actions carry `{user, <operator sub>}`; automated ones (expiry, purge forfeiture) carry the Commercial system actor `{service_account, 00000000-0000-0000-0000-0000000000c1}` (Audit Log D-25, as Billing); `action` and `source_event_type` per Audit Log LLD §7.1: grant `granted`/`TokenAddonGranted`, operator revoke and purge forfeiture `revoked`/`TokenAddonRevoked`, expiry `expired`/`TokenAddonExpired`, trial assignment `set`/`TrialAssignmentSet` (entry type renamed `config.trial_assignment.set`). New `auditrecorder.ValidateEntry` (platform-audit's `audit.Validate`) and a unit test that runs every real flow's entry through it. The trial-assignment entry is renamed `config.trial_assignment.set` (Audit Log D-32, ships in v0.6.0). `billing.token_addon.expiry_deferred` (accepted by Audit Log, LLD 0.41, unreleased) is still not written |
 | 1.36 | 2026-11-30 | **Reconciler metrics reach Prometheus.** Helm sets `PROMETHEUS_PUSHGATEWAY_URL` to the platform Pushgateway `http://pushgateway.observability.svc.cluster.local:9091` (as Billing uses) in every environment; it was empty, so no reconciler metric was pushed and `CommercialEntitlementsAddonExpiryDeferred` (ENT-D8) could not fire. The push now uses a context detached from the run's deadline, so a run that used up its deadline still pushes its metrics (§8.8, §11) |
@@ -1241,7 +1242,7 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 
 | Prefix | Reachable from | Identity source |
 |---|---|---|
-| `/api/v1/internal/*` | Mesh-only (never through ingress) | As built: `internalServiceRequired` admits a caller that sends `x-service-token`, or whose mTLS principal (last `X-Forwarded-Client-Cert` element) equals `BILLING_CALLER_PRINCIPAL` (Billing, F-2) or `USAGE_METERING_CALLER_PRINCIPAL` (Usage & Metering, UM-OQ-3). ENT-I3 additionally requires the Usage & Metering principal when that is set (`drawdownCallerRequired`). `x-user-id`, `x-tenant-id`, `x-tenant-roles` from mesh headers |
+| `/api/v1/internal/*` | Mesh-only (never through ingress) | As built: `internalServiceRequired` admits a caller that sends `x-service-token`, or whose mTLS principal (last `X-Forwarded-Client-Cert` element) equals `BILLING_CALLER_PRINCIPAL` (Billing, F-2), `USAGE_METERING_CALLER_PRINCIPAL` (Usage & Metering, UM-OQ-3) or one of `ENT_I1_READ_PRINCIPALS` (the ENT-I1 read callers, rev 1.39). ENT-I3 additionally requires the Usage & Metering principal when that is set (`drawdownCallerRequired`). `x-user-id`, `x-tenant-id`, `x-tenant-roles` from mesh headers |
 | `/api/v1/tenants/*` | Tenant admin UI through ingress Envoy | As above; `x-tenant-id` must equal `:id` |
 | `/api/v1/operator/*` | `platform_operator` only, mesh-only | `x-tenant-roles` must contain `platform_operator`, checked in handler before DB access |
 
@@ -1249,7 +1250,7 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 
 | Route | Required role / check |
 |---|---|
-| `GET /api/v1/internal/tenants/:id/entitlements` | mTLS caller is an admitted namespace (§10.2) and sends `x-service-token`, **or** the caller is Billing by mTLS principal `cluster.local/ns/billing/sa/commercial-billing` (F-2; no `x-service-token`/`x-service-name`). `x-user-id`, `x-tenant-id`, `x-tenant-roles` present. Billing may call **only** this route, `GET` only (`billingReadOnly`; Istio rule §13.1). Usage & Metering is also admitted by mTLS principal `cluster.local/ns/commercial/sa/commercial-usage-metering` without `x-service-token` when `USAGE_METERING_CALLER_PRINCIPAL` is set (UM-OQ-3) |
+| `GET /api/v1/internal/tenants/:id/entitlements` | mTLS caller is an admitted namespace (§10.2) and sends `x-service-token`, **or** the caller is Billing by mTLS principal `cluster.local/ns/billing/sa/commercial-billing` (F-2; no `x-service-token`/`x-service-name`). `x-user-id`, `x-tenant-id`, `x-tenant-roles` present. Billing may call **only** this route, `GET` only (`readOnlyCallers`; Istio rule §13.1). So may each ENT-I1 read caller (Helm `readCallers`, principals in `ENT_I1_READ_PRINCIPALS`, rev 1.39); these send no `x-user-id` or `x-tenant-roles`, which ENT-I1 does not read. Usage & Metering is also admitted by mTLS principal `cluster.local/ns/commercial/sa/commercial-usage-metering` without `x-service-token` when `USAGE_METERING_CALLER_PRINCIPAL` is set (UM-OQ-3) |
 | `GET /api/v1/internal/plans` | Same as above |
 | `GET /api/v1/tenants/:id/entitlements` | `x-tenant-roles` contains `tenant_owner` or `tenant_admin`, AND `x-tenant-id == :id` |
 | `PUT /api/v1/operator/tenants/:id/entitlement-overrides/:key` | `x-tenant-roles` contains `platform_operator`; re-checked in handler |
@@ -1270,7 +1271,7 @@ Reachable mesh-internally only (never through ingress Envoy). Identity from mTLS
 
 | # | Method & path | Caller | Purpose | Cached |
 |---|---|---|---|---|
-| ENT-I1 | `GET /api/v1/internal/tenants/:id/entitlements` | Usage & Metering, Workflow Definition (W-3), Workflow Execution (W-4), Tender Service (CD-33), **Billing** (`GET` only; B-P19 eligibility, B-P20 add-on purchase check — reads `limits.llm_token_quota_monthly.value` and `addon_eligibility.llm_tokens`; 1 s timeout, fails closed) | The effective entitlement set — primary read path | yes (Valkey 5 min) |
+| ENT-I1 | `GET /api/v1/internal/tenants/:id/entitlements` | Usage & Metering, **AI team Retrieval and Generation API** (`GET` only; C-1, reads `feature_flags` at run start), Workflow Definition (W-3) and Workflow Execution (W-4) (`GET` only; admitted once Workflow confirms, rev 1.39), Tender Service (CD-33; not admitted yet), **Billing** (`GET` only; B-P19 eligibility, B-P20 add-on purchase check — reads `limits.llm_token_quota_monthly.value` and `addon_eligibility.llm_tokens`; 1 s timeout, fails closed) | The effective entitlement set — primary read path | yes (Valkey 5 min) |
 | ENT-I2 | `GET /api/v1/internal/plans` | Mesh services | Cached pass-through of Catalog CAT-I2 | yes (plan_catalog_cache) |
 | ENT-I3 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | Usage & Metering only (`commercial-usage-metering` SA) | Record period add-on consumption at rollover; idempotent per `request_id`; several per tenant and period (UM-OQ-2) | no |
 
@@ -1300,7 +1301,7 @@ Reachable mesh-internally only. `x-tenant-roles` must contain `platform_operator
 
 #### ENT-I1 — `GET /api/v1/internal/tenants/:id/entitlements`
 
-**The read contract.** This section is the definitive specification of the effective set response. Every field, type, null semantic and guarantee is locked here. Callers (Workflow Definition W-3, Workflow Execution W-4, Tender CD-33, Usage & Metering, Billing — GET only) may build to this contract.
+**The read contract.** This section is the definitive specification of the effective set response. Every field, type, null semantic and guarantee is locked here. Callers (Usage & Metering; the AI team's Retrieval and Generation API, C-1; Workflow Definition W-3 and Workflow Execution W-4, admitted once Workflow confirms; Tender CD-33, not admitted yet; Billing — Billing and the read callers `GET` only) may build to this contract.
 
 ---
 
@@ -1945,7 +1946,7 @@ Schema version on outbound publishes: resolved from Glue at startup via `glue:Ge
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Caller (W-3/W-4/U&M/Tender)
+    participant Caller as Caller (U&M/AI C-1/Billing/W-3/W-4/Tender)
     participant Ent as Entitlements
     participant Valkey
 
@@ -2361,10 +2362,11 @@ All inbound traffic arrives over mTLS terminated by the Envoy sidecar. The servi
 | Namespace | Service account | Routes allowed |
 |---|---|---|
 | `commercial` | `commercial-usage-metering` | `/api/v1/internal/*`; the only caller of ENT-I3 (`POST …/entitlements/drawdown`) where Istio is enforced (UM-OQ-3) |
-| `workflow-app` | `workflow-definition-service` | `/api/v1/internal/*` except ENT-I3 (staging, prod: DENY `*-ent-i3-caller`, UM-OQ-3) |
-| `workflow-app` | `workflow-execution-service-api` | `/api/v1/internal/*` except ENT-I3 (staging, prod: DENY `*-ent-i3-caller`, UM-OQ-3) |
-| `commercial` | `commercial-tender-service` | `/api/v1/internal/*` except ENT-I3 (staging, prod: DENY `*-ent-i3-caller`, UM-OQ-3) |
-| `billing` | `commercial-billing` | `GET /api/v1/internal/tenants/:id/entitlements` (ENT-I1) only — mTLS principal `cluster.local/ns/billing/sa/commercial-billing`; Istio admits `GET /api/v1/internal/tenants/*` and `billingReadOnly` narrows it to ENT-I1 (B-2). The `billing` namespace is never in `existingCallerNamespaces` (W-10). Billing also publishes to `billing-entitlements-q` |
+| `tender-app` | `llm-retrieval-generation` (pods `app.kubernetes.io/name: llm-retrieval-generation`) | `GET /api/v1/internal/tenants/:id/entitlements` (ENT-I1) only — Helm `readCallers`, AI team C-1; matched by pod labels and principal, never the whole `tender-app` namespace; staging and prod only (no mesh in dev) |
+| `workflow-app` | `workflow-definition-service` | ENT-I1 only (W-3), Helm `readCallers` entry **off** until Workflow confirms the identity (rev 1.39) |
+| `workflow-app` | `workflow-execution-service-api` | ENT-I1 only (W-4), Helm `readCallers` entry **off** until Workflow confirms the identity (rev 1.39) |
+| Tender (identity unconfirmed) | — | Not admitted. ENT-I1 (CD-33) needs Tender's namespace, service account and pod labels |
+| `billing` | `commercial-billing` | `GET /api/v1/internal/tenants/:id/entitlements` (ENT-I1) only — mTLS principal `cluster.local/ns/billing/sa/commercial-billing`; Istio admits `GET /api/v1/internal/tenants/*` and `readOnlyCallers` narrows it to ENT-I1 (B-2). The `billing` namespace is never in `existingCallerNamespaces` (W-10). Billing also publishes to `billing-entitlements-q` |
 | `iam` | `iam-operator-portal` | `/api/v1/operator/*` |
 | `monitoring` | `prometheus` | `:9090/metrics` |
 
@@ -2495,7 +2497,8 @@ All configuration is via environment variables. Loaded at startup; no runtime re
 | `AUDIT_CALLER_DOMAIN` | `commercial` | platform-audit: caller domain stamped on every AL-5 entry |
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | Entitlement events topic; empty = NoopPublisher |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | required | `billing-entitlements-q` URL |
-| `BILLING_CALLER_PRINCIPAL` | — | Billing's mTLS principal (`cluster.local/ns/billing/sa/commercial-billing`; Helm sets it when `billingCaller.enabled`). Matched against the last `X-Forwarded-Client-Cert` URI; admits Billing to `/api/v1/internal/*` where `billingReadOnly` confines it to GET ENT-I1 (B-2). Empty disables principal admission |
+| `BILLING_CALLER_PRINCIPAL` | — | Billing's mTLS principal (`cluster.local/ns/billing/sa/commercial-billing`; Helm sets it when `billingCaller.enabled`). Matched against the last `X-Forwarded-Client-Cert` URI; admits Billing to `/api/v1/internal/*` where `readOnlyCallers` confines it to GET ENT-I1 (B-2). Empty disables principal admission |
+| `ENT_I1_READ_PRINCIPALS` | — | Comma-separated mTLS principals of the other ENT-I1 read callers; Helm sets it from the enabled `readCallers` where Istio is enforced (staging, prod: `cluster.local/ns/tender-app/sa/llm-retrieval-generation`). Each is admitted to `/api/v1/internal/*` and confined to GET ENT-I1 by `readOnlyCallers` (rev 1.39). Empty admits none |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — | Usage & Metering's mTLS principal (`cluster.local/ns/commercial/sa/commercial-usage-metering`; Helm sets it when `usageMeteringCaller.enabled`, `callers.enabled` and `callers.istio.enabled`, i.e. staging and prod). Admits Usage & Metering to `/api/v1/internal/*` by principal; when set, `drawdownCallerRequired` answers `403` to any other caller on ENT-I3, `x-service-token` or not (UM-OQ-3). Empty (dev, no mesh) leaves ENT-I3 admitted as any internal route |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | required | `tenant-entitlements-q` URL |
 | `SQS_CATALOG_ENTITLEMENTS_QUEUE_URL` | required | `catalog-entitlements-q` URL |
@@ -2561,8 +2564,8 @@ All configuration is via environment variables. Loaded at startup; no runtime re
 | `CronJob` — quota-reset | `0 0 1 * *` (monthly); `cmd/reconciler --job=quota-reset`; deletes the usage counters of month M−2 (UM-OQ-6), then rewrites (`SET`) every snapshot tenant's ENT-D13 ceiling as `V + Sc` for the new month (ENT-D13b; also renews the TTL, R-1) |
 | `CronJob` — catalog-refresh | `15 * * * *` (hourly); `cmd/reconciler --job=catalog-refresh`; fetches the catalog (CAT-I2), and for each plan whose definition (trial profiles included) differs from the one last applied (`plan_catalog_cache`), writes it to the plan cache, recomputes every tenant on the plan (BYPASSRLS pool, `CauseCatalogRefresh`) and marks it applied only if every recompute succeeded (option A, ENT-RISK-4) |
 | `Job` — migrate | Helm `pre-install`/`pre-upgrade` hook; `cmd/migrate` binary; `RUN_MIGRATIONS=true` |
-| `NetworkPolicy` | Ingress from admitted namespaces (§10.2); egress to upstream services; worker and API pods also egress to the platform Temporal frontend (ENT-D1) |
-| `AuthorizationPolicy` (`authz-policy.yaml`) | Istio ALLOW policy, rendered when `callers.enabled` and `callers.istio.enabled` (staging, prod). Rule 1: namespaces in `callers.istio.existingCallerNamespaces` (`commercial`, `gateway`, `observability`). Rule 2 (when `billingCaller.enabled`): principal `{callers.istio.trustDomain}/ns/{billingCaller.namespace}/sa/{billingCaller.serviceAccountName}` → `GET /api/v1/internal/tenants/*` only. Istio `paths` support only exact/prefix/suffix, so the app's `billingReadOnly` narrows this to ENT-I1 (E-5 / BL-OQ-3, B-2). The Deployment receives the same principal as `BILLING_CALLER_PRINCIPAL`. A second, DENY policy `*-ent-i3-caller` (when `usageMeteringCaller.enabled`) refuses `POST */entitlements/drawdown` (ENT-I3) from any principal but `{trustDomain}/ns/{usageMeteringCaller.namespace}/sa/{usageMeteringCaller.serviceAccountName}`; Usage & Metering is in `commercial`, which Rule 1 admits, so only a DENY can narrow it. The Deployment receives that principal as `USAGE_METERING_CALLER_PRINCIPAL` (UM-OQ-3) |
+| `NetworkPolicy` | Ingress from the same namespace, the gateway namespace and the metrics scraper; Billing and each enabled `readCallers` entry (staging, prod) by namespace **and** pod labels, never a whole caller namespace (§10.2, rev 1.39); egress to upstream services; worker and API pods also egress to the platform Temporal frontend (ENT-D1) |
+| `AuthorizationPolicy` (`authz-policy.yaml`) | Istio ALLOW policy, rendered when `callers.enabled` and `callers.istio.enabled` (staging, prod). Rule 1: namespaces in `callers.istio.existingCallerNamespaces` (`commercial`, `gateway`, `observability`). Rule 2 (when `billingCaller.enabled`): principal `{callers.istio.trustDomain}/ns/{billingCaller.namespace}/sa/{billingCaller.serviceAccountName}` → `GET /api/v1/internal/tenants/*` only. Istio `paths` support only exact/prefix/suffix, so the app's `readOnlyCallers` narrows this to ENT-I1 (E-5 / BL-OQ-3, B-2). The Deployment receives the same principal as `BILLING_CALLER_PRINCIPAL`. One more rule of the same shape per enabled `readCallers` entry, whose principals the Deployment receives as `ENT_I1_READ_PRINCIPALS` (rev 1.39). A second, DENY policy `*-ent-i3-caller` (when `usageMeteringCaller.enabled`) refuses `POST */entitlements/drawdown` (ENT-I3) from any principal but `{trustDomain}/ns/{usageMeteringCaller.namespace}/sa/{usageMeteringCaller.serviceAccountName}`; Usage & Metering is in `commercial`, which Rule 1 admits, so only a DENY can narrow it. The Deployment receives that principal as `USAGE_METERING_CALLER_PRINCIPAL` (UM-OQ-3) |
 | `ServiceMonitor` | Scrape `:9090/metrics` every 30 s |
 | `PrometheusRule` | Alerts defined in §11.3 |
 | `HTTPRoute` | Internal mesh routing only; no ingress gateway route |
@@ -2851,7 +2854,7 @@ Tender Service namespace, ServiceAccount, and pod label are needed to admit Tend
 | CD-16b | `tender_limit` (Catalog column) maps to `concurrent_tender_limit` (Entitlements domain); no rename | Catalog Team | 2026-10-25 |
 | CD-21 | Audit entries use AL-5 v0.29 taxonomy (`config.*` prefix) | Audit Team | 2026-10-15 |
 | CD-27 | `entitlement_snapshots.cause` enum defined here; Billing/Core events map to `lifecycle` cause | Commercial Team | 2026-10-28 |
-| CD-29 | Workflow namespace = `workflow-app`; both Definition and Execution ServiceAccounts admitted to ENT-I1 | Workflow Team | 2026-11-02 |
+| CD-29 | Workflow namespace = `workflow-app`; Definition (`workflow-definition-service`) and Execution (`workflow-execution-service-api`) are the ENT-I1 callers. Admission is Helm `readCallers` entries, off until Workflow confirms the identities (rev 1.39: no environment had admitted them) | Workflow Team | 2026-11-02 |
 | CD-30 | Fail-closed rule — callers must 503, never default to unlimited or Starter value | Architecture | 2026-10-15 |
 | CD-33 | Tender Service is a direct consumer of ENT-I1 (not via event bus) | Tender Team | 2026-10-30 |
 | CD-37 | Data residency not stored here; read from I-17 at compute time only | Platform | 2026-10-20 |

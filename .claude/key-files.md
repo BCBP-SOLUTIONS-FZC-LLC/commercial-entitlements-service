@@ -39,7 +39,7 @@ Critical implementation files for `commercial-entitlements`. See also [`architec
 
 - **`internal/adapter/inbound/http/router.go`** — single source of truth for the full route table. Register new routes here and in the corresponding handler file. All routes under `/internal/v1/`.
 
-- **`internal/adapter/inbound/http/middleware.go`** — `internalServiceRequired(billingPrincipal, admitted...)` (admits `x-service-token` callers, or Billing / Usage & Metering by last-XFCC mTLS principal), `drawdownCallerRequired(umPrincipal)` (ENT-I3 only for Usage & Metering's principal when set, UM-OQ-3), `billingReadOnly(billingPrincipal)` (confines Billing to GET ENT-I1, 403 elsewhere), `principalFromXFCC`, `operatorRequired`, `tenantIDGate`.
+- **`internal/adapter/inbound/http/middleware.go`** — `internalServiceRequired(billingPrincipal, admitted...)` (admits `x-service-token` callers, or Billing / Usage & Metering / the ENT-I1 read callers by last-XFCC mTLS principal), `drawdownCallerRequired(umPrincipal)` (ENT-I3 only for Usage & Metering's principal when set, UM-OQ-3), `readOnlyCallers(billingPrincipal, readPrincipals...)` (confines Billing and the `ENT_I1_READ_PRINCIPALS` callers to GET ENT-I1, 403 elsewhere), `principalFromXFCC`, `operatorRequired`, `tenantIDGate`.
 
 - **`internal/adapter/outbound/postgres/migrations/000001_initial_schema.up.sql`** — full initial schema: all tables, ENUMs, RLS policies, triggers, grants in one consolidated migration. The authoritative source for the data model.
 

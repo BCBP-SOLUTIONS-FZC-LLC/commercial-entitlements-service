@@ -4,9 +4,10 @@
 {{- end }}
 # Istio AuthorizationPolicy for callers of commercial-entitlements.
 #
-# commercial-entitlements is called BY: Billing (ENT-I1 entitlement read only)
-# and Usage & Metering (only caller of ENT-I3 — see the *-ent-i3-caller DENY
-# policy below).
+# commercial-entitlements is called BY: Billing (ENT-I1 entitlement read only),
+# the readCallers (ENT-I1 read only: the AI team's Retrieval and Generation
+# API, C-1; Workflow Definition W-3 and Execution W-4 once enabled) and Usage &
+# Metering (only caller of ENT-I3 — see the *-ent-i3-caller DENY policy below).
 # commercial-entitlements calls OUT TO: IAM Catalog (via egress) — that is NOT
 # an ingress rule here and must NOT appear in this policy.
 #
@@ -28,12 +29,12 @@
 #   GET /api/v1/internal/tenants/{id}/entitlements   (ENT-I1)
 # Istio `paths` match exact, prefix ("/x*") or suffix ("*/x") only — a
 # mid-path "*" is matched literally — so this layer admits GET on the
-# internal tenant prefix, and the app's billingReadOnly
+# internal tenant prefix, and the app's readOnlyCallers
 # (internal/adapter/inbound/http/middleware.go) narrows it to ENT-I1: GET
 # ENT-I2 (/plans/current) answers 403 there, and every non-GET internal
 # route and every non-internal route is denied here. A suffix rule
 # ("*/entitlements") is NOT used: it would also admit ENT-T1, which
-# billingReadOnly does not guard.
+# readOnlyCallers does not guard.
 # Do NOT add the billing namespace to existingCallerNamespaces: that rule
 # admits every route and would defeat W-10.
 apiVersion: security.istio.io/v1beta1
@@ -69,6 +70,21 @@ spec:
             methods: ["GET"]
             paths:
               - "/api/v1/internal/tenants/*"
+    {{- end }}
+    {{- range $name, $c := .Values.readCallers }}
+    {{- if $c.enabled }}
+    # {{ $name }} — ENT-I1 read only, like Billing; readOnlyCallers narrows the
+    # GET prefix to ENT-I1 in the app.
+    - from:
+        - source:
+            principals:
+              - "{{ $.Values.callers.istio.trustDomain }}/ns/{{ $c.namespace }}/sa/{{ $c.serviceAccountName }}"
+      to:
+        - operation:
+            methods: ["GET"]
+            paths:
+              - "/api/v1/internal/tenants/*"
+    {{- end }}
     {{- end }}
 {{- if .Values.usageMeteringCaller.enabled }}
 ---

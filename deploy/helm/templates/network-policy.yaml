@@ -69,6 +69,31 @@ spec:
           protocol: TCP
     {{- end }}
 
+    # ENT-I1 read callers (readCallers): each caller's own pods only, matched
+    # by namespace AND pod labels, never the whole namespace. Only where Istio
+    # is enforced: these callers are confined to GET ENT-I1 by their verified
+    # principal, so without a mesh (dev) they are not admitted at all.
+    {{- if and .Values.callers.enabled .Values.callers.istio.enabled }}
+    {{- range $name, $c := .Values.readCallers }}
+    {{- if $c.enabled }}
+    {{- if not $c.podSelector }}
+    {{- fail (printf "readCallers.%s.podSelector is required: an empty selector admits every pod in the namespace" $name) }}
+    {{- end }}
+    # {{ $name }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ required (printf "readCallers.%s.namespace is required" $name) $c.namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $c.podSelector | nindent 14 }}
+      ports:
+        - port: {{ $.Values.service.port }}
+          protocol: TCP
+    {{- end }}
+    {{- end }}
+    {{- end }}
+
     {{- with .Values.networkPolicy.additionalIngressRules }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

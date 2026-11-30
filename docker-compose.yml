@@ -124,7 +124,7 @@ services:
     # Floci — open-source (MIT), always-free AWS emulator. Unlike LocalStack
     # Community, Glue Schema Registry ships in the free tier, so this single
     # service covers SNS + SQS + Glue without a Pro licence.
-    # scripts/init-floci.sh provisions the registry + TenantEntitlementsChanged
+    # scripts/init-floci.sh provisions the registry + tenant_entitlements_changed
     # schema alongside the SNS/SQS topology on container start.
     image: floci/floci:2.1.0-compat
     ports:
@@ -148,14 +148,14 @@ services:
       - ./scripts/init-floci.sh:/etc/floci/init/ready.d/init-floci.sh
       - ./internal/adapter/outbound/eventbus/schemas:/etc/floci/init/schemas:ro
     healthcheck:
-      # Checks for TenantEntitlementsChanged — the LAST resource that
+      # Checks for tenant_entitlements_changed — the LAST resource that
       # init-floci.sh registers — not just SNS reachability. SNS topics exist
       # ~5s into the script while Glue registration is still running, so a
       # shallow `sqs list-queues` check would report "healthy" before
       # GLUE_REGISTRY_ENTITLEMENTS_NAME's schemas actually exist, crashing
       # GlueCodec's startup prefetch.
       test: ["CMD", "aws", "--region", "ap-south-1", "glue", "get-schema",
-             "--schema-id", "RegistryName=commercial-entitlements-events,SchemaName=TenantEntitlementsChanged"]
+             "--schema-id", "RegistryName=commercial-entitlements-events,SchemaName=tenant_entitlements_changed"]
       interval: 5s
       timeout: 5s
       retries: 24

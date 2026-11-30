@@ -15,7 +15,7 @@
 #   SNS→SQS subs         — with EventType filter policies matching each consumer's
 #                          case statement in internal/adapter/inbound/consumer/
 #   1 Glue registry      — commercial-entitlements-events
-#   1 Glue schema        — TenantEntitlementsChanged (registered from the same
+#   1 Glue schema        — tenant_entitlements_changed (registered from the same
 #                          JSON Schema Draft-07 file eventbus.GlueCodec ships)
 #   Fan-out queues        — downstream consumers of commercial-entitlements-events
 #
@@ -171,10 +171,12 @@ subscribe_queue commercial-entitlements-events audit-entl-fanout-q
 
 aws glue create-registry --registry-name commercial-entitlements-events >/dev/null
 
-# TenantEntitlementsChanged — the one event this service produces.
+# tenant_entitlements_changed — the one event this service produces (schema
+# name = event type, as GlueCodec resolves it and CI registers it in
+# .github/scripts/stage-produced-event-schemas.sh).
 register_schema commercial-entitlements-events \
   tenant_entitlements_changed.json \
-  TenantEntitlementsChanged
+  tenant_entitlements_changed
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 

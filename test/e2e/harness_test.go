@@ -35,6 +35,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/test/dbseed"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	pgdomain "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
@@ -74,6 +75,17 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 
 	superDSN, err := ctr.ConnectionString(ctx, "sslmode=disable")
 	require.NoError(t, err)
+
+	// Create both roles BEFORE migrations (mirrors scripts/init-db.sql and
+	// test/integration/harness_test.go): 000002 grants to the old placeholder
+	// entitlements_app, 000003/000004 to commercial_entitlements_app; without
+	// them MigrateSchema aborts on a fresh database.
+	superSeed, err := dbseed.New(ctx, superDSN)
+	require.NoError(t, err)
+	require.NoError(t, superSeed.Exec(ctx, "CREATE ROLE commercial_entitlements_app NOLOGIN"))
+	require.NoError(t, superSeed.Exec(ctx, "CREATE ROLE entitlements_app NOLOGIN"))
+	superSeed.Close()
+
 	require.NoError(t, pgadapter.MigrateSchema(ctx, superDSN, nil))
 
 	tenantID := uuid.New()

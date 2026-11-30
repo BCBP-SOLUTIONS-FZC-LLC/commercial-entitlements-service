@@ -834,3 +834,46 @@ func TestRecompute_TrialOverrideListError_PropagatesError(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list trial overrides")
 }
+
+// EN-4: when the total stays the same but the add-on balance moves (an
+// override raised by exactly the pack balance that was drawn), the recompute
+// must write a new snapshot, not take the ENT-INV-6 no-op path, or ENT-I1
+// keeps the stale addon_balance.
+func TestRecompute_AddonBalanceOnlyChange_WritesNewVersion(t *testing.T) {
+	ctx := context.Background()
+	tenantID := uuid.New()
+	addons, overrides, snaps := newAddonRepo(), newOverrideRepo(), newSnapshotRepo()
+	now := time.Now().UTC()
+	pack := &domain.QuotaAddon{
+		ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TotalTokens: 50_000, RemainingTokens: 50_000, Status: domain.AddonStatusActive,
+		CreatedAt: now, UpdatedAt: now, RecordVersion: 1,
+	}
+	require.NoError(t, addons.Insert(ctx, pack))
+	plan := samplePlan("starter")
+	catalog := &fakeCatalogSvc{getPlanFn: func(_ context.Context, _ string) (*domain.Plan, error) { return plan, nil }}
+	svc := newEffectSvc(snaps, overrides, addons, newTrialRepo(), catalog, &fakeIAMClient{}, nil, newTxRunner())
+
+	first, err := svc.Recompute(ctx, tenantID, domain.CauseAddonChange)
+	require.NoError(t, err)
+	total := *first.Limits[domain.LimitKeyLLMTokenQuotaMonthly].Value
+
+	// Same total: the pack is drawn to 0 and an override adds the same amount.
+	pack.RemainingTokens = 0
+	pack.RecordVersion++
+	require.NoError(t, addons.Update(ctx, pack))
+	require.NoError(t, overrides.Upsert(ctx, &domain.Override{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, Value: &total,
+		Reason: "test", RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}))
+
+	second, err := svc.Recompute(ctx, tenantID, domain.CauseOverrideChange)
+	require.NoError(t, err)
+	assert.Equal(t, total, *second.Limits[domain.LimitKeyLLMTokenQuotaMonthly].Value)
+	assert.Zero(t, second.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
+	assert.Greater(t, second.Version, first.Version, "balance-only change is not a no-op")
+
+	snap, err := snaps.GetLatest(ctx, tenantID)
+	require.NoError(t, err)
+	assert.Zero(t, snap.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
+}

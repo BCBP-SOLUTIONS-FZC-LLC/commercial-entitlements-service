@@ -141,6 +141,7 @@ definitions:
           agreed with Usage & Metering as UM-5). Only on llm_token_quota_monthly;
           omitted when 0 and when Value is null.
         example: 1000000
+        minimum: 0
         type: integer
       value:
         description: null means unlimited

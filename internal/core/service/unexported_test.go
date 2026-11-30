@@ -125,6 +125,21 @@ func TestEffectiveSetUnchanged_SameSets(t *testing.T) {
 	assert.True(t, effectiveSetUnchanged(es, snap))
 }
 
+// EN-4: same total, different add-on balance (e.g. an override moved by the
+// same amount, or a snapshot written before addon_balance existed) must
+// write a new snapshot, or ENT-I1 keeps serving the stale balance.
+func TestEffectiveSetUnchanged_DifferentAddonBalance(t *testing.T) {
+	v := int64(1_000_000)
+	base := func(bal int64) map[domain.LimitKey]domain.LimitValue {
+		return map[domain.LimitKey]domain.LimitValue{domain.LimitKeyLLMTokenQuotaMonthly: {Value: &v, AddonBalance: bal}}
+	}
+	es := &domain.EffectiveSet{PlanCode: "starter", State: domain.EntitlementStateActive, ModelTier: "standard", Limits: base(250_000)}
+	snap := &domain.EntitlementSnapshot{Plan: "starter", State: domain.EntitlementStateActive, ModelTier: "standard", Limits: base(0)}
+	assert.False(t, effectiveSetUnchanged(es, snap))
+	snap.Limits = base(250_000)
+	assert.True(t, effectiveSetUnchanged(es, snap))
+}
+
 func TestEffectiveSetUnchanged_DifferentFeatureFlags(t *testing.T) {
 	es := &domain.EffectiveSet{
 		PlanCode: "pro", State: domain.EntitlementStateActive, ModelTier: "standard",

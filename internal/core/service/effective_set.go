@@ -459,10 +459,9 @@ func effectiveSetUnchanged(es *domain.EffectiveSet, snap *domain.EntitlementSnap
 		if !ok {
 			return false
 		}
-		if v.IsUnlimited() != sv.IsUnlimited() {
-			return false
-		}
-		if !v.IsUnlimited() && *v.Value != *sv.Value {
+		// limitValEqual includes the EN-4 add-on balance: a balance change
+		// with the same total changes ENT-I1, so it is not a no-op.
+		if !limitValEqual(v, sv) {
 			return false
 		}
 	}

@@ -39,7 +39,7 @@ type LimitValueResponse struct {
 	// AddonBalance is the remaining add-on balance included in Value (EN-4,
 	// agreed with Usage & Metering as UM-5). Only on llm_token_quota_monthly;
 	// omitted when 0 and when Value is null.
-	AddonBalance int64 `json:"addon_balance,omitempty" example:"1000000"`
+	AddonBalance int64 `json:"addon_balance,omitempty" example:"1000000" minimum:"0"`
 }
 
 func effectiveSetToResponse(es *domain.EffectiveSet) EffectiveSetResponse {

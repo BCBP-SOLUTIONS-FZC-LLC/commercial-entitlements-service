@@ -1,7 +1,9 @@
-// Package valkey implements the advisory Valkey/Redis cache for the Commercial
-// Entitlements service. All operations are fire-and-forget from the service
-// layer's perspective: cache errors are returned to callers, but the platform
-// contract is that callers MUST NOT fail the business operation on cache errors.
+// Package valkey implements the Valkey/Redis cache for the Commercial
+// Entitlements service. The ent:* keys are advisory: cache errors are returned
+// to callers, who MUST NOT fail the business operation on them (CACHE-1).
+// The ENT-D13 token ceiling is not advisory: it is the value the Rate Limit
+// Service enforces (ENT-INV-8, UM-OQ-1), so its writes are retried and counted
+// here (ENT-D13d).
 package valkey
 
 import (
@@ -23,9 +25,15 @@ import (
 const (
 	effectiveSetTTL = 5 * time.Minute
 	planTTL         = 10 * time.Minute
-	// ENT-D13: quota ceiling TTL slightly longer than a billing month
-	// to tolerate clock skew on the first request of a new period.
+	// ENT-D13: quota ceiling TTL slightly longer than a billing month. It is
+	// a garbage-collection bound for gone tenants; R-1's monthly refresh and
+	// quota-reset's rewrite keep stable tenants well inside it (ENT-D13d).
 	quotaCeilingTTL = 32 * 24 * time.Hour
+
+	// ENT-D13d: in-request attempts for a ceiling write, with backoff between
+	// them. A write still failing after these is counted outcome=failed and is
+	// retried by the next recompute or quota-reset run.
+	ceilingWriteAttempts = 3
 
 	// dial/read/write timeouts match reference valkey adapter
 	dialTimeout  = 100 * time.Millisecond
@@ -188,29 +196,83 @@ func (c *Cache) InvalidatePlan(ctx context.Context, planCode string) error {
 
 // ── ENT-D13: Quota ceiling & usage counter ────────────────────────────────
 
-// SetQuotaCeiling writes the computed quota ceiling for a tenant+key to Valkey.
-// Downstream quota enforcer reads this key on every request (ENT-D13).
-// If ceiling is nil (unlimited) the key is deleted so the enforcer treats it as unlimited.
+// ceilingWriteBackoff is the wait before attempt n+1 (n = 1, 2, ...). A var so
+// tests can shorten it.
+var ceilingWriteBackoff = func(n int) time.Duration {
+	return time.Duration(n) * 25 * time.Millisecond
+}
+
+// SetQuotaCeiling writes (SET) the ENT-D13 token ceiling the Rate Limit
+// Service enforces. nil (unlimited) is written as the sentinel
+// domain.QuotaCeilingUnlimited, never by deleting the key (ENT-D13c): a missing
+// key is refused fail-closed (ENT-RISK-1).
 func (c *Cache) SetQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, ceiling *int64) error {
 	key := quotaCeilingKey(tenantID, limitKey)
-	if ceiling == nil {
-		return c.rdb.Del(ctx, key).Err()
-	}
-	return c.rdb.Set(ctx, key, *ceiling, quotaCeilingTTL).Err()
+	val := ceilingValue(ceiling)
+	return c.writeCeiling(ctx, "set", func() error {
+		return c.rdb.Set(ctx, key, val, quotaCeilingTTL).Err()
+	})
 }
 
 // RefreshQuotaCeiling implements port.Cache (R-1): SET NX restores a missing
-// key; otherwise only the TTL is extended, never the value.
+// key; otherwise only the TTL is extended, never the value. nil restores the
+// unlimited sentinel (ENT-D13c).
 func (c *Cache) RefreshQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, ceiling *int64) error {
-	if ceiling == nil {
-		return nil
-	}
 	key := quotaCeilingKey(tenantID, limitKey)
-	set, err := c.rdb.SetNX(ctx, key, *ceiling, quotaCeilingTTL).Result()
-	if err != nil || set {
-		return err
+	val := ceilingValue(ceiling)
+	return c.writeCeiling(ctx, "refresh", func() error {
+		set, err := c.rdb.SetNX(ctx, key, val, quotaCeilingTTL).Result()
+		if err != nil || set {
+			return err
+		}
+		return c.rdb.Expire(ctx, key, quotaCeilingTTL).Err()
+	})
+}
+
+// DeleteQuotaCeiling removes the ceiling key. Only for a tenant Core no longer
+// knows (ForgetTenant, F1); the Rate Limit Service then refuses it.
+func (c *Cache) DeleteQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) error {
+	key := quotaCeilingKey(tenantID, limitKey)
+	return c.writeCeiling(ctx, "delete", func() error {
+		return c.rdb.Del(ctx, key).Err()
+	})
+}
+
+// writeCeiling runs one ceiling write with ENT-D13d's in-request retries and
+// records commercial_entitlements_quota_ceiling_writes_total{kind,outcome}:
+// ok (first attempt), retried (a later attempt) or failed (all attempts).
+func (c *Cache) writeCeiling(ctx context.Context, op string, write func() error) error {
+	var err error
+	for attempt := 1; attempt <= ceilingWriteAttempts; attempt++ {
+		if err = write(); err == nil {
+			if attempt == 1 {
+				metrics.IncQuotaCeilingWrite(op, "ok")
+			} else {
+				metrics.IncQuotaCeilingWrite(op, "retried")
+			}
+			return nil
+		}
+		if attempt == ceilingWriteAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			metrics.IncQuotaCeilingWrite(op, "failed")
+			return fmt.Errorf("quota ceiling %s: %w (after %d attempts)", op, err, attempt)
+		case <-time.After(ceilingWriteBackoff(attempt)):
+		}
 	}
-	return c.rdb.Expire(ctx, key, quotaCeilingTTL).Err()
+	metrics.IncQuotaCeilingWrite(op, "failed")
+	return fmt.Errorf("quota ceiling %s: %w (after %d attempts)", op, err, ceilingWriteAttempts)
+}
+
+// ceilingValue encodes a ceiling for Valkey: the integer, or the unlimited
+// sentinel for nil.
+func ceilingValue(ceiling *int64) interface{} {
+	if ceiling == nil {
+		return domain.QuotaCeilingUnlimited
+	}
+	return *ceiling
 }
 
 // ResetUsageCounter resets the per-period usage counter to 0 for a tenant+key+period.
@@ -218,6 +280,13 @@ func (c *Cache) RefreshQuotaCeiling(ctx context.Context, tenantID uuid.UUID, lim
 func (c *Cache) ResetUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error {
 	key := usageCounterKey(tenantID, limitKey, period)
 	return c.rdb.Set(ctx, key, 0, quotaCeilingTTL).Err()
+}
+
+// DeleteUsageCounter deletes one tenant's usage counter for a period
+// (conversion counter reset, ENT-D13e). The Rate Limit Service's next INCR
+// starts it again from 1.
+func (c *Cache) DeleteUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error {
+	return c.rdb.Del(ctx, usageCounterKey(tenantID, limitKey, period)).Err()
 }
 
 // DeleteUsageCounters removes all quota:usage:*:{limitKey}:{period} keys via

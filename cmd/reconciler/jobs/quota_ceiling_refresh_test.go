@@ -4,16 +4,29 @@ import (
 	"context"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
 )
 
-// R-1: quota-reset refreshes every tenant's ENT-D13 ceiling from its snapshot,
-// so a tenant with no events for a month never loses the 32-day key.
+// ENT-D13b: quota-reset rewrites (SET) every tenant's ENT-D13 ceiling from its
+// snapshot with the new month's add-back, replacing last month's value; this
+// also renews the 32-day TTL of stable tenants (R-1).
+
+type stubDrawdowns struct {
+	port.DrawdownRepository
+	covered map[uuid.UUID]int64
+}
+
+func (d stubDrawdowns) SumCoveredInWindow(_ context.Context, tenantID uuid.UUID, _ domain.LimitKey, _, _ time.Time) (int64, error) {
+	return d.covered[tenantID], nil
+}
 
 type stubSnapshotLister struct {
 	snaps []domain.EntitlementSnapshot // sorted by TenantID
@@ -50,27 +63,29 @@ func sortedSnaps(snaps ...domain.EntitlementSnapshot) []domain.EntitlementSnapsh
 	return snaps
 }
 
-func TestQuotaReset_RefreshesCeilings_PagesAndSkipsOffboarded(t *testing.T) {
+func TestQuotaReset_RewritesCeilings_PagesAndSkipsOffboarded(t *testing.T) {
 	v1, v2 := int64(150_000), int64(1_000_000)
 	active := snapWith(domain.EntitlementStateActive, &v1)
 	trial := snapWith(domain.EntitlementStateTrial, &v2)
 	unlimited := snapWith(domain.EntitlementStateActive, nil)
 	gone := snapWith(domain.EntitlementStateOffboarded, &v1)
 	lister := &stubSnapshotLister{snaps: sortedSnaps(active, trial, unlimited, gone)}
-	cache := &stubCache{}
+	stale := int64(9_999_999) // last month's V + Sc
+	cache := &stubCache{ceilings: map[uuid.UUID]*int64{active.TenantID: &stale}}
 
 	jctx := newJobContext()
 	jctx.Cache = cache
 	jctx.Snapshots = lister
+	jctx.Ceiling = service.CeilingSources{Drawdowns: stubDrawdowns{covered: map[uuid.UUID]int64{trial.TenantID: 50_000}}}
 	jctx.BatchLimit = 2 // force paging
 
 	res, err := QuotaReset(context.Background(), jctx)
 	require.NoError(t, err)
 
-	assert.Equal(t, v1, *cache.ceilings[active.TenantID])
-	assert.Equal(t, v2, *cache.ceilings[trial.TenantID])
+	assert.Equal(t, v1, *cache.ceilings[active.TenantID], "SET replaces last month's value")
+	assert.Equal(t, v2+50_000, *cache.ceilings[trial.TenantID], "V + Sc of the current month")
 	assert.Contains(t, cache.ceilings, unlimited.TenantID)
-	assert.Nil(t, cache.ceilings[unlimited.TenantID], "unlimited is written as nil, as recompute does")
+	assert.Nil(t, cache.ceilings[unlimited.TenantID], "unlimited is written (as the sentinel), as recompute does")
 	assert.NotContains(t, cache.ceilings, gone.TenantID, "offboarded tenants are skipped")
 	assert.GreaterOrEqual(t, lister.calls, 2, "paged")
 

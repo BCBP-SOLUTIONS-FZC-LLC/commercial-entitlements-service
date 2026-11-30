@@ -37,6 +37,14 @@ type SnapshotLister interface {
 	ListLimitsAfter(ctx context.Context, after uuid.UUID, limit int) ([]domain.EntitlementSnapshot, error)
 }
 
+// CeilingComputer computes a tenant's ENT-D13a token ceiling (V + Sc) from its
+// effective limits. ok is false when the limits carry no token key; a nil
+// value with ok = true means unlimited. service.CeilingSources implements it;
+// cmd/reconciler wires it, so jobs do not import core/service (arch-lint).
+type CeilingComputer interface {
+	TokenCeiling(ctx context.Context, tenantID uuid.UUID, limits map[domain.LimitKey]domain.LimitValue, now time.Time) (value *int64, ok bool, err error)
+}
+
 // Context carries all infrastructure dependencies for a reconciler job run.
 type Context struct {
 	TxRunner   port.TxRunner
@@ -47,6 +55,9 @@ type Context struct {
 	TrialSvc   port.TrialService
 	Cache      port.Cache
 	Snapshots  SnapshotLister
+	// Ceiling supplies the ENT-D13a add-back for quota-reset's ceiling rewrite.
+	// Nil means V alone (no add-back).
+	Ceiling CeilingComputer
 	// catalog-refresh (option A, ENT-RISK-4).
 	Plans        PlanSource
 	PlanRefresh  PlanRefresher

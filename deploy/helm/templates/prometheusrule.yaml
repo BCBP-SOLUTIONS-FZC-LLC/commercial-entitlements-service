@@ -225,6 +225,25 @@ spec:
               Unexpected Postgres load increase. Check Valkey connectivity and
               ENT-D13 quota ceiling writes.
 
+        - alert: CommercialEntitlementsQuotaCeilingWriteFailing
+          expr: |
+            sum by (domain, service, environment, kind) (increase(commercial_entitlements_quota_ceiling_writes_total{outcome="failed"}[10m])) > 0
+          for: 0m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: ENT-D13 token ceiling write failing ({{ "{{ $labels.kind }}" }})
+            description: >-
+              commercial-entitlements could not write a tenant's Gateway token ceiling
+              (quota:tenant:{id}:llm_token_quota_monthly) after 3 attempts (ENT-D13d).
+              Entitlements is its only writer (UM-OQ-1): the ceiling is now stale, or
+              missing, and the Rate Limit Service refuses a tenant with a missing ceiling
+              (fail-closed, ENT-RISK-1). Check the rate-limit Valkey (reachable,
+              maxmemory-policy noeviction). The next recompute or quota-reset run
+              rewrites it; force one tenant with a snapshot rebuild. Usage & Metering's
+              UsageMeteringTokenCeilingMismatch / Missing alerts show the affected tenants.
+
     - name: commercial_entitlements_reconciler
       rules:
         - alert: CommercialEntitlementsReconcilerJobFailed

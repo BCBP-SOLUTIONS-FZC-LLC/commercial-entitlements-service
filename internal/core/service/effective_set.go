@@ -36,6 +36,10 @@ type EffectiveSetService struct {
 	txRunner  port.TxRunner
 	log       port.Logger
 
+	// ceiling supplies the ENT-D13a add-back (Sc); now overrides the clock in tests.
+	ceiling CeilingSources
+	now     func() time.Time
+
 	// onRecompute is an optional observability hook injected by the wiring
 	// layer. It fires after every Recompute attempt. Keeping it here (not in
 	// a port interface) lets the core layer stay free of adapter imports while
@@ -126,9 +130,9 @@ func (s *EffectiveSetService) GetEffectiveSet(ctx context.Context, tenantID uuid
 // ENT-INV-6: if the computed set is identical to the latest snapshot (same
 // version hash), the write and event emission are skipped (no-op guard).
 //
-// ENT-D13: after every recomputation, write the quota ceiling for
-// llm_token_quota_monthly to Valkey so the downstream quota enforcer can
-// rate-gate without hitting Postgres on every request.
+// ENT-D13: after every recompute that commits a new snapshot, SET the Gateway
+// token ceiling (V + Sc, ENT-D13a/b); this service is its only writer and the
+// Rate Limit Service enforces against it (UM-OQ-1).
 func (s *EffectiveSetService) Recompute(ctx context.Context, tenantID uuid.UUID, cause domain.EffectiveSetCause) (*domain.EffectiveSet, error) {
 	if s.onRecompute == nil {
 		return s.recomputeCore(ctx, tenantID, cause, nil)
@@ -343,7 +347,8 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 		return es, nil
 	}
 
-	// ENT-D13: write quota ceiling to Valkey (advisory, best-effort).
+	// ENT-D13b: SET the token ceiling (authoritative; retried and counted by
+	// the adapter, ENT-D13d).
 	if s.cache != nil {
 		s.writeQuotaCeiling(ctx, tenantID, finalES.Limits)
 		// Invalidate effective set cache; re-warm with new value.
@@ -393,9 +398,10 @@ func limitValEqual(a, b domain.LimitValue) bool {
 // ForgetTenant drops a tenant Core no longer knows (offboarded or purged; I-17
 // TENANT_NOT_FOUND): deletes its snapshot in the caller's transaction (LLD §7.2,
 // §15.2) so the monthly ceiling refresh never sees it again (F1), then removes
-// its cached effective set and ceiling. The cache deletes happen before an
-// inbox transaction commits, which is safe in this direction: a rollback only
-// causes a cache miss that falls back to Postgres (CACHE-1). No event is
+// its cached effective set and its ceiling. Deleting the ceiling is the only
+// DEL of that key (ENT-D13c): the Rate Limit Service then refuses the gone
+// tenant. The deletes happen before an inbox transaction commits; a rollback
+// redelivers the event, and Core still answers TENANT_NOT_FOUND. No event is
 // emitted for a gone tenant.
 func (s *EffectiveSetService) ForgetTenant(ctx context.Context, tenantID uuid.UUID) error {
 	if err := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
@@ -405,25 +411,12 @@ func (s *EffectiveSetService) ForgetTenant(ctx context.Context, tenantID uuid.UU
 	}
 	if s.cache != nil {
 		_ = s.cache.InvalidateEffectiveSet(ctx, tenantID)
-		_ = s.cache.SetQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, nil) // nil = delete key
+		if err := s.cache.DeleteQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly); err != nil {
+			s.logger().Error("ENT-D13: failed to delete quota ceiling of a gone tenant",
+				map[string]interface{}{"tenant_id": tenantID, "error": err.Error()})
+		}
 	}
 	return nil
-}
-
-// refreshQuotaCeiling extends (or restores) the ENT-D13 ceiling key without
-// overwriting a newer value (R-1). Best-effort (CACHE-1).
-func (s *EffectiveSetService) refreshQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limits map[domain.LimitKey]domain.LimitValue) {
-	if s.cache == nil {
-		return
-	}
-	lv, ok := limits[domain.LimitKeyLLMTokenQuotaMonthly]
-	if !ok {
-		return
-	}
-	if err := s.cache.RefreshQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, lv.Value); err != nil {
-		s.logger().Warn("R-1: failed to refresh quota ceiling",
-			map[string]interface{}{"tenant_id": tenantID, "error": err.Error()})
-	}
 }
 
 // tenantUnknownToCore reports whether I-17 answers TENANT_NOT_FOUND (the
@@ -431,21 +424,6 @@ func (s *EffectiveSetService) refreshQuotaCeiling(ctx context.Context, tenantID 
 func (s *EffectiveSetService) tenantUnknownToCore(ctx context.Context, tenantID uuid.UUID) bool {
 	_, err := s.iamClient.FetchTenantSubscription(ctx, tenantID)
 	return errors.Is(err, domain.ErrTenantNotFound)
-}
-
-// writeQuotaCeiling writes ENT-D13 quota ceiling key to Valkey.
-func (s *EffectiveSetService) writeQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limits map[domain.LimitKey]domain.LimitValue) {
-	if s.cache == nil {
-		return
-	}
-	for key, lv := range limits {
-		if key == domain.LimitKeyLLMTokenQuotaMonthly {
-			if err := s.cache.SetQuotaCeiling(ctx, tenantID, key, lv.Value); err != nil {
-				s.logger().Warn("ENT-D13: failed to write quota ceiling to Valkey",
-					map[string]interface{}{"tenant_id": tenantID, "key": key, "error": err.Error()})
-			}
-		}
-	}
 }
 
 // effectiveSetUnchanged compares two sets to detect no-op recomputations.

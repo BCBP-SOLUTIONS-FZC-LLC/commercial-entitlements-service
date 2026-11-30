@@ -308,6 +308,10 @@ func main() {
 		WithCatalogCache(catalogCacheRepo)
 	effectSvc := service.NewEffectiveSetService(snapshotRepo, overrideRepo, addonRepo, trialRepo, catalogSvc, iamClient, cache, txRunner).
 		WithLogger(log).
+		WithCeilingSources(service.CeilingSources{
+			Drawdowns: drawdownRepo,
+			Resets:    pgadapter.NewCounterResetRepository(pool),
+		}).
 		WithRecomputeHook(func(cause domain.EffectiveSetCause, noop, failed bool, d time.Duration) {
 			outcome := metrics.OutcomeComputed
 			if failed {
@@ -362,6 +366,11 @@ func main() {
 	tenantConsumer := consumeradapter.NewTenantEventConsumer(
 		mustInbox(consumeradapter.TenantConsumerName),
 		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc).WithTenantForgetter(effectSvc)
+	// ENT-D13e: conversion resets the token counter only once Product decides
+	// so (E-7 / P-6). Off by default.
+	if envBool("FEATURE_CONVERSION_RESET", false) {
+		tenantConsumer = tenantConsumer.WithConversionCounterReset(effectSvc)
+	}
 	catalogConsumer := consumeradapter.NewCatalogConsumer(
 		mustInbox(consumeradapter.CatalogConsumerName), catalogSvc, cache, log)
 	membershipConsumer := consumeradapter.NewMembershipConsumer(
@@ -582,6 +591,15 @@ func runMigrationsAtStartup() bool {
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
+	}
+	return def
+}
+
+func envBool(key string, def bool) bool {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b
+		}
 	}
 	return def
 }

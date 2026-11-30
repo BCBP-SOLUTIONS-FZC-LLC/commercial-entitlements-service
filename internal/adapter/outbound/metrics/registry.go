@@ -122,6 +122,12 @@ var (
 	// A Billing add-on event whose billing_ref is already held by another
 	// tenant; nothing is changed (see CommercialEntitlementsBillingRefConflict).
 	BillingRefConflictTotal *prometheus.CounterVec
+
+	// ── Tier 3: ENT-D13 token ceiling writes (ENT-D13d) ───────────────────
+	// Labels: op ∈ {"set", "refresh", "delete"}, outcome ∈ {"ok", "retried", "failed"}.
+	// The ceiling is the value the Rate Limit Service enforces, so a failed
+	// write leaves it stale or missing (see EntitlementsQuotaCeilingWriteFailing).
+	QuotaCeilingWritesTotal *prometheus.CounterVec
 )
 
 // must panics if err is non-nil, otherwise returns v. Used for metric
@@ -259,6 +265,14 @@ func register() {
 			"event is acked. Any non-zero value is a money signal — drives the "+
 			"CommercialEntitlementsBillingRefConflict alert.",
 		"event_type", "reason"))
+
+	QuotaCeilingWritesTotal = must(gincommon.NewCounterVec(nil,
+		"commercial_entitlements_quota_ceiling_writes_total",
+		"Writes of the ENT-D13 Gateway token ceiling (quota:tenant:{id}:llm_token_quota_monthly) "+
+			"by kind (set|refresh|delete) and outcome (ok|retried|failed). The ceiling is the value the "+
+			"Rate Limit Service enforces and a missing key is refused (fail-closed), so any "+
+			"outcome=failed drives the EntitlementsQuotaCeilingWriteFailing alert (ENT-D13d).",
+		"kind", "outcome"))
 
 	RLSViolationsTotal = must(gincommon.NewCounterVec(nil,
 		"commercial_entitlements_rls_violations_total",

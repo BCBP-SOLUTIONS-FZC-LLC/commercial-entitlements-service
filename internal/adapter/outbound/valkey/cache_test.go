@@ -10,6 +10,7 @@ package valkey
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -353,26 +354,114 @@ func TestRefreshQuotaCeiling_RestoresMissing_NeverOverwrites(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, ttl, 24*time.Hour, "TTL extended to quotaCeilingTTL")
 
-	require.NoError(t, c.RefreshQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, nil), "nil is a no-op")
+	require.NoError(t, c.RefreshQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, nil), "nil never replaces an existing value")
 	val, err = c.rdb.Get(ctx, key).Int64()
 	require.NoError(t, err)
 	assert.Equal(t, newer, val)
 }
 
-func TestSetQuotaCeiling_Nil_DeletesKey(t *testing.T) {
+// ENT-D13c: unlimited is the sentinel "unlimited", never a deleted key; a
+// missing key is refused fail-closed by the Rate Limit Service.
+func TestSetQuotaCeiling_Nil_WritesUnlimitedSentinel(t *testing.T) {
 	c := newTestCache(t)
 	ctx := context.Background()
 	tenantID := uuid.New()
 	ceiling := int64(999)
+	key := quotaCeilingKey(tenantID, domain.LimitKeyLLMTokenQuotaMonthly)
 
-	// First set a value, then overwrite with nil (unlimited) — key must be removed.
 	require.NoError(t, c.SetQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, &ceiling))
-
 	require.NoError(t, c.SetQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, nil))
 
-	key := quotaCeilingKey(tenantID, domain.LimitKeyLLMTokenQuotaMonthly)
-	err := c.rdb.Get(ctx, key).Err()
-	assert.Equal(t, redis.Nil, err, "key should not exist after nil ceiling")
+	val, err := c.rdb.Get(ctx, key).Result()
+	require.NoError(t, err, "the key must exist for an unlimited tenant")
+	assert.Equal(t, domain.QuotaCeilingUnlimited, val)
+	ttl, err := c.rdb.TTL(ctx, key).Result()
+	require.NoError(t, err)
+	assert.Greater(t, ttl, 24*time.Hour)
+}
+
+// ENT-D13c: R-1 restores a missing unlimited ceiling as the sentinel.
+func TestRefreshQuotaCeiling_Nil_RestoresSentinelWhenMissing(t *testing.T) {
+	c := newTestCache(t)
+	ctx := context.Background()
+	tenantID := uuid.New()
+	require.NoError(t, c.RefreshQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, nil))
+	val, err := c.rdb.Get(ctx, quotaCeilingKey(tenantID, domain.LimitKeyLLMTokenQuotaMonthly)).Result()
+	require.NoError(t, err)
+	assert.Equal(t, domain.QuotaCeilingUnlimited, val)
+}
+
+// F1: only a gone tenant's ceiling is deleted.
+func TestDeleteQuotaCeiling_RemovesKey(t *testing.T) {
+	c := newTestCache(t)
+	ctx := context.Background()
+	tenantID := uuid.New()
+	v := int64(5)
+	require.NoError(t, c.SetQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, &v))
+	require.NoError(t, c.DeleteQuotaCeiling(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly))
+	assert.Equal(t, redis.Nil, c.rdb.Get(ctx, quotaCeilingKey(tenantID, domain.LimitKeyLLMTokenQuotaMonthly)).Err())
+}
+
+// ENT-D13e: one tenant's counter is deleted, others are untouched.
+func TestDeleteUsageCounter_OnlyThatTenant(t *testing.T) {
+	c := newTestCache(t)
+	ctx := context.Background()
+	a, b := uuid.New(), uuid.New()
+	require.NoError(t, c.rdb.Set(ctx, usageCounterKey(a, domain.LimitKeyLLMTokenQuotaMonthly, "2026-11"), 42, 0).Err())
+	require.NoError(t, c.rdb.Set(ctx, usageCounterKey(b, domain.LimitKeyLLMTokenQuotaMonthly, "2026-11"), 7, 0).Err())
+
+	require.NoError(t, c.DeleteUsageCounter(ctx, a, domain.LimitKeyLLMTokenQuotaMonthly, "2026-11"))
+	assert.Equal(t, redis.Nil, c.rdb.Get(ctx, usageCounterKey(a, domain.LimitKeyLLMTokenQuotaMonthly, "2026-11")).Err())
+	n, err := c.rdb.Get(ctx, usageCounterKey(b, domain.LimitKeyLLMTokenQuotaMonthly, "2026-11")).Int64()
+	require.NoError(t, err)
+	assert.Equal(t, int64(7), n)
+}
+
+// ENT-D13d: a ceiling write is retried in-request and reports the outcome.
+func TestWriteCeiling_RetriesThenSucceeds(t *testing.T) {
+	restore := ceilingWriteBackoff
+	ceilingWriteBackoff = func(int) time.Duration { return time.Millisecond }
+	t.Cleanup(func() { ceilingWriteBackoff = restore })
+
+	c := &Cache{}
+	calls := 0
+	err := c.writeCeiling(context.Background(), "set", func() error {
+		calls++
+		if calls < 3 {
+			return errors.New("timeout")
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 3, calls)
+}
+
+func TestWriteCeiling_FailsAfterThreeAttempts(t *testing.T) {
+	restore := ceilingWriteBackoff
+	ceilingWriteBackoff = func(int) time.Duration { return time.Millisecond }
+	t.Cleanup(func() { ceilingWriteBackoff = restore })
+
+	c := &Cache{}
+	calls := 0
+	err := c.writeCeiling(context.Background(), "set", func() error {
+		calls++
+		return errors.New("down")
+	})
+	require.Error(t, err)
+	assert.Equal(t, ceilingWriteAttempts, calls)
+}
+
+func TestWriteCeiling_StopsOnCancelledContext(t *testing.T) {
+	c := &Cache{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := 0
+	err := c.writeCeiling(ctx, "set", func() error {
+		calls++
+		return errors.New("down")
+	})
+	require.Error(t, err)
+	assert.Equal(t, 1, calls)
 }
 
 // ── ResetUsageCounter ─────────────────────────────────────────────────────────

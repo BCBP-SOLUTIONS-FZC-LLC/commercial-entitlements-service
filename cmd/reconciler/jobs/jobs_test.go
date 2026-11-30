@@ -5,6 +5,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,13 +90,46 @@ func (s *stubEffectSvc) Recompute(_ context.Context, tenantID uuid.UUID, _ domai
 	return &domain.EffectiveSet{TenantID: tenantID}, s.recomputeErr
 }
 
-type stubTxRunner struct{ err error }
+type stubTxRunner struct {
+	err error
+	rec port.AuditRecorder
+}
 
 func (r *stubTxRunner) RunInTx(_ context.Context, fn func(context.Context) error) error {
 	if r.err != nil {
 		return r.err
 	}
-	return fn(context.Background())
+	txCtx := context.Background()
+	if r.rec != nil {
+		txCtx = port.WithAuditRecorder(txCtx, r.rec)
+	}
+	return fn(txCtx)
+}
+
+// auditCapture keeps every entry it is given (as test/unit/audit_contract_test.go).
+type auditCapture struct {
+	mu      sync.Mutex
+	entries []port.AuditEntry
+}
+
+func (r *auditCapture) Record(_ context.Context, e port.AuditEntry) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.entries = append(r.entries, e)
+	return nil
+}
+
+func (r *auditCapture) RecordBatch(_ context.Context, es []port.AuditEntry) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.entries = append(r.entries, es...)
+	return nil
+}
+
+func (r *auditCapture) all() []port.AuditEntry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]port.AuditEntry(nil), r.entries...)
 }
 
 type stubInbox struct {

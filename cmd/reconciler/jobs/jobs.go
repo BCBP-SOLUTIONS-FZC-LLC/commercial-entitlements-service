@@ -53,6 +53,11 @@ type Context struct {
 	AppliedPlans AppliedPlanStore
 	PlanTenants  PlanTenantLister
 	Inbox        PruneableInbox
+	// ExpiryAudit builds the expiry AL-5 entries (D-042).
+	ExpiryAudit interface {
+		OverrideExpiredAudit
+		AddonExpiredAudit
+	}
 
 	OutboxRunner *outbox.Runner
 	Logger       port.SlogStyleLogger
@@ -62,4 +67,19 @@ type Context struct {
 	OutboxRetentionDays    int
 	ProcessedEventsTTLDays int
 	InboxConsumers         []string
+}
+
+// recordExpiryAudit writes an expiry AL-5 entry in the job's transaction
+// (D-042), as service.recordAudit does: no recorder in ctx is skipped and a
+// recorder error is only logged, so audit never blocks the expiry write
+// (AUDIT-CALLER-1).
+func recordExpiryAudit(txCtx context.Context, jctx *Context, entry port.AuditEntry) {
+	rec, ok := port.AuditRecorderFromContext(txCtx)
+	if !ok {
+		jctx.Logger.Warn("expiry audit: recorder not in context, skipping", "entry_type", entry.EntryType)
+		return
+	}
+	if err := rec.Record(txCtx, entry); err != nil {
+		jctx.Logger.Warn("expiry audit: record failed", "entry_type", entry.EntryType, "error", err.Error())
+	}
 }

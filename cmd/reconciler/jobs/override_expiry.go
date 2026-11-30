@@ -7,7 +7,14 @@ import (
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 )
+
+// OverrideExpiredAudit builds the AL-5 entry of an expired override
+// (service.ExpiryAuditEntries, the entry OverrideService.ExpireOverrides writes).
+type OverrideExpiredAudit interface {
+	OverrideExpired(ov *domain.Override, now time.Time) port.AuditEntry
+}
 
 // OverrideExpiry sweeps entitlement overrides whose expires_at has passed,
 // records history entries, and triggers a recompute for each affected tenant.
@@ -35,7 +42,13 @@ func OverrideExpiry(ctx context.Context, jctx *Context) (Result, error) {
 			if err := jctx.Overrides.Delete(txCtx, ov.TenantID, ov.LimitKey); err != nil {
 				return err
 			}
-			return jctx.Overrides.InsertHistory(txCtx, hist)
+			if err := jctx.Overrides.InsertHistory(txCtx, hist); err != nil {
+				return err
+			}
+			if jctx.ExpiryAudit != nil {
+				recordExpiryAudit(txCtx, jctx, jctx.ExpiryAudit.OverrideExpired(ov, now))
+			}
+			return nil
 		})
 		if txErr != nil {
 			res.Failed++

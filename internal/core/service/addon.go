@@ -570,20 +570,7 @@ func (s *AddonService) ExpireAddons(ctx context.Context) (int, error) {
 			if err := s.addons.Update(txCtx, a); err != nil {
 				return err
 			}
-			recordAddonAudit(txCtx, s.log, port.AuditEntry{
-				TenantID:        &a.TenantID,
-				EntryType:       "billing.token_addon.expired",
-				Action:          "expire",
-				SourceEventType: "TokenAddonExpired",
-				Actor:           commercialSystemAuditActor(),
-				Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-				OccurredAt:      now,
-				Metadata: map[string]any{
-					"limit_key":        string(a.LimitKey),
-					"forfeited_tokens": forfeited,
-				},
-				IdempotencyKey: addonAuditKey(a.ID, a.RecordVersion, a.UpdatedAt),
-			})
+			recordAddonAudit(txCtx, s.log, AddonExpiredAuditEntry(a, forfeited, now))
 			return nil
 		})
 		if txErr != nil {

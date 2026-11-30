@@ -7,7 +7,14 @@ import (
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 )
+
+// AddonExpiredAudit builds the AL-5 entry of an expired add-on pack
+// (service.ExpiryAuditEntries, the entry AddonService.ExpireAddons writes).
+type AddonExpiredAudit interface {
+	AddonExpired(a *domain.QuotaAddon, forfeited int64, now time.Time) port.AuditEntry
+}
 
 // AddonExpiry marks quota addon packs whose expires_at has passed as
 // expired, zeroes their remaining_tokens, and triggers recompute.
@@ -21,13 +28,20 @@ func AddonExpiry(ctx context.Context, jctx *Context) (Result, error) {
 	res.Attempted = len(expired)
 	for i := range expired {
 		a := &expired[i]
+		forfeited := a.RemainingTokens
 		a.Status = domain.AddonStatusExpired
 		a.RemainingTokens = 0
 		a.RecordVersion++
 		a.UpdatedAt = now
 
 		txErr := jctx.TxRunner.RunInTx(ctx, func(txCtx context.Context) error {
-			return jctx.Addons.Update(txCtx, a)
+			if err := jctx.Addons.Update(txCtx, a); err != nil {
+				return err
+			}
+			if jctx.ExpiryAudit != nil {
+				recordExpiryAudit(txCtx, jctx, jctx.ExpiryAudit.AddonExpired(a, forfeited, now))
+			}
+			return nil
 		})
 		if txErr != nil {
 			res.Failed++

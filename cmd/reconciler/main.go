@@ -15,6 +15,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/cmd/reconciler/jobs"
 	consumeradapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/inbound/consumer"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/inbound/sqspipeline"
+	auditrecorderadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/auditrecorder"
 	eventbusadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/eventbus"
 	iamclientadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/iamclient"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/metrics"
@@ -24,6 +25,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit/pkg/auditoutbox"
 	eventcfg "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/config"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/outbox"
@@ -188,6 +190,22 @@ func run() int {
 	}
 
 	txRunner := pgadapter.NewTxRunner(pool, outboxPublisher)
+	// D-042: the expiry jobs write their AL-5 entries in the expiry transaction.
+	auditCfg, err := auditrecorderadapter.LoadConfig()
+	if err != nil {
+		log.Error("audit config", "error", err.Error())
+		return 1
+	}
+	if err := auditoutbox.CheckEnqueueAccess(ctx, pool); err != nil {
+		log.Error("audit enqueue access check", "error", err.Error())
+		return 1
+	}
+	auditEnq, err := auditoutbox.NewEnqueuer(auditCfg.EnqueueConfig(rawLog))
+	if err != nil {
+		log.Error("audit enqueuer", "error", err.Error())
+		return 1
+	}
+	txRunner.WithAuditRecorder(auditrecorderadapter.New(auditEnq))
 	overrideRepo := pgadapter.NewOverrideRepository(pool)
 	addonRepo := pgadapter.NewAddonRepository(pool)
 	shortfallRepo := pgadapter.NewShortfallRepository(pool)
@@ -255,6 +273,7 @@ func run() int {
 		Cache:                  cache,
 		Snapshots:              snapshotRepo,
 		EffectSvc:              effectSvc,
+		ExpiryAudit:            service.ExpiryAuditEntries{},
 		Plans:                  iamClient,
 		PlanRefresh:            catalogSvc,
 		AppliedPlans:           catalogCacheRepo,

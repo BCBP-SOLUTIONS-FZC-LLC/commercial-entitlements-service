@@ -295,23 +295,8 @@ func (s *OverrideService) ExpireOverrides(ctx context.Context) (int, error) {
 			if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
 				return err
 			}
-			// Override expiry AL-5 entry (D-037). Audit Log's taxonomy name
-			// config.entitlement_override.expired (the LLD, line 2172, says config.override.expired).
-			recordAudit(txCtx, s.log, "override", port.AuditEntry{
-				TenantID:        &ov.TenantID,
-				EntryType:       "config.entitlement_override.expired",
-				Action:          "expire",
-				SourceEventType: "EntitlementOverrideExpired",
-				Actor:           commercialSystemAuditActor(),
-				Target:          &port.AuditTarget{Type: "entitlement_override", ID: string(ov.LimitKey)},
-				OccurredAt:      now,
-				Metadata: map[string]any{
-					"limit_key":  string(ov.LimitKey),
-					"old_value":  auditValue(ov.Value),
-					"expires_at": auditTime(ov.ExpiresAt),
-				},
-				IdempotencyKey: overrideAuditKey("expired", ov.TenantID, ov.LimitKey, ov.RecordVersion, ov.UpdatedAt),
-			})
+			// Override expiry AL-5 entry (D-037).
+			recordAudit(txCtx, s.log, "override", OverrideExpiredAuditEntry(ov, now))
 			return nil
 		})
 		if txErr != nil {

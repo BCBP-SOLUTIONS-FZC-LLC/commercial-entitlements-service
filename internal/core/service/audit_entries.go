@@ -100,3 +100,62 @@ func recordAudit(ctx context.Context, log port.Logger, area string, entry port.A
 		}
 	}
 }
+
+// OverrideExpiredAuditEntry is the AL-5 entry of an expired override (D-037).
+// Audit Log's taxonomy name is config.entitlement_override.expired (the LLD,
+// line 2172, says config.override.expired). OverrideService.ExpireOverrides
+// and the reconciler's override-expiry job both write it (D-042).
+func OverrideExpiredAuditEntry(ov *domain.Override, now time.Time) port.AuditEntry {
+	return port.AuditEntry{
+		TenantID:        &ov.TenantID,
+		EntryType:       "config.entitlement_override.expired",
+		Action:          "expire",
+		SourceEventType: "EntitlementOverrideExpired",
+		Actor:           commercialSystemAuditActor(),
+		Target:          &port.AuditTarget{Type: "entitlement_override", ID: string(ov.LimitKey)},
+		OccurredAt:      now,
+		Metadata: map[string]any{
+			"limit_key":  string(ov.LimitKey),
+			"old_value":  auditValue(ov.Value),
+			"expires_at": auditTime(ov.ExpiresAt),
+		},
+		IdempotencyKey: overrideAuditKey("expired", ov.TenantID, ov.LimitKey, ov.RecordVersion, ov.UpdatedAt),
+	}
+}
+
+// AddonExpiredAuditEntry is the AL-5 entry of an expired add-on pack (D-036).
+// a carries the expired row (status, record_version and updated_at already
+// advanced); forfeited is its remaining balance before expiry.
+// AddonService.ExpireAddons and the reconciler's addon-expiry job both write
+// it (D-042).
+func AddonExpiredAuditEntry(a *domain.QuotaAddon, forfeited int64, now time.Time) port.AuditEntry {
+	return port.AuditEntry{
+		TenantID:        &a.TenantID,
+		EntryType:       "billing.token_addon.expired",
+		Action:          "expire",
+		SourceEventType: "TokenAddonExpired",
+		Actor:           commercialSystemAuditActor(),
+		Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+		OccurredAt:      now,
+		Metadata: map[string]any{
+			"limit_key":        string(a.LimitKey),
+			"forfeited_tokens": forfeited,
+		},
+		IdempotencyKey: addonAuditKey(a.ID, a.RecordVersion, a.UpdatedAt),
+	}
+}
+
+// ExpiryAuditEntries exposes the expiry entries to the reconciler's expiry
+// jobs, which depend on a small interface rather than on this package
+// (cmd/reconciler/jobs may import only domain and port).
+type ExpiryAuditEntries struct{}
+
+// OverrideExpired returns OverrideExpiredAuditEntry.
+func (ExpiryAuditEntries) OverrideExpired(ov *domain.Override, now time.Time) port.AuditEntry {
+	return OverrideExpiredAuditEntry(ov, now)
+}
+
+// AddonExpired returns AddonExpiredAuditEntry.
+func (ExpiryAuditEntries) AddonExpired(a *domain.QuotaAddon, forfeited int64, now time.Time) port.AuditEntry {
+	return AddonExpiredAuditEntry(a, forfeited, now)
+}

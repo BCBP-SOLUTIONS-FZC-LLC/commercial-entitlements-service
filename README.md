@@ -138,7 +138,7 @@ Full package tree and architectural decisions: `.claude/architecture.md`
 
 ## API surface
 
-Three route groups, all under `/api/v1/`. All routes are **internal-only** (in-mesh mTLS + NetworkPolicy). No JWT parsing — calling services are authenticated by the mesh.
+Three route groups, all under `/api/v1/`. All routes are **internal-only** (in-mesh mTLS + NetworkPolicy). No JWT parsing — every group requires the gateway identity headers `x-user-id` and `x-tenant-id` (401 otherwise); internal routes also need `x-service-token` or the Billing mTLS principal.
 
 ### Internal routes — `/api/v1/internal/tenants/:id/`
 
@@ -153,7 +153,7 @@ Called by in-mesh services that need raw entitlement data or quota enforcement.
 
 ### Tenant routes — `/api/v1/tenants/:id/`
 
-JWT-scoped — tenant sees only its own entitlements.
+Requires `x-tenant-id` equal to `:id` and the `tenant_owner` or `tenant_admin` role, otherwise `403 forbidden` — a tenant sees only its own entitlements.
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
@@ -167,7 +167,7 @@ Operator tooling (in-mesh mTLS). All mutations recorded in `override_history`.
 |---|---|---|
 | `GET /entitlements/overrides` | ENT-O1 | List all active overrides for a tenant |
 | `GET /entitlements/overrides/:limitKey` | ENT-O1 | Get a single active override |
-| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override |
+| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; body needs `record_version` (`0` = new), stale → `409 optimistic_lock_conflict` |
 | `DELETE /entitlements/overrides/:limitKey` | ENT-O2 | Remove an override |
 | `GET /entitlements/overrides/:limitKey/history` | ENT-O1 | Full override lifecycle history |
 | `PUT /entitlements/trial-profile` | ENT-O3 | Assign or update trial profile |
@@ -177,7 +177,7 @@ Operator tooling (in-mesh mTLS). All mutations recorded in `override_history`.
 | `PUT /entitlements/trial-overrides/:limitKey` | ENT-O4 | Set a trial-scoped override |
 | `DELETE /entitlements/trial-overrides/:limitKey` | ENT-O4 | Remove a trial-scoped override |
 | `GET /entitlements/addons` | ENT-O5 | List all addon packs |
-| `POST /entitlements/addons` | ENT-O5 | Grant a new quota addon pack |
+| `POST /entitlements/addons` | ENT-O5 | Grant a new quota addon pack; `expires_at` defaults to created_at + 12 months |
 | `DELETE /entitlements/addons/:addonId` | ENT-O5 | Revoke an addon pack |
 | `GET /entitlements/addons/drawdowns` | ENT-O5 | List drawdown records |
 | `GET /entitlements/addons/shortfalls` | ENT-O6 | List shortfalls (optionally by `status`) |
@@ -198,6 +198,9 @@ Swagger UI: `GET /swagger/index.html` (requires `DOCS_ENABLED=true`)
 | `expires_at` | Validated as a future timestamp when provided |
 | `profile` (trial) | Validated against `domain.TrialProfile` ENUM |
 | `cause` (recompute) | Validated against `domain.EffectiveSetCause` ENUM |
+| `reason` (override PUT, add-on POST/DELETE, trial-profile PUT) | Required; validated by the service, empty → `400 reason_required` |
+| `record_version` (override PUT) | Required; `0` for a new override, otherwise the stored version; mismatch → `409 optimistic_lock_conflict` |
+| Request body (operator POST/PUT/PATCH) | At most 1 MiB; larger → `413 PAYLOAD_TOO_LARGE` |
 | Drawdown `request_id` | Deduped at repository layer (ENT-INV-3) — a duplicate returns the existing drawdown with no double-deduction |
 
 ---
@@ -275,16 +278,22 @@ TENANT_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
 curl -i -X POST http://localhost:8080/api/v1/internal/tenants/$TENANT_ID/entitlements/recompute \
   -H "Content-Type: application/json" \
   -H "x-tenant-id: $TENANT_ID" \
+  -H "x-user-id: <uuid>" \
+  -H "x-service-token: <token>" \
   -d '{"cause":"manual_recompute"}'
 
 # ENT-I1: get effective set
 curl -i http://localhost:8080/api/v1/internal/tenants/$TENANT_ID/entitlements \
-  -H "x-tenant-id: $TENANT_ID"
+  -H "x-tenant-id: $TENANT_ID" \
+  -H "x-user-id: <uuid>" \
+  -H "x-service-token: <token>"
 
 # ENT-I3: record a drawdown (quota enforcer path)
 curl -i -X POST http://localhost:8080/api/v1/internal/tenants/$TENANT_ID/entitlements/drawdown \
   -H "Content-Type: application/json" \
   -H "x-tenant-id: $TENANT_ID" \
+  -H "x-user-id: <uuid>" \
+  -H "x-service-token: <token>" \
   -d '{"limit_key":"llm_token_quota_monthly","tokens_consumed":1000,"request_id":"req-abc123","period_start":"2026-11-01T00:00:00Z"}'
 ```
 
@@ -479,10 +488,10 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 | Operation | Dependency | Adapter package | Posture | On failure |
 |---|---|---|---|---|
 | Recompute step 1 — fetch tenant plan context (every Recompute) | **IAM Org Membership** `GET /api/v1/internal/tenants/:id/plan-context` (I-17) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry |
-| Recompute step 2 — fetch plan definition on cache miss | **IAM Org Membership** plan catalog endpoint (via `IAM_CATALOG_BASE_URL`) | `outbound/iamclient/` | fail-closed on cold Postgres cache; falls back to Postgres cache on warm cache | Cold cache + IAM outage → `503`; warm cache → serves from Postgres/Valkey |
+| Recompute step 2 — fetch plan definition on cache miss | **iam-catalog-admin** CAT-I2 `GET /api/v1/internal/plans` (bulk; plan picked by code; via `IAM_CATALOG_BASE_URL`) | `outbound/iamclient/` | fail-closed on cold Postgres cache; falls back to Postgres cache on warm cache | Cold cache + IAM outage → `503`; warm cache → serves from Postgres/Valkey |
 | Catalog fan-out — trigger per-tenant Recompute after `PlanCatalogChanged` | **Temporal** (optional) | `temporal/starter.go` | degraded-open | If `TEMPORAL_HOST_PORT` unset or Temporal unavailable, fan-out is skipped; each tenant recomputes on next read |
-| Audit log entries (override set/remove, drawdown, shortfall resolved) | **Audit Log Service** (AL-5) | `outbound/auditrecorder/` + platform-audit runner | queued (async) | Entries stay in `pending_audit_entries` and deliver after recovery; the request never fails or waits |
-| `cmd/catalog-refresh` — pull plan catalog at startup or on-demand | **IAM Org Membership** plan catalog endpoint | `outbound/iamclient/` | fail-closed | Binary exits non-zero; retried by the calling operator or cron |
+| Audit log entries (override set/remove/expiry; add-on grant/revoke/expiry/forfeit; trial-profile assignment) | **Audit Log Service** (AL-5) | `outbound/auditrecorder/` + platform-audit runner | queued (async) | Entries stay in `pending_audit_entries` and deliver after recovery; the request never fails or waits |
+| `cmd/catalog-refresh` — pull plan catalog at startup or on-demand | **iam-catalog-admin** CAT-I2 `GET /api/v1/internal/plans` | `outbound/iamclient/` | fail-closed | Binary exits non-zero; retried by the calling operator or cron |
 
 **IAM client call is always OUTSIDE `RunInTx`** — no outbound HTTP inside a Postgres transaction (see request-flows: step 1 runs before `TxRunner.RunInTx`).
 

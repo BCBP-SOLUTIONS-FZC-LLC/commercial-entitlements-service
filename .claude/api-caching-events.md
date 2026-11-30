@@ -5,15 +5,15 @@
 - **Route prefix:** `/api/v1/` with three route groups: `/api/v1/internal/`, `/api/v1/tenants/`, `/api/v1/operator/`. Service is **internal-only** — no public internet exposure; called only by in-mesh services over mTLS.
 - **Source of truth:** `internal/adapter/inbound/http/router.go`.
 - Middleware: `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s) → `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → route-specific gates.
-- Content type `application/json`. Timestamps RFC 3339 UTC. Errors via `gincommon.ErrorResponse`.
-- All routes require `x-tenant-id` header (set by the calling service); RLS enforces the boundary.
+- Content type `application/json`. Timestamps RFC 3339 UTC. Errors are problem+json; `errorCode` carries the LLD §17 snake_case domain code (e.g. `reason_required`).
+- All routes require the `x-user-id` and `x-tenant-id` headers (set by the calling service; 401 otherwise); RLS enforces the boundary.
 - Swagger UI: `GET /swagger/index.html` (requires `DOCS_ENABLED=true`; `DOCS_AUTH_TOKEN` required in staging/prod). Generate with `make swag`.
 
 ## Endpoint Catalogue
 
 ### Internal routes — `/api/v1/internal/tenants/:id/`
 
-Called by in-mesh services that need raw entitlement data or quota enforcement. No JWT required; NetworkPolicy enforced.
+Called by in-mesh services that need raw entitlement data or quota enforcement. No JWT; identity headers required, then `x-service-token` or the Billing mTLS principal (401 otherwise); NetworkPolicy enforced.
 
 | Method & Full Path | Ref | Purpose | Handler |
 |---|---|---|---|
@@ -24,7 +24,7 @@ Called by in-mesh services that need raw entitlement data or quota enforcement. 
 
 ### Tenant routes — `/api/v1/tenants/:id/`
 
-JWT-scoped — tenant sees only its own entitlements.
+Requires `x-tenant-id` equal to `:id` and the `tenant_owner` or `tenant_admin` role, otherwise `403 forbidden` — a tenant sees only its own entitlements.
 
 | Method & Full Path | Ref | Purpose | Handler |
 |---|---|---|---|
@@ -40,7 +40,7 @@ Operator tooling (in-mesh mTLS). All mutations are recorded in `override_history
 |---|---|---|---|
 | `GET /entitlements/overrides` | ENT-O1 | List all active overrides for a tenant | `OverrideHandler.List` |
 | `GET /entitlements/overrides/:limitKey` | ENT-O1 | Get a single active override | `OverrideHandler.Get` |
-| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override | `OverrideHandler.Set` |
+| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; `record_version` required (`0` = new), stale → `409 optimistic_lock_conflict`; body over 1 MiB → `413` | `OverrideHandler.Set` |
 | `DELETE /entitlements/overrides/:limitKey` | ENT-O2 | Remove an override | `OverrideHandler.Remove` |
 | `GET /entitlements/overrides/:limitKey/history` | ENT-O1 | Full override lifecycle history | `OverrideHandler.History` |
 
@@ -65,7 +65,7 @@ Operator tooling (in-mesh mTLS). All mutations are recorded in `override_history
 | Method & Path | Ref | Purpose | Handler |
 |---|---|---|---|
 | `GET /entitlements/addons` | ENT-O5 | List all addon packs (optionally by `limit_key`) | `AddonHandler.List` |
-| `POST /entitlements/addons` | ENT-O5 | Grant a new quota addon pack | `AddonHandler.Add` |
+| `POST /entitlements/addons` | ENT-O5 | Grant a new quota addon pack; `expires_at` defaults to created_at + 12 months; body over 1 MiB → `413` | `AddonHandler.Add` |
 | `DELETE /entitlements/addons/:addonId` | ENT-O5 | Revoke an addon pack | `AddonHandler.Remove` |
 | `GET /entitlements/addons/drawdowns` | ENT-O5 | List drawdown records | `AddonHandler.ListDrawdowns` |
 | `GET /entitlements/addons/shortfalls` | ENT-O6 | List shortfalls (optionally by `status`) | `ShortfallHandler.List` |

@@ -28,7 +28,7 @@ graph TD
     end
 
     subgraph adapters_in["Inbound Adapters — internal/adapter/inbound/"]
-        http_h["http/\nrouter.go · middleware.go · handlers\nENT-I1/I2/I3 (internal), ENT-T1 (tenant), ENT-O1..O7 (operator)\nBindPathTenant · HandleError · NormalizeAuthErrors\nserves /asyncapi.yaml from api/embed.go"]
+        http_h["http/\nrouter.go · middleware.go · handlers\nENT-I1/I2/I3 (internal), ENT-T1 (tenant), ENT-O1..O7 (operator)\ninternalServiceRequired · billingReadOnly · tenantIDGate\ntenantAccessRequired · tenantRLSContext · operatorRequired · maxBodySize · HandleError\nserves /asyncapi.yaml from api/embed.go"]
         sqspipeline["sqspipeline/\nplatform-events GlueDecodeCodec + DLQ router\nconsumed-schema validation · inbox.ProcessOnce claim\nRequireDLQ fatal at startup"]
         consumer["consumer/\nbilling_consumer.go  ← billing-entitlements-q\ntenant_consumer.go   ← tenant-entitlements-q\ncatalog_consumer.go  ← catalog-entitlements-q\nmembership_consumer.go ← membership-entitlements-q\ndedup.go processOnce/ackUnknown over port.Inbox"]
     end
@@ -128,7 +128,7 @@ graph LR
 > Source: [`docs/architecture/mermaid/request-flow.mmd`](docs/architecture/mermaid/request-flow.mmd)
 
 `POST /api/v1/internal/tenants/:id/entitlements/recompute` (ENT-I1b):
-1. `BindPathTenant` middleware injects `tenantID` into request context; sets `app.tenant_id` GUC via `pgcommon.GUCSetFromContext` for the tx.
+1. `gincommon.ProtectedMiddlewares` requires `x-user-id` / `x-tenant-id` (401); `internalServiceRequired` admits `x-service-token` or the Billing principal (`billingReadOnly` confines Billing to GET ENT-I1); `tenantIDGate` validates `:id`; `tenantRLSContext` puts the path tenant on the context (`pgcommon.WithValidatedGUCSet`), so `app.tenant_id` is set for each tx.
 2. `EntitlementHandler.Recompute` → `EntitlementsService.RecomputeEntitlements(ctx, tenantID, cause)`.
 3. Inside `RunInTx`: read `entitlement_snapshots` (with `record_version` for CONC-1), load plan from `plan_catalog_cache` (fall back to `IAMCatalogClient` on miss), apply active overrides + addons + trial profile.
 4. If computed set differs from stored (ENT-INV-6): `UpsertSnapshot` (WHERE `record_version = current`, ENT-INV-1) + `Publisher.EnqueueOrdered(tx, TenantEntitlementsChanged, orderingKey=tenantID)` (EVT-10, advisory lock).

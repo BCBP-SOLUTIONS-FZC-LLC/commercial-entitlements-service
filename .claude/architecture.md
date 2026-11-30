@@ -112,7 +112,7 @@ commercial-entitlements/
 │       │   │   └── schemas/               # one JSON Schema Draft-07 per event type (//go:embed)
 │       │   ├── iamclient/
 │       │   │   └── client.go              # IAM_CATALOG_BASE_URL (iam-catalog-admin: FetchPlan, FetchAllPlans) +
-│       │   │                              #   IAM_ORG_BASE_URL (iam-org-membership: FetchTenantSubscription); Istio mTLS, no API key
+│       │   │                              #   IAM_ORG_BASE_URL (iam-org-membership: FetchTenantSubscription); Istio mTLS + commercial-system identity headers, no API key
 │       │   ├── auditrecorder/
 │       │   │   └── recorder.go            # platform-audit outbox mode (pending_audit_entries on tx)
 │       │   └── metrics/
@@ -154,7 +154,7 @@ require (
 
 **`platform-audit` (outbox mode):** AL-5 Audit Log entries are enqueued by `auditoutbox.Enqueuer` into `pending_audit_entries` on the business transaction (`port.AuditRecorder`, injected by `postgres.TxRunner.WithAuditRecorder`) and delivered at-least-once by `auditoutbox.Runner` on the sysPool. `postgres.MigrateSchema` runs `auditoutbox.ApplySchema` after `outbox.ApplySchema`.
 
-**`platform-gincommon` integration:** `NewRouter` chains `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s). `gincommon.ProtectedMiddlewares` applies JWT auth on the `/internal/v1` group. `ServiceName` from `APP_NAME` (default `commercial-entitlements`). `/metrics` on `METRICS_PORT` via `gincommon.MetricsHandler()`.
+**`platform-gincommon` integration:** `NewRouter` chains `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s). `gincommon.ProtectedMiddlewares` requires the `x-user-id` / `x-tenant-id` identity headers on the `/api/v1/internal`, `/api/v1/tenants` and `/api/v1/operator` groups. `ServiceName` from `APP_NAME` (default `commercial-entitlements`). `/metrics` on `METRICS_PORT` via `gincommon.MetricsHandler()`.
 
 **`platform-pgcommon` integration:**
 - `NewPool` + `ConfigFromEnv`. `GUCProvider = GUCSetFromContext` — binds `app.tenant_id` **transaction-locally** (`SET LOCAL`) on every checkout. Never session-scoped (RLS-1/RLS-6).

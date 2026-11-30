@@ -21,9 +21,9 @@
 
 | Action | Required | Notes |
 |--------|----------|-------|
-| Read effective set | Calling service (in-mesh mTLS) | No JWT; NetworkPolicy enforced; Billing admitted by mTLS principal (`BILLING_CALLER_PRINCIPAL`) |
+| Read effective set | Calling service (in-mesh mTLS) | Identity headers (`x-user-id`, `x-tenant-id`) plus `x-service-token` or the Billing mTLS principal (`BILLING_CALLER_PRINCIPAL`); NetworkPolicy enforced |
 | Trigger recompute | Calling service (in-mesh mTLS) | |
-| Set/remove overrides | Operator tooling (in-mesh) | Recorded in override_history |
+| Set/remove overrides | Operator tooling (in-mesh) | Recorded in override_history and an AL-5 entry; PUT needs `record_version` |
 | Grant/revoke addon | Operator tooling (in-mesh); Billing only via `TenantQuotaAddOnChanged` event | Billing HTTP is confined to GET ENT-I1 (B-2) |
 | Record drawdown | Quota enforcer (in-mesh) | Idempotent via request_id |
 | Resolve shortfall | Operator tooling (in-mesh) | |
@@ -138,7 +138,7 @@ See `.env-example` for the full list. Key env vars:
 | `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for reconciler; required in non-dev |
 | `VALKEY_URL` | `localhost:6379` | Valkey advisory cache |
 | `IAM_CATALOG_BASE_URL` | — | IAM plan catalog endpoint |
-| `IAM_CATALOG_API_KEY` | — | API key for IAM catalog |
+| `IAM_ORG_BASE_URL` | — | iam-org-membership base URL (I-17 plan-context); required — the server aborts at startup if unset |
 | `TEMPORAL_HOST_PORT` | — | Temporal; optional — skipped if unset |
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | SNS topic for produced events |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing events queue |

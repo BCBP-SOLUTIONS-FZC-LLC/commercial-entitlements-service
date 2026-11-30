@@ -7,12 +7,12 @@ Called by billing/tenant/membership event consumers and by the HTTP `POST /entit
 ```
 caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
   1. IAMClient.FetchTenantSubscription(ctx, tenantID)
-       → GET {IAM_CATALOG_BASE_URL}/internal/v1/tenants/{id}/subscription
-       → {plan_code, state: "active"|"trial"|...}
+       → GET {IAM_ORG_BASE_URL}/api/v1/internal/tenants/{id}/plan-context (commercial-system headers)
+       → {plan, status: "active"|"trial"|..., feature_flags{name: value}}  (flags merged per key over the plan's)
   2. CatalogService.GetPlan(ctx, planCode)
        → Valkey GET ent:plan:{planCode}  → hit: use cached
        → miss → CatalogCacheRepository.GetPlan → hit: use cached, warm Valkey
-       → miss → IAMClient.FetchPlan → store in DB + Valkey
+       → miss → IAMClient.FetchPlan (bulk GET /api/v1/internal/plans, pick code) → store in DB + Valkey
   3. Build limits map from plan.BaseLimits()
   4. if state == trial:
        TrialRepository.GetAssignment(ctx, tenantID)
@@ -158,11 +158,13 @@ SQS catalog-entitlements-q → CatalogConsumer.Handle
 
 ```
 caller → PUT /overrides/:limit_key
-  → OverrideService.SetOverride(ctx, {tenantID, limitKey, value, expiresAt, setBy, reason})
-      1. validateLimitKey(limitKey)
+  → OverrideService.SetOverride(ctx, {tenantID, limitKey, value, expiresAt, setBy, reason, recordVersion})
+      1. validateLimitKey(limitKey); reason non-empty, RPS not null, value > 0, expires_at in future;
+         record_version must equal the stored version (0 when none) → else 409, nothing written
       2. TxRunner.RunInTx:
            OverrideRepository.Upsert (ON CONFLICT (tenant_id, limit_key) WHERE deleted_at IS NULL DO UPDATE)
            OverrideHistory INSERT {action: set, old/new value}
+           recordAudit(AL-5 config.entitlement_override.set)
            EventPublisher.Enqueue(TenantEntitlementsChanged) — trigger downstream recompute
            COMMIT
       3. EffectiveSetService.Recompute(ctx, tenantID, OverrideChange)

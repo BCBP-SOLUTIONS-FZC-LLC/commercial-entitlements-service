@@ -298,6 +298,8 @@ type TrialAssignmentResponse struct {
 
 type SetTrialOverrideBody struct {
 	Value *int64 `json:"value"` // null = unlimited
+	// Reason is optional; recorded on the AL-5 audit entry when given.
+	Reason string `json:"reason,omitempty" example:"Partner evaluation needs a higher token quota"`
 }
 
 type TrialOverrideResponse struct {

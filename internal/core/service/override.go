@@ -102,7 +102,17 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 		if err := s.overrides.Upsert(txCtx, ov); err != nil {
 			return fmt.Errorf("upsert override: %w", err)
 		}
-		return s.overrides.InsertHistory(txCtx, hist)
+		if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
+			return err
+		}
+		recordAudit(txCtx, s.log, overrideAudit{
+			tenantID: req.TenantID, limitKey: req.LimitKey, scope: overrideScopeSubscription,
+			action: domain.ActionSet, actor: port.OperatorActor(req.SetBy),
+			value: req.Value, previous: oldVal, hadPrev: existing != nil,
+			expiresAt: req.ExpiresAt, reason: req.Reason, at: now,
+			version: fmt.Sprint(ov.RecordVersion),
+		}.entry())
+		return nil
 	})
 	if txErr != nil {
 		return nil, txErr
@@ -146,7 +156,16 @@ func (s *OverrideService) RemoveOverride(ctx context.Context, req port.RemoveOve
 		if err := s.overrides.Delete(txCtx, req.TenantID, req.LimitKey); err != nil {
 			return fmt.Errorf("delete override: %w", err)
 		}
-		return s.overrides.InsertHistory(txCtx, hist)
+		if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
+			return err
+		}
+		recordAudit(txCtx, s.log, overrideAudit{
+			tenantID: req.TenantID, limitKey: req.LimitKey, scope: overrideScopeSubscription,
+			action: domain.ActionRemoved, actor: port.OperatorActor(req.RemovedBy),
+			previous: existing.Value, hadPrev: true, reason: req.Reason, at: now,
+			version: fmt.Sprint(existing.RecordVersion),
+		}.entry())
+		return nil
 	})
 	if txErr != nil {
 		return txErr
@@ -182,15 +201,26 @@ func (s *OverrideService) ListOverrideHistory(ctx context.Context, tenantID uuid
 	return s.overrides.ListHistory(ctx, tenantID, key)
 }
 
-// ExpireOverrides sweeps all overrides whose ExpiresAt has passed.
+// ExpireOverrides sweeps all overrides whose ExpiresAt has passed and returns
+// how many were expired. See ExpireDueOverrides.
 func (s *OverrideService) ExpireOverrides(ctx context.Context) (int, error) {
+	res, err := s.ExpireDueOverrides(ctx)
+	return res.Expired, err
+}
+
+// ExpireDueOverrides removes every subscription override whose expires_at has
+// passed: in one transaction per override it deletes it, appends the history
+// row and writes config.entitlement_override.expired (Commercial system
+// actor, scope "subscription"); then it recomputes the tenant. Used by the
+// reconciler's override-expiry job and the Temporal expiry workflow.
+func (s *OverrideService) ExpireDueOverrides(ctx context.Context) (domain.OverrideExpiryResult, error) {
+	var res domain.OverrideExpiryResult
 	now := time.Now().UTC()
 	expired, err := s.overrides.ListExpired(ctx, now)
 	if err != nil {
-		return 0, fmt.Errorf("list expired overrides: %w", err)
+		return res, fmt.Errorf("list expired overrides: %w", err)
 	}
-
-	count := 0
+	res.Due = len(expired)
 	for i := range expired {
 		ov := &expired[i]
 		hist := &domain.OverrideHistory{
@@ -207,18 +237,38 @@ func (s *OverrideService) ExpireOverrides(ctx context.Context) (int, error) {
 			if err := s.overrides.Delete(txCtx, ov.TenantID, ov.LimitKey); err != nil {
 				return err
 			}
-			return s.overrides.InsertHistory(txCtx, hist)
+			if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
+				return err
+			}
+			recordAudit(txCtx, s.log, overrideAudit{
+				tenantID: ov.TenantID, limitKey: ov.LimitKey, scope: overrideScopeSubscription,
+				action: domain.ActionExpired, actor: port.CommercialSystemActor,
+				previous: ov.Value, hadPrev: true, expiresAt: ov.ExpiresAt, at: now,
+				version: expiryVersion(ov.ExpiresAt),
+			}.entry())
+			return nil
 		})
 		if txErr != nil {
+			res.Failed++
 			s.logger().Warn("expire override failed",
 				map[string]interface{}{"tenant_id": ov.TenantID, "key": ov.LimitKey, "error": txErr.Error()})
 			continue
 		}
+		res.Expired++
 		if _, err := s.effectSvc.Recompute(ctx, ov.TenantID, domain.CauseOverrideChange); err != nil {
+			res.RecomputeFailed++
 			s.logger().Warn("expire override recompute failed",
 				map[string]interface{}{"tenant_id": ov.TenantID, "error": err.Error()})
 		}
-		count++
 	}
-	return count, nil
+	return res, nil
+}
+
+// expiryVersion keys an expiry entry on the override's due time, so a retried
+// expiry of the same override is one entry.
+func expiryVersion(expiresAt *time.Time) string {
+	if expiresAt == nil {
+		return "none"
+	}
+	return expiresAt.UTC().Format(time.RFC3339Nano)
 }

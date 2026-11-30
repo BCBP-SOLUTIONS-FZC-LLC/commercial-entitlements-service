@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -152,4 +153,167 @@ func activePack(t *testing.T, addons *fakeAddonRepo, tenantID uuid.UUID) *domain
 	}
 	require.NoError(t, addons.Insert(context.Background(), a))
 	return a
+}
+
+// ── Override entries (Audit Log D-32) ─────────────────────────────────────
+// Subscription and trial overrides share config.entitlement_override.*,
+// told apart by metadata scope; every entry must pass platform-audit.
+
+func auditOverrideSvc(rec port.AuditRecorder) (*service.OverrideService, *fakeOverrideRepo) {
+	overrides := newOverrideRepo()
+	tx := newTxRunnerWithAuditRecorder(rec)
+	effectSvc := buildEffectSvcForAddon(newSnapshotRepo(), overrides, newAddonRepo(), newTrialRepo(), tx)
+	return service.NewOverrideService(overrides, effectSvc, tx).WithLogger(port.NopLogger{}), overrides
+}
+
+func TestAuditEntries_Overrides(t *testing.T) {
+	operator := uuid.New()
+	future := time.Now().UTC().Add(48 * time.Hour)
+	for _, tc := range []struct {
+		name, entryType, action, sourceEventType, actorType, scope string
+		run                                                        func(t *testing.T, rec port.AuditRecorder)
+		check                                                      func(t *testing.T, e port.AuditEntry)
+	}{
+		{
+			name: "subscription set", entryType: "config.entitlement_override.set", action: "set",
+			sourceEventType: "EntitlementOverrideSet", actorType: port.AuditActorUser, scope: "subscription",
+			run: func(t *testing.T, rec port.AuditRecorder) {
+				svc, _ := auditOverrideSvc(rec)
+				_, err := svc.SetOverride(context.Background(), port.SetOverrideRequest{
+					TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(40),
+					Reason: "pilot", SetBy: operator, ExpiresAt: &future,
+				})
+				require.NoError(t, err)
+			},
+			check: func(t *testing.T, e port.AuditEntry) {
+				assert.EqualValues(t, i64ptr(40), e.Metadata["value"])
+				assert.Equal(t, "pilot", e.Metadata["reason"])
+				assert.NotContains(t, e.Metadata, "previous_value", "first set has no previous value")
+				assert.Equal(t, "entitlement_override", e.Target.Type)
+			},
+		},
+		{
+			name: "subscription removed", entryType: "config.entitlement_override.removed", action: "removed",
+			sourceEventType: "EntitlementOverrideRemoved", actorType: port.AuditActorUser, scope: "subscription",
+			run: func(t *testing.T, rec port.AuditRecorder) {
+				svc, overrides := auditOverrideSvc(rec)
+				tenant := uuid.New()
+				require.NoError(t, overrides.Upsert(context.Background(), &domain.Override{
+					TenantID: tenant, LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(40), RecordVersion: 1,
+				}))
+				require.NoError(t, svc.RemoveOverride(context.Background(), port.RemoveOverrideRequest{
+					TenantID: tenant, LimitKey: domain.LimitKeyTenderLimit, Reason: "pilot over", RemovedBy: operator,
+				}))
+			},
+			check: func(t *testing.T, e port.AuditEntry) {
+				assert.EqualValues(t, i64ptr(40), e.Metadata["previous_value"])
+			},
+		},
+		{
+			name: "subscription expired", entryType: "config.entitlement_override.expired", action: "expired",
+			sourceEventType: "EntitlementOverrideExpired", actorType: port.AuditActorServiceAccount, scope: "subscription",
+			run: func(t *testing.T, rec port.AuditRecorder) {
+				svc, overrides := auditOverrideSvc(rec)
+				past := time.Now().UTC().Add(-time.Hour)
+				ov := domain.Override{TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(40),
+					SetBy: operator, ExpiresAt: &past, RecordVersion: 1}
+				require.NoError(t, overrides.Upsert(context.Background(), &ov))
+				overrides.expiredList = []domain.Override{ov}
+				res, err := svc.ExpireDueOverrides(context.Background())
+				require.NoError(t, err)
+				require.Equal(t, 1, res.Expired)
+			},
+			check: func(t *testing.T, e port.AuditEntry) {
+				assert.Contains(t, e.Metadata, "expires_at")
+			},
+		},
+		{
+			name: "trial set", entryType: "config.entitlement_override.set", action: "set",
+			sourceEventType: "EntitlementOverrideSet", actorType: port.AuditActorUser, scope: "trial",
+			run: func(t *testing.T, rec port.AuditRecorder) {
+				_, err := newTrialServiceWithAudit(rec).SetTrialOverride(context.Background(), port.SetTrialOverrideRequest{
+					TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, Value: nil,
+					SetBy: operator, Reason: "evaluation",
+				})
+				require.NoError(t, err)
+			},
+			check: func(t *testing.T, e port.AuditEntry) {
+				assert.Contains(t, e.Metadata, "value")
+				assert.Nil(t, e.Metadata["value"], "null value means unlimited")
+				assert.Equal(t, "evaluation", e.Metadata["reason"])
+				assert.Equal(t, "entitlement_override", e.Target.Type)
+			},
+		},
+		{
+			name: "trial removed", entryType: "config.entitlement_override.removed", action: "removed",
+			sourceEventType: "EntitlementOverrideRemoved", actorType: port.AuditActorUser, scope: "trial",
+			run: func(t *testing.T, rec port.AuditRecorder) {
+				require.NoError(t, newTrialServiceWithAudit(rec).RemoveTrialOverride(context.Background(), port.RemoveTrialOverrideRequest{
+					TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, RemovedBy: operator,
+				}))
+			},
+			check: func(t *testing.T, e port.AuditEntry) {
+				assert.NotContains(t, e.Metadata, "reason", "no reason on DELETE")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &capturingAuditRecorder{}
+			tc.run(t, rec)
+			require.Len(t, rec.entries, 1)
+			e := rec.entries[0]
+			assert.Equal(t, tc.entryType, e.EntryType)
+			assert.Equal(t, tc.action, e.Action)
+			assert.Equal(t, tc.sourceEventType, e.SourceEventType)
+			assert.Equal(t, tc.actorType, e.Actor.Type)
+			assert.Equal(t, tc.scope, e.Metadata["scope"])
+			assert.Equal(t, e.Target.ID, e.Metadata["limit_key"])
+			if tc.actorType == port.AuditActorUser {
+				assert.Equal(t, operator.String(), e.Actor.ID)
+			} else {
+				assert.Equal(t, port.CommercialSystemActorID, e.Actor.ID)
+			}
+			tc.check(t, e)
+			assert.NoError(t, auditrecorder.ValidateEntry(e, sourceService), "platform-audit would drop this entry")
+		})
+	}
+}
+
+// ── billing.token_addon.expiry_deferred (FEATURE_AUDIT_EXPIRY_DEFERRED) ──
+
+func TestAuditEntries_ExpiryDeferred(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		rec := &capturingAuditRecorder{}
+		f := newExpiryFixture(t, &fakeSettler{err: errors.New("503 INGEST_BEHIND")})
+		// newExpiryFixture wires its own recorder; route this case's entries here.
+		f.svc = auditAddonSvcWith(t, rec, f.addons).WithSettler(&fakeSettler{err: errors.New("503 INGEST_BEHIND")}).WithDeferralAudit(on)
+
+		_, err := f.svc.ExpireDueAddons(context.Background())
+		require.NoError(t, err)
+		f.addons.expiredList = []domain.QuotaAddon{*f.stored(t)}
+		_, err = f.svc.ExpireDueAddons(context.Background()) // second deferral: no second entry
+		require.NoError(t, err)
+
+		if !on {
+			assert.Empty(t, rec.entries, "flag off: no entry until Audit Log v0.6.0 is deployed")
+			continue
+		}
+		require.Len(t, rec.entries, 1, "once per pack per due date")
+		e := rec.entries[0]
+		assert.Equal(t, "billing.token_addon.expiry_deferred", e.EntryType)
+		assert.Equal(t, "expiry_deferred", e.Action)
+		assert.Equal(t, "TokenAddonExpiryDeferred", e.SourceEventType)
+		assert.Equal(t, port.CommercialSystemActor, e.Actor)
+		assert.Equal(t, "503 INGEST_BEHIND", e.Metadata["reason"])
+		assert.Equal(t, int64(600), e.Metadata["remaining_tokens"])
+		assert.Contains(t, e.Metadata, "expires_at")
+		assert.NoError(t, auditrecorder.ValidateEntry(e, sourceService))
+	}
+}
+
+func auditAddonSvcWith(t *testing.T, rec port.AuditRecorder, addons *fakeAddonRepo) *service.AddonService {
+	t.Helper()
+	tx := newTxRunnerWithAuditRecorder(rec)
+	effectSvc := buildEffectSvcForAddon(newSnapshotRepo(), newOverrideRepo(), addons, newTrialRepo(), tx)
+	return service.NewAddonService(addons, newDrawdownRepo(), newShortfallRepo(), effectSvc, tx).WithLogger(port.NopLogger{})
 }

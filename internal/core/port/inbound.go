@@ -184,10 +184,13 @@ type SetTrialOverrideRequest struct {
 	LimitKey domain.LimitKey
 	Value    *int64 // nil = unlimited
 	SetBy    uuid.UUID
+	// Reason is optional; recorded on the AL-5 entry when given.
+	Reason string
 }
 
 // RemoveTrialOverrideRequest removes a trial-scoped limit override.
 type RemoveTrialOverrideRequest struct {
-	TenantID uuid.UUID
-	LimitKey domain.LimitKey
+	TenantID  uuid.UUID
+	LimitKey  domain.LimitKey
+	RemovedBy uuid.UUID
 }

@@ -135,8 +135,12 @@ env:
   USAGE_METERING_BASE_URL: "http://commercial-usage-metering.commercial.svc:8080"
   USAGE_METERING_TIMEOUT: "30s"
 
-  # Prometheus pushgateway — reconciler jobs push metrics here when set.
-  PROMETHEUS_PUSHGATEWAY_URL: ""
+  # Prometheus Pushgateway — each reconciler run pushes its metrics here
+  # (grouping cronjob=<job>); the platform Pushgateway in observability, as
+  # Billing uses. Without it no reconciler metric reaches Prometheus and the
+  # ENT-D8 CommercialEntitlementsAddonExpiryDeferred alert cannot fire. A
+  # failed push only logs a warning. Empty disables the push.
+  PROMETHEUS_PUSHGATEWAY_URL: "http://pushgateway.observability.svc.cluster.local:9091"
 
   # Docs surface — when true, Swagger UI is served at /docs.
   DOCS_ENABLED: "false"

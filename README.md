@@ -466,7 +466,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `OUTBOX_RETENTION_DAYS` | `8` | `outbox-prune` job retention |
 | `PROCESSED_EVENTS_TTL_DAYS` | `8` | Consumer dedup retention (must be > 7-day SQS maximum retention) |
 | `RECONCILER_JOB` / `RECONCILER_TIMEOUT` / `RECONCILER_BATCH_LIMIT` | — / `15m` / `500` | Reconciler dispatcher tunables |
-| `PROMETHEUS_PUSHGATEWAY_URL` | — | Where each reconciler run pushes metrics; empty skips the push |
+| `PROMETHEUS_PUSHGATEWAY_URL` | — (Helm: `http://pushgateway.observability.svc.cluster.local:9091`) | Where each reconciler run pushes metrics; empty skips the push. Needed for every reconciler metric and the ENT-D8 deferral alert |
 | `APP_NAME` / `APP_ENV` / `APP_PORT` | `commercial-entitlements` / `dev` / `8080` | Service identity and HTTP port |
 | `METRICS_PORT` | `9090` | Dedicated `/metrics` listener (separate from `APP_PORT`) |
 | `DOCS_ENABLED` / `DOCS_AUTH_TOKEN` | `false` / — | Swagger UI gating outside dev |

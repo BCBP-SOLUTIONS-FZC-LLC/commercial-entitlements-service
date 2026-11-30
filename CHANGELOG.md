@@ -14,6 +14,7 @@ This service has never been deployed to any environment — there is no released
   - New Postgres tests drive ENT-I3 end to end: pack drawdown, a request spanning packs, several requests per period, replay, shortfall-only.
 - **UM-OQ-2:** the LLD described ENT-I3 as `POST …/quota-addons/drawdowns` with one drawdown per tenant and period. It now matches the code: `POST /api/v1/internal/tenants/:id/entitlements/drawdown`, body `{limit_key, tokens_consumed, period_start, request_id?}`, idempotent on `request_id`, several per period. No per-period unique constraint.
 - **EN-B:** removed the unused `Cache.ResetUsageCounter` (counters are month-keyed; Entitlements only deletes old months). The ENT-D13 decision row now says the Rate Limit Service increments the counter; the LLD's base HLD is v0.73. The e2e harness creates the `entitlements_app` and `commercial_entitlements_app` roles before migrating, so `make test-e2e` runs again.
+- **Wrong method on a known route now answers `405`** (RFC 9457 problem, with `Allow`) instead of `404`. Unknown paths still answer `404`. The e2e test P7-ERR-003 expected this; it had been hidden while the e2e harness could not start.
 - LLD rev 1.35.
 
 ### Added — settle add-on packs before expiry (ENT-D8, UM-OQ-5)

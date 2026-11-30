@@ -564,7 +564,7 @@ func (c *trackingCache) SetEffectiveSet(_ context.Context, _ uuid.UUID, _ *domai
 }
 func (c *trackingCache) InvalidateEffectiveSet(_ context.Context, _ uuid.UUID) error { return nil }
 func (c *trackingCache) RefreshQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ *int64) error {
-	return nil
+	return c.err
 }
 
 func (c *trackingCache) SetQuotaCeiling(_ context.Context, tenantID uuid.UUID, key domain.LimitKey, ceiling *int64) error {
@@ -574,7 +574,7 @@ func (c *trackingCache) SetQuotaCeiling(_ context.Context, tenantID uuid.UUID, k
 	return c.err
 }
 func (c *trackingCache) DeleteQuotaCeiling(_ context.Context, _ uuid.UUID, _ domain.LimitKey) error {
-	return nil
+	return c.err
 }
 func (c *trackingCache) DeleteUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil

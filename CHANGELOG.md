@@ -18,6 +18,12 @@ This service has never been deployed to any environment — there is no released
 - **Wrong method on a known route now answers `405`** (RFC 9457 problem, with `Allow`) instead of `404`. Unknown paths still answer `404`. The e2e test P7-ERR-003 expected this; it had been hidden while the e2e harness could not start.
 - LLD rev 1.35.
 
+### Added — `addon_balance` on ENT-I1 (EN-4 / UM-5)
+
+- **Usage & Metering could not split the plan quota from the add-on balance.** ENT-I1 (and ENT-T1) now return `limits.llm_token_quota_monthly.addon_balance`: the remaining balance of the tenant's active packs, already included in `value`, omitted when 0, absent when `value` is `null` and on every other key. Shape agreed with Usage & Metering (their LLD §18.1.1); they compute `base = value − addon_balance`. This unblocks their `FEATURE_ADDON_DRAWDOWN`, and so UM-I2 (ENT-D8).
+  - Computed in recompute step 5 and stored with the snapshot's limits, so it has the same `version` as `value`. The ENT-INV-6 no-op guard compares it, so a balance change with an unchanged total still writes a new version (and lists `llm_token_quota_monthly` in `changed_keys`, whose `value` may then be unchanged).
+  - Additive: no event or AsyncAPI change. LLD rev 1.34 (§4.6, §5.4).
+
 ### Added — settle add-on packs before expiry (ENT-D8, UM-OQ-5)
 
 - **A pack expiring mid-month lost the tokens used from it since the last settlement.** The `addon-expiry` job expired a due pack and zeroed it without asking Usage & Metering to settle first. It now runs `AddonService.ExpireDueAddons`, oldest pack first:

@@ -4,6 +4,7 @@ package helm_test
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -72,6 +73,24 @@ func TestHelmCronJobs_PodLabelsForCalleeNetworkPolicies(t *testing.T) {
 		}
 		if matches {
 			t.Errorf("%v: Job pod labels match the Service selector %v", meta["name"], selector)
+		}
+	}
+}
+
+// Every reconciler CronJob pushes its metrics to the platform Pushgateway, in
+// every environment; without it the ENT-D8 deferral alert cannot fire.
+func TestHelmCronJobs_PushgatewayURLSet(t *testing.T) {
+	const want = "PROMETHEUS_PUSHGATEWAY_URL value:http://pushgateway.observability.svc.cluster.local:9091"
+	for _, env := range []string{"values-dev.yaml", "values-staging.yaml", "values-prod.yaml"} {
+		docs := renderChart(t, append(append([]string{}, sharedSets...), "-f", filepath.Join(chartDir(), env))...)
+		cjs := findResource(docs, "CronJob", "")
+		if len(cjs) == 0 {
+			t.Fatalf("%s: no CronJobs rendered", env)
+		}
+		for _, cj := range cjs {
+			if !strings.Contains(fmt.Sprint(cj), want) {
+				t.Errorf("%s: CronJob %v does not set %s", env, cj["metadata"].(map[string]any)["name"], want)
+			}
 		}
 	}
 }

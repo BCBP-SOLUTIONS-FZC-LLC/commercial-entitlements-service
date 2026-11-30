@@ -2,6 +2,7 @@ package http
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -82,4 +83,28 @@ func TestHandleError_NonDomainError_InternalServerError(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 	HandleError(c, errors.New("raw infrastructure error"))
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+// A bare domain sentinel wrapped with fmt.Errorf — e.g. the repository's
+// ErrOptimisticLockConflict wrapped by RecordDrawdown on a concurrent ENT-I3
+// call — maps to its status (409), not 500.
+func TestHandleError_WrappedSentinel(t *testing.T) {
+	for err, want := range map[error]int{
+		fmt.Errorf("insert: update addon x: %w", domain.ErrOptimisticLockConflict): http.StatusConflict,
+		fmt.Errorf("get: %w", domain.ErrSnapshotNotFound):                          http.StatusNotFound,
+		fmt.Errorf("plain failure"):                                                http.StatusInternalServerError,
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/x", nil)
+		HandleError(c, err)
+		assert.Equal(t, want, w.Code, err.Error())
+	}
+}
+
+// Every sentinel HandleError recognises unwrapped maps to a non-500 status.
+func TestMappedSentinels_AllNon500(t *testing.T) {
+	for _, s := range mappedSentinels {
+		assert.NotEqual(t, http.StatusInternalServerError, statusForCode(s.Error()), s.Error())
+	}
 }

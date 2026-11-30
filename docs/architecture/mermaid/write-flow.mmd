@@ -7,7 +7,7 @@ sequenceDiagram
     participant DB as PostgreSQL<br/>(in transaction)
     participant OUTBOX as outbox_events<br/>(same DB)
     participant RUNNER as outbox.Runner
-    participant SNS as SNS<br/>commercial-entitlements-events
+    participant SNS as SNS<br/>entitlement-events
 
     H->>SVC: RecomputeEntitlements(ctx, tenantID, cause)
     SVC->>REPO: begin RunInTx(ctx)

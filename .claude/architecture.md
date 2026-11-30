@@ -125,7 +125,7 @@ commercial-entitlements/
 │           ├── catalog_fanout_workflow.go # Temporal workflow for plan-catalog change fan-out
 │           └── starter.go                # TemporalStarter adapter
 ├── api/
-│   ├── asyncapi.yaml                      # AsyncAPI 3.0 — commercial.entitlements.events channel
+│   ├── asyncapi.yaml                      # AsyncAPI 3.0 — entitlement-events channel
 │   └── embed.go
 ├── deploy/
 │   └── helm/

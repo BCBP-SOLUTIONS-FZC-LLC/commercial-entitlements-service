@@ -389,10 +389,10 @@ func TestP5Dd001_InsertAndGetByRequestID(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	dd := &domain.QuotaAddonDrawdown{
 		ID:             uuid.New(),
-		AddonID:        addon.ID,
 		TenantID:       tenantID,
 		LimitKey:       domain.LimitKeyLLMTokenQuotaMonthly,
 		TokensConsumed: 1000,
+		Packs:          []domain.PackDraw{{AddonID: addon.ID, Drawn: 1000}},
 		PeriodStart:    now,
 		RequestID:      &reqID,
 		RecordedAt:     now,
@@ -447,7 +447,7 @@ func TestP5Sf001_InsertAndGetByDrawdownID(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	ddID := uuid.New()
 	dd := &domain.QuotaAddonDrawdown{
-		ID: ddID, AddonID: addon.ID, TenantID: tenantID,
+		ID: ddID, TenantID: tenantID, Packs: []domain.PackDraw{{AddonID: addon.ID, Drawn: 500}},
 		LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 500,
 		PeriodStart: now, RecordedAt: now,
 	}
@@ -545,7 +545,7 @@ func insertDrawdown(t *testing.T, ctx context.Context, appPool *pgcommon.Pool, t
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	ddID := uuid.New()
 	dd := &domain.QuotaAddonDrawdown{
-		ID: ddID, AddonID: addon.ID, TenantID: tenantID,
+		ID: ddID, TenantID: tenantID, Packs: []domain.PackDraw{{AddonID: addon.ID, Drawn: 100}},
 		LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 100,
 		PeriodStart: now, RecordedAt: now,
 	}
@@ -1015,7 +1015,7 @@ func TestP5Addon009_ListByTenantAndKey(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	for i := 0; i < 2; i++ {
 		dd := &domain.QuotaAddonDrawdown{
-			ID: uuid.New(), AddonID: addon.ID, TenantID: tenantID,
+			ID: uuid.New(), TenantID: tenantID, Packs: []domain.PackDraw{{AddonID: addon.ID, Drawn: int64(100 * (i + 1))}},
 			LimitKey: key, TokensConsumed: int64(100 * (i + 1)),
 			PeriodStart: now, RecordedAt: now.Add(time.Duration(i) * time.Millisecond),
 		}

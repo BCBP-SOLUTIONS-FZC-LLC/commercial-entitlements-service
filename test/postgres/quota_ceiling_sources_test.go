@@ -34,7 +34,7 @@ func TestCeilingSources_SumCoveredInWindow(t *testing.T) {
 		period time.Time
 	}{{400_000, nov}, {50_000, conv}, {250_000, nov.AddDate(0, -1, 0)}} {
 		require.NoError(t, draws.Insert(ctx, &domain.QuotaAddonDrawdown{
-			ID: uuid.New(), AddonID: a.ID, TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+			ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, Packs: []domain.PackDraw{{AddonID: a.ID, Drawn: d.tokens}},
 			TokensConsumed: d.tokens, PeriodStart: d.period, RecordedAt: time.Now().UTC(),
 		}))
 	}

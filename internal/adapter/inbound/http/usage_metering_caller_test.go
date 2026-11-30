@@ -138,3 +138,22 @@ func TestENTI3_EncodedSlash_NotRouted(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, serve(umRouter(um), req).Code, "principal %q", um)
 	}
 }
+
+// A known route with an unsupported method answers 405 as a problem (the
+// P7-ERR-003 e2e case); an unknown path, including an encoded-slash variant
+// of ENT-I3, still answers 404.
+func TestRouter_MethodNotAllowed(t *testing.T) {
+	r := umRouter(testUMPrincipal)
+	tenant := uuid.NewString()
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/internal/tenants/"+tenant+"/entitlements", nil)
+	req.Header.Set(headerServiceToken, "t")
+	w := serve(r, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	assert.Contains(t, w.Header().Get("Content-Type"), "application/problem+json")
+	assert.Contains(t, w.Header().Get("Allow"), http.MethodGet)
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/"+tenant+"/no-such-route", nil)
+	req.Header.Set(headerServiceToken, "t")
+	assert.Equal(t, http.StatusNotFound, serve(r, req).Code)
+}

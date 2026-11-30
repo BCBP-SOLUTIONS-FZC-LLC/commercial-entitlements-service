@@ -44,6 +44,11 @@ func BillingResourceToLimitKey(resource string) (LimitKey, bool) {
 type LimitValue struct {
 	// Value is nil when the dimension is unlimited.
 	Value *int64 `json:"value"`
+	// AddonBalance is the remaining balance of the tenant's active add-on
+	// packs, already included in Value (EN-4 / UM-5). Set only on
+	// llm_token_quota_monthly when Value is not nil; 0 (omitted) otherwise.
+	// Usage & Metering derives the plan base as Value − AddonBalance.
+	AddonBalance int64 `json:"addon_balance,omitempty"`
 }
 
 // IsUnlimited reports whether this limit is unbounded.

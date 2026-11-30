@@ -15,7 +15,7 @@ Go service for the XpertPMS Commercial domain. Resolves each tenant's **effectiv
 | `entitlement_snapshots` — versioned effective limit sets (plan + overrides + addons + trial) per tenant | The plan definition catalog itself (IAM Org Membership / Catalog Admin Config) |
 | `entitlement_overrides` — operator-set per-tenant, per-limit-key value overrides with optional expiry | Subscription lifecycle, seat counts, feature-flag deltas (IAM Org Membership) |
 | `quota_addons` — quota addon packs with per-pack remaining tokens and FIFO drawdown | Raw usage event ingestion (Usage & Metering) |
-| `quota_addon_drawdowns` — idempotent drawdown records (ENT-INV-3) | Billing plan changes / payment events (Billing Service) |
+| `quota_addon_drawdown_requests` + `quota_addon_drawdowns` — ENT-I3 requests (idempotent, ENT-INV-3) and their per-pack ledger | Billing plan changes / payment events (Billing Service) |
 | `quota_shortfalls` — raised when packs are exhausted; operator resolves approve/reject | Tenant provisioning, realm management (Realm Provisioner) |
 | `tenant_trial_assignments` / `trial_entitlement_overrides` — trial profile bundles applied only while `state == trial` | Display identity, membership roles (IAM Org Membership) |
 | `plan_definitions` (Postgres cache + Valkey) — read-through over IAM plan catalog | Workflow execution or tender ACL (Workflow Service / Tender ACL) |
@@ -99,6 +99,7 @@ internal/
       valkey/     ← advisory cache (go-redis)
       eventbus/   ← transactional outbox publisher, Glue codec
       iamclient/  ← IAM plan catalog + tenant subscription HTTP client
+      usagemetering/ ← Usage & Metering UM-I2 settlement client (ENT-D8)
       auditrecorder/ ← audit log via platform-audit outbox
       metrics/    ← Prometheus Tier-3 collectors (gincommon)
   temporal/       ← catalog fan-out workflow + activity + TemporalStarter adapter
@@ -118,7 +119,7 @@ Full package tree and architectural decisions: `.claude/architecture.md`
 | `adapters_inbound_http` | `core_domain`, `core_port` |
 | `adapters_inbound_consumer` | `core_domain`, `core_port`, `adapters_outbound_metrics` |
 | `adapters_inbound_sqspipeline` | `core_port` |
-| `adapters_outbound_postgres/valkey/eventbus/iamclient/auditrecorder` | `core_domain`, `core_port` |
+| `adapters_outbound_postgres/valkey/eventbus/iamclient/usagemetering/auditrecorder` | `core_domain`, `core_port` |
 | `adapters_outbound_metrics` | `core_domain` |
 | `adapters_temporal` | `core_domain`, `core_port`, `core_service` |
 | `cmd` | everything except cross-adapter imports |
@@ -146,7 +147,7 @@ Called by in-mesh services that need raw entitlement data or quota enforcement.
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
-| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404 tenant_not_found`, I-17 down → `503 upstream_unavailable`) |
+| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404 tenant_not_found`, I-17 down → `503 upstream_unavailable`); response `limits.llm_token_quota_monthly.addon_balance` = active add-on balance included in `value`, omitted when 0 (EN-4) |
 | `POST /api/v1/internal/tenants/:id/entitlements/recompute` | ENT-I1b | Trigger full 5-step recompute; body `{cause}` |
 | `GET /api/v1/internal/tenants/:id/plans/current` | ENT-I2 | Get the tenant's current plan definition |
 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | ENT-I3 | Record a quota drawdown (idempotent via `request_id`) |
@@ -434,7 +435,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | Job (`--job=`) | CronJob | Purpose |
 |---|---|---|
 | `override-expiry` | `commercial-entitlements-override-expiry` | Sweep `entitlement_overrides` where `expires_at <= now` |
-| `addon-expiry` | `commercial-entitlements-addon-expiry` | Sweep `quota_addons` where `status='active'` and `expires_at <= now` |
+| `addon-expiry` | `commercial-entitlements-addon-expiry` | Expire `quota_addons` where `status='active'` and `expires_at <= now`, oldest first. With `FEATURE_ADDON_EXPIRY_SETTLEMENT`, Usage & Metering settles each pack first (UM-I2); a failed settlement defers the expiry to the next run (ENT-D8) |
 | `outbox-prune` | `commercial-entitlements-outbox-prune` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` |
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` |
 | `catalog-refresh` | `commercial-entitlements-catalog-refresh` | Hourly: apply changed Catalog plan definitions to every tenant on the plan, without Temporal (option A, ENT-RISK-4) |
@@ -463,6 +464,9 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing lifecycle events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to `/api/v1/internal` and confined to GET ENT-I1 (B-2). Unset disables principal admission |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to `/api/v1/internal`, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
+| `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it and defers on failure. Requires `USAGE_METERING_BASE_URL` |
+| `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL for UM-I2 (reconciler `addon-expiry` only) |
+| `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | — | Tenant lifecycle events queue |
 | `SQS_CATALOG_ENTITLEMENTS_QUEUE_URL` | — | Plan catalog change events queue |
 | `SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL` | — | Membership events queue |
@@ -494,8 +498,9 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 | Recompute step 1 — fetch tenant plan context (every Recompute) | **IAM Org Membership** `GET /api/v1/internal/tenants/:id/plan-context` (I-17) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry (except I-17 `tenant_not_found` after a purge: `TenantMembershipsPurged` and Billing add-on events are acked, E-9 / T-1) |
 | Recompute step 2 — fetch plan definition on cache miss | **iam-catalog-admin** CAT-I2 `GET /api/v1/internal/plans` (bulk; plan picked by code; via `IAM_CATALOG_BASE_URL`) | `outbound/iamclient/` | fail-closed on cold Postgres cache; falls back to Postgres cache on warm cache | Cold cache + IAM outage → `503`; warm cache → serves from Postgres/Valkey |
 | Catalog fan-out — trigger per-tenant Recompute after `PlanCatalogChanged` | **Temporal** (optional) | `temporal/starter.go` | degraded-open | If `TEMPORAL_HOST_PORT` unset or Temporal unavailable, fan-out is skipped; each tenant recomputes on next read |
-| Audit log entries (override set/remove; add-on grant/revoke/forfeit; trial-profile assignment — written by the server; override and add-on expiry — written by the reconciler's `override-expiry` / `addon-expiry` jobs in the expiry transaction) | **Audit Log Service** (AL-5) | `outbound/auditrecorder/` (server and reconciler) + platform-audit runner (server) | queued (async) | Entries stay in `pending_audit_entries` and deliver after recovery; the request never fails or waits |
+| Audit log entries (override set/remove; add-on grant/revoke/forfeit; trial-profile assignment; trial overrides removed at `TenantConverted` — written by the server; override expiry — written by the reconciler's `override-expiry` job; add-on expiry — written by `AddonService.ExpireDueAddons`, which the `addon-expiry` job runs — each in its business transaction) | **Audit Log Service** (AL-5) | `outbound/auditrecorder/` (server and reconciler) + platform-audit runner (server) | queued (async) | Entries stay in `pending_audit_entries` and deliver after recovery; the request never fails or waits |
 | `cmd/catalog-refresh` — pull plan catalog at startup or on-demand | **iam-catalog-admin** CAT-I2 `GET /api/v1/internal/plans` | `outbound/iamclient/` | fail-closed | Binary exits non-zero; retried by the calling operator or cron |
+| `addon-expiry` — settle a due pack before expiring it (ENT-D8, `FEATURE_ADDON_EXPIRY_SETTLEMENT`) | **Usage & Metering** `POST /api/v1/internal/tenants/:id/usage/addon-settlements` (UM-I2) | `outbound/usagemetering/` | deferred | Pack stays active with its tokens; deferral recorded; next hourly run retries; `CommercialEntitlementsAddonExpiryDeferred` alert |
 
 **IAM client call is always OUTSIDE `RunInTx`** — no outbound HTTP inside a Postgres transaction (see request-flows: step 1 runs before `TxRunner.RunInTx`).
 

@@ -81,6 +81,24 @@ func IncAddonExpire() {
 	}
 }
 
+// AddAddonExpiryDeferrals adds n deferred pack expiries (ENT-D8).
+func AddAddonExpiryDeferrals(n int) {
+	if AddonExpiryDeferralsTotal != nil && n > 0 {
+		AddonExpiryDeferralsTotal.Add(float64(n))
+	}
+}
+
+// SetAddonExpiryDeferred sets the ENT-D8 deferral gauges: packs currently
+// deferred and the age of the oldest deferral.
+func SetAddonExpiryDeferred(packs int, maxAge time.Duration) {
+	if AddonExpiryDeferredPacks != nil {
+		AddonExpiryDeferredPacks.Set(float64(packs))
+	}
+	if AddonExpiryDeferredMaxAgeSecs != nil {
+		AddonExpiryDeferredMaxAgeSecs.Set(maxAge.Seconds())
+	}
+}
+
 // IncDrawdown increments the drawdown counter for a limit key.
 // hadShortfall indicates whether a quota shortfall occurred.
 func IncDrawdown(key domain.LimitKey, hadShortfall bool) {

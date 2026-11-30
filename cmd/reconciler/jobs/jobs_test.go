@@ -25,6 +25,20 @@ type stubAddonRepo struct {
 	expired   []domain.QuotaAddon
 	updateErr error
 	listErr   error
+
+	statsPacks  int
+	statsOldest *time.Time
+	statsErr    error
+	statsCalls  int
+}
+
+func (r *stubAddonRepo) RecordExpiryDeferral(_ context.Context, _, _ uuid.UUID, _ time.Time) (bool, int, error) {
+	return true, 1, nil
+}
+
+func (r *stubAddonRepo) DeferredExpiryStats(_ context.Context) (int, *time.Time, error) {
+	r.statsCalls++
+	return r.statsPacks, r.statsOldest, r.statsErr
 }
 
 func (r *stubAddonRepo) ListExpired(_ context.Context, _ time.Time) ([]domain.QuotaAddon, error) {
@@ -182,9 +196,6 @@ func (c *stubCache) DeleteQuotaCeiling(_ context.Context, tenantID uuid.UUID, _ 
 func (c *stubCache) DeleteUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil
 }
-func (c *stubCache) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
-	return nil
-}
 func (c *stubCache) DeleteUsageCounters(_ context.Context, _ domain.LimitKey, _ string) (int64, error) {
 	return c.deleteN, c.deleteErr
 }
@@ -206,74 +217,67 @@ func newJobContext() *Context {
 
 // ── AddonExpiry ───────────────────────────────────────────────────────────
 
-func TestAddonExpiry_NoExpired(t *testing.T) {
-	jctx := newJobContext()
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 0, res.Attempted)
-	assert.Equal(t, 0, res.Succeeded)
+type stubExpirer struct {
+	res   domain.AddonExpiryResult
+	err   error
+	calls int
 }
 
-func TestAddonExpiry_ExpiresOne(t *testing.T) {
-	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Addons.(*stubAddonRepo).expired = []domain.QuotaAddon{
-		{ID: uuid.New(), TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-			Status: domain.AddonStatusActive, RemainingTokens: 300, RecordVersion: 1,
-			CreatedAt: now, UpdatedAt: now},
-	}
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, res.Attempted)
-	assert.Equal(t, 1, res.Succeeded)
+func (e *stubExpirer) ExpireDueAddons(_ context.Context) (domain.AddonExpiryResult, error) {
+	e.calls++
+	return e.res, e.err
 }
 
-func TestAddonExpiry_UpdateError_Counted(t *testing.T) {
+func TestAddonExpiry_MapsServiceResult(t *testing.T) {
 	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Addons.(*stubAddonRepo).expired = []domain.QuotaAddon{
-		{ID: uuid.New(), TenantID: uuid.New(), Status: domain.AddonStatusActive,
-			RecordVersion: 1, CreatedAt: now, UpdatedAt: now},
-	}
-	jctx.Addons.(*stubAddonRepo).updateErr = errJobStorage
+	jctx.AddonExpirer = &stubExpirer{res: domain.AddonExpiryResult{Due: 6, Expired: 3, Deferred: 1, Failed: 1, RecomputeFailed: 1}}
 	res, err := AddonExpiry(context.Background(), jctx)
 	require.NoError(t, err)
-	assert.Equal(t, 1, res.Failed)
-	assert.Equal(t, 0, res.Succeeded)
+	assert.Equal(t, Result{Attempted: 6, Succeeded: 3, Skipped: 1, Failed: 2}, res)
 }
 
-func TestAddonExpiry_NilEffectSvc_NoRecompute(t *testing.T) {
+func TestAddonExpiry_NothingDue(t *testing.T) {
 	jctx := newJobContext()
-	jctx.EffectSvc = nil
-	now := time.Now().UTC()
-	jctx.Addons.(*stubAddonRepo).expired = []domain.QuotaAddon{
-		{ID: uuid.New(), TenantID: uuid.New(), Status: domain.AddonStatusActive,
-			RecordVersion: 1, CreatedAt: now, UpdatedAt: now},
-	}
+	ex := &stubExpirer{}
+	jctx.AddonExpirer = ex
 	res, err := AddonExpiry(context.Background(), jctx)
 	require.NoError(t, err)
-	assert.Equal(t, 1, res.Succeeded)
+	assert.Equal(t, Result{}, res)
+	assert.Equal(t, 1, ex.calls)
 }
 
-func TestAddonExpiry_RecomputeError_NonFatal(t *testing.T) {
+func TestAddonExpiry_ServiceError(t *testing.T) {
 	jctx := newJobContext()
-	jctx.EffectSvc = &stubEffectSvc{recomputeErr: errJobStorage}
-	now := time.Now().UTC()
-	jctx.Addons.(*stubAddonRepo).expired = []domain.QuotaAddon{
-		{ID: uuid.New(), TenantID: uuid.New(), Status: domain.AddonStatusActive,
-			RecordVersion: 1, CreatedAt: now, UpdatedAt: now},
-	}
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, res.Succeeded)
-}
-
-func TestAddonExpiry_ListError(t *testing.T) {
-	jctx := newJobContext()
-	jctx.Addons.(*stubAddonRepo).listErr = errJobStorage
+	jctx.AddonExpirer = &stubExpirer{err: errJobStorage}
 	_, err := AddonExpiry(context.Background(), jctx)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "list expired")
+}
+
+func TestAddonExpiry_NotWired(t *testing.T) {
+	_, err := AddonExpiry(context.Background(), newJobContext())
+	require.Error(t, err)
+}
+
+// The gauges are read from the database every run; a failed read is logged,
+// not fatal.
+func TestAddonExpiry_DeferralStatsErrorNotFatal(t *testing.T) {
+	jctx := newJobContext()
+	jctx.AddonExpirer = &stubExpirer{res: domain.AddonExpiryResult{Due: 1, Deferred: 1}}
+	jctx.Addons = &stubAddonRepo{statsErr: errJobStorage}
+	res, err := AddonExpiry(context.Background(), jctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Skipped)
+}
+
+func TestAddonExpiry_DeferralStatsRead(t *testing.T) {
+	jctx := newJobContext()
+	since := time.Now().Add(-2 * time.Hour)
+	repo := &stubAddonRepo{statsPacks: 2, statsOldest: &since}
+	jctx.Addons = repo
+	jctx.AddonExpirer = &stubExpirer{}
+	_, err := AddonExpiry(context.Background(), jctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, repo.statsCalls)
 }
 
 // ── OverrideExpiry ────────────────────────────────────────────────────────

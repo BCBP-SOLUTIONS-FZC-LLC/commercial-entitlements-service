@@ -21,7 +21,7 @@ commercial-entitlements/
 │   │   └── jobs/
 │   │       ├── jobs.go       # jobs.Func, jobs.Result, jobs.Context (all deps)
 │   │       ├── override_expiry.go
-│   │       ├── addon_expiry.go
+│   │       ├── addon_expiry.go  # delegates to AddonService.ExpireDueAddons (ENT-D8); sets deferral gauges
 │   │       ├── outbox_prune.go
 │   │       ├── processed_events_prune.go
 │   │       └── quota_reset.go  # SCAN+DEL usage counters (ENT-D13)
@@ -110,6 +110,8 @@ commercial-entitlements/
 │       │   │   ├── glue_codec.go          # GlueCodec — startup schema resolution via GetSchemaByDefinition
 │       │   │   ├── validating_codec.go    # ValidatingCodec (embedded schemas/*.json)
 │       │   │   └── schemas/               # one JSON Schema Draft-07 per event type (//go:embed)
+│       │   ├── usagemetering/
+│       │   │   └── client.go              # USAGE_METERING_BASE_URL: UM-I2 settlement before pack expiry (ENT-D8)
 │       │   ├── iamclient/
 │       │   │   └── client.go              # IAM_CATALOG_BASE_URL (iam-catalog-admin: FetchPlan, FetchAllPlans) +
 │       │   │                              #   IAM_ORG_BASE_URL (iam-org-membership: FetchTenantSubscription); Istio mTLS + commercial-system identity headers, no API key
@@ -184,6 +186,7 @@ require (
 | `adapters_outbound_metrics` | `core_domain` |
 | `adapters_outbound_auditrecorder` | `core_port` |
 | `adapters_outbound_iamclient` | `core_domain`, `core_port` |
+| `adapters_outbound_usagemetering` | `core_port` |
 | `adapters_temporal` | `core_domain`, `core_port`, `core_service` |
 | `cmd` | everything except cross-adapter imports |
 

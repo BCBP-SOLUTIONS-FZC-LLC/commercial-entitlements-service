@@ -125,10 +125,10 @@ func TestP5Conc003_DrawdownIdempotency(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	dd := &domain.QuotaAddonDrawdown{
 		ID:             uuid.New(),
-		AddonID:        addon.ID,
 		TenantID:       tenantID,
 		LimitKey:       domain.LimitKeyLLMTokenQuotaMonthly,
 		TokensConsumed: 500,
+		Packs:          []domain.PackDraw{{AddonID: addon.ID, Drawn: 500}},
 		PeriodStart:    now,
 		RequestID:      &reqID,
 		RecordedAt:     now,

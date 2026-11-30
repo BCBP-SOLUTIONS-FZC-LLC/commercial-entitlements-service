@@ -123,6 +123,18 @@ Common starting points:
 
 ---
 
+### CommercialEntitlementsAddonExpiryDeferred
+
+**Meaning.** Due add-on packs are still `active` because Usage & Metering could not settle them (UM-I2) before expiry (ENT-D8, LLD §8.8). Either the oldest deferral is older than Helm `addonExpiryDeferAlert.maxAgeHours` (6 h) or more than `maxPacks` (50) packs are deferred. Tenants keep using these packs' tokens until the settlement succeeds. Only fires when `PROMETHEUS_PUSHGATEWAY_URL` is set (the gauges come from the reconciler).
+
+**Triage.**
+1. Loki: `{service="commercial-entitlements"} |= "addon expiry deferred"` — the `error` field carries the UM-I2 status and `errorCode` (`INGEST_BEHIND`, `ENTITLEMENTS_UNAVAILABLE`, `CALLER_NOT_ADMITTED`). `|= "usage & metering not called"` means the run stopped calling after three consecutive failures.
+2. Check Usage & Metering health and, for `CALLER_NOT_ADMITTED` or connection refusals, its AuthorizationPolicy and NetworkPolicy for the reconciler pods (`app.kubernetes.io/name: commercial-entitlements-reconciler`).
+
+**Mitigate.** Fix Usage & Metering; the next hourly `addon-expiry` run settles and expires the packs. Runbook: LLD §20.7.
+
+---
+
 ## Compliance
 
 ### CommercialEntitlementsRLSCrossTenantAccess

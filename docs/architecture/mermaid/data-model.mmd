@@ -39,18 +39,32 @@ erDiagram
         int  quantity
         text billing_ref
         timestamptz expires_at "ENT-INV-4"
+        timestamptz expiry_deferred_since "ENT-D8, 000009"
+        int  expiry_attempts "ENT-D8, 000009"
         int  record_version
         timestamptz created_at
         timestamptz updated_at
     }
 
+    quota_addon_drawdown_requests {
+        uuid id PK
+        uuid tenant_id
+        text limit_key
+        timestamptz period_start
+        uuid request_id "ENT-INV-3: unique per tenant"
+        bigint tokens_requested
+        bigint tokens_covered
+        bigint shortfall_tokens
+        timestamptz recorded_at
+    }
+
     quota_addon_drawdowns {
         uuid id PK
         uuid addon_id FK
-        uuid request_id "ENT-INV-3: idempotency key"
-        int  quantity
-        bool reversed
-        timestamptz created_at
+        uuid drawdown_request_id FK
+        bigint tokens_consumed "per pack, > 0"
+        timestamptz period_start
+        timestamptz recorded_at
     }
 
     quota_addon_shortfalls {
@@ -103,5 +117,6 @@ erDiagram
     entitlement_snapshots ||--o{ tenant_trial_assignments : "tenant_id"
     entitlement_overrides ||--o{ entitlement_override_history : "override_id"
     quota_addons ||--o{ quota_addon_drawdowns : "addon_id"
+    quota_addon_drawdown_requests ||--o{ quota_addon_drawdowns : "drawdown_request_id"
     quota_addons ||--o{ quota_addon_shortfalls : "tenant_id+limit_key"
     tenant_trial_assignments ||--o{ trial_entitlement_overrides : "trial_assignment_id"

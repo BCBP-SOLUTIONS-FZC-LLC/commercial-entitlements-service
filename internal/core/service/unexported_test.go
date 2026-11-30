@@ -100,6 +100,9 @@ func TestLimitValEqual(t *testing.T) {
 	assert.False(t, limitValEqual(domain.LimitValue{Value: &v100}, domain.LimitValue{}))             // bounded vs unlimited
 	assert.True(t, limitValEqual(domain.LimitValue{Value: &v100}, domain.LimitValue{Value: &v100}))  // same value
 	assert.False(t, limitValEqual(domain.LimitValue{Value: &v100}, domain.LimitValue{Value: &v200})) // different value
+	// EN-4: same total, different add-on balance → not equal (not a no-op).
+	assert.False(t, limitValEqual(domain.LimitValue{Value: &v100, AddonBalance: 10}, domain.LimitValue{Value: &v100}))
+	assert.True(t, limitValEqual(domain.LimitValue{Value: &v100, AddonBalance: 10}, domain.LimitValue{Value: &v100, AddonBalance: 10}))
 }
 
 // ── effectiveSetUnchanged ─────────────────────────────────────────────────
@@ -120,6 +123,21 @@ func TestEffectiveSetUnchanged_SameSets(t *testing.T) {
 		FeatureFlags: []string{"sso_enabled"},
 		Limits:       map[domain.LimitKey]domain.LimitValue{domain.LimitKeyTenderLimit: {Value: &v}},
 	}
+	assert.True(t, effectiveSetUnchanged(es, snap))
+}
+
+// EN-4: same total, different add-on balance (e.g. an override moved by the
+// same amount, or a snapshot written before addon_balance existed) must
+// write a new snapshot, or ENT-I1 keeps serving the stale balance.
+func TestEffectiveSetUnchanged_DifferentAddonBalance(t *testing.T) {
+	v := int64(1_000_000)
+	base := func(bal int64) map[domain.LimitKey]domain.LimitValue {
+		return map[domain.LimitKey]domain.LimitValue{domain.LimitKeyLLMTokenQuotaMonthly: {Value: &v, AddonBalance: bal}}
+	}
+	es := &domain.EffectiveSet{PlanCode: "starter", State: domain.EntitlementStateActive, ModelTier: "standard", Limits: base(250_000)}
+	snap := &domain.EntitlementSnapshot{Plan: "starter", State: domain.EntitlementStateActive, ModelTier: "standard", Limits: base(0)}
+	assert.False(t, effectiveSetUnchanged(es, snap))
+	snap.Limits = base(250_000)
 	assert.True(t, effectiveSetUnchanged(es, snap))
 }
 
@@ -575,9 +593,6 @@ func (c *trackingCache) DeleteQuotaCeiling(_ context.Context, _ uuid.UUID, _ dom
 	return nil
 }
 func (c *trackingCache) DeleteUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
-	return nil
-}
-func (c *trackingCache) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil
 }
 func (c *trackingCache) DeleteUsageCounters(_ context.Context, _ domain.LimitKey, _ string) (int64, error) {

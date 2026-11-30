@@ -52,9 +52,11 @@ type Context struct {
 	Addons     port.AddonRepository
 	Shortfalls port.ShortfallRepository
 	EffectSvc  port.EffectiveSetService
-	TrialSvc   port.TrialService
-	Cache      port.Cache
-	Snapshots  SnapshotLister
+	// AddonExpirer runs addon-expiry (ENT-D8); service.AddonService.
+	AddonExpirer AddonExpirer
+	TrialSvc     port.TrialService
+	Cache        port.Cache
+	Snapshots    SnapshotLister
 	// Ceiling supplies the ENT-D13a add-back for quota-reset's ceiling rewrite.
 	// Nil means V alone (no add-back).
 	Ceiling CeilingComputer
@@ -64,11 +66,9 @@ type Context struct {
 	AppliedPlans AppliedPlanStore
 	PlanTenants  PlanTenantLister
 	Inbox        PruneableInbox
-	// ExpiryAudit builds the expiry AL-5 entries (D-042).
-	ExpiryAudit interface {
-		OverrideExpiredAudit
-		AddonExpiredAudit
-	}
+	// ExpiryAudit builds the override-expiry AL-5 entry (D-042). Add-on
+	// expiry is audited by AddonExpirer (AddonService.ExpireDueAddons).
+	ExpiryAudit OverrideExpiredAudit
 
 	OutboxRunner *outbox.Runner
 	Logger       port.SlogStyleLogger

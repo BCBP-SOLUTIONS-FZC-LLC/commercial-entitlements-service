@@ -4,7 +4,7 @@ This document describes the internal structure, dependency rules, and runtime da
 
 `commercial-entitlements` is a **private Go service** (`github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements`, Go 1.26.11) deployed as a containerised microservice (HPA 2–8 replicas). It owns the **entitlement layer** of the XpertPMS commercial domain — per-tenant entitlement snapshots, quota addon packs, manual overrides, trial assignments, drawdown requests, and shortfall workflows. It is the source of truth for plan-based limits, quota ceilings, and usage counters consumed by Billing and other commercial services. It ships as **six binaries from one image**: `cmd/server` (the full HTTP surface — internal/tenant/operator — plus four inbound SQS consumers, the transactional outbox runner, the platform-audit outbox runner, and an optional Temporal workflow starter), `cmd/reconciler` (a single binary dispatched by `--job=<name>`, covering 5 CronJobs), `cmd/worker` (Temporal workflow worker for catalog fan-out), `cmd/migrate` (applies the schema once per release as a Helm pre-install/pre-upgrade hook Job), `cmd/expiry` (standalone addon/override expiry sweep), and `cmd/catalog-refresh` (pulls the IAM plan catalog into Postgres + Valkey).
 
-**Owns:** entitlement snapshots (`entitlement_snapshots`), overrides (`entitlement_overrides`, `entitlement_override_history`), quota addons (`quota_addons`, `quota_addon_drawdowns`, `quota_addon_shortfalls`), trial assignments (`tenant_trial_assignments`, `trial_entitlement_overrides`), plan catalog cache (`plan_catalog_cache`), inbox dedup (`processed_events`), transactional outbox (`outbox_events`), audit outbox (`pending_audit_entries`).
+**Owns:** entitlement snapshots (`entitlement_snapshots`), overrides (`entitlement_overrides`, `entitlement_override_history`), quota addons (`quota_addons`, `quota_addon_drawdown_requests`, `quota_addon_drawdowns`, `quota_addon_shortfalls`), trial assignments (`tenant_trial_assignments`, `trial_entitlement_overrides`), plan catalog cache (`plan_catalog_cache`), inbox dedup (`processed_events`), transactional outbox (`outbox_events`), audit outbox (`pending_audit_entries`).
 
 **Does not own:** billing subscription lifecycle, payment processing, Keycloak/IAM user management, department/membership data (IAM Org Membership), raw plan definitions (IAM Catalog Admin — this service reads them via `IAM_CATALOG_BASE_URL`), audit records (Audit Log).
 
@@ -38,8 +38,9 @@ graph TD
         valkey["valkey/\nValkeyCache\neff-set: ent:tenant:{id}  TTL 300s\nplan-def: ent:plans:{code}  TTL 600s\nquota-ceil: quota:tenant:{id}:{key}  TTL 32d\nusage-ctr: quota:usage:{id}:{key}:{period}  TTL by Rate Limit Service; M−2 deleted by quota-reset"]
         eventbus["eventbus/\nPublisher.EnqueueOrdered keyed {tenant_id} under advisory lock\nGlueCodec (commercial-entitlements-events)\nschemas/tenant_entitlements_changed.json embedded via go:embed"]
         iamclient["iamclient/\nIAMCatalogClient (HTTP)\nGET /internal/plans from IAM_CATALOG_BASE_URL"]
+        usagemetering["usagemetering/\nUM-I2 settlement client (HTTP)\nPOST …/usage/addon-settlements before pack expiry (ENT-D8)"]
         auditrecorder["auditrecorder/\nplatform-audit auditoutbox.Enqueuer\npending_audit_entries in business tx (PA-INV-3)"]
-        metrics["metrics/\nregistry.go — 19 commercial_entitlements_* Tier 3 collectors\nbusiness.go — nil-safe helpers + prewarm"]
+        metrics["metrics/\nregistry.go — 23 commercial_entitlements_* Tier 3 collectors\nbusiness.go — nil-safe helpers + prewarm"]
     end
 
     subgraph temporal_grp["Temporal Adapter — internal/adapter/temporal/"]
@@ -86,6 +87,7 @@ graph LR
     valkey_out(["adapter/outbound/valkey"])
     eventbus_out(["adapter/outbound/eventbus"])
     iamclient_out(["adapter/outbound/iamclient"])
+    usagemetering_out(["adapter/outbound/usagemetering"])
     auditrecorder_out(["adapter/outbound/auditrecorder"])
     metrics_out(["adapter/outbound/metrics"])
     temporal_adp(["adapter/temporal"])
@@ -100,7 +102,7 @@ graph LR
     server_cmd --> http_in & consumer_in & pipeline_in
     server_cmd --> postgres_out & valkey_out & eventbus_out & iamclient_out & auditrecorder_out & metrics_out
     server_cmd --> temporal_adp & service_core & docs_a
-    reconciler_cmd --> postgres_out & valkey_out & metrics_out & service_core
+    reconciler_cmd --> postgres_out & valkey_out & metrics_out & usagemetering_out & auditrecorder_out & service_core
     worker_cmd --> temporal_adp & service_core
     catrefresh_cmd --> iamclient_out & postgres_out & valkey_out
     expiry_cmd --> postgres_out & metrics_out
@@ -113,6 +115,7 @@ graph LR
     valkey_out --> port_core & domain_core
     eventbus_out --> port_core & domain_core & eventschema_a
     iamclient_out --> domain_core & port_core
+    usagemetering_out --> port_core
     auditrecorder_out --> port_core
     metrics_out --> domain_core
     temporal_adp --> domain_core & port_core & service_core
@@ -155,7 +158,8 @@ Ten tables in `commercial_entitlements`:
 | `entitlement_overrides` | ✓ | Manual limit overrides (ENT-INV-4/5) |
 | `entitlement_override_history` | — | Immutable override audit trail |
 | `quota_addons` | ✓ | Quota addon packs |
-| `quota_addon_drawdowns` | — | Idempotent usage deductions (ENT-INV-3) |
+| `quota_addon_drawdown_requests` | — | One row per ENT-I3 request; idempotent on `request_id` (ENT-INV-3); several per period |
+| `quota_addon_drawdowns` | — | Per-pack ledger rows of each request |
 | `quota_addon_shortfalls` | ✓ | Shortfall resolution state |
 | `tenant_trial_assignments` | ✓ | Trial profile assignment |
 | `trial_entitlement_overrides` | — | Per-limit trial overrides |
@@ -224,6 +228,6 @@ See [`docs/observability/README.md`](docs/observability/README.md) for the full 
 | `service` | `commercial-entitlements` |
 | `environment` | `APP_ENV` (`local\|dev\|test\|staging\|prod`) |
 
-Three-tier metrics: Tier 1 `platform_*` (platform libraries), no Tier 2 yet, Tier 3 `commercial_entitlements_*` (19 collectors in `internal/adapter/outbound/metrics/registry.go`).
+Three-tier metrics: Tier 1 `platform_*` (platform libraries), no Tier 2 yet, Tier 3 `commercial_entitlements_*` (23 collectors in `internal/adapter/outbound/metrics/registry.go`).
 
 Reconciler CronJobs share the server identity and push to `PROMETHEUS_PUSHGATEWAY_URL`, grouped by `cronjob`.

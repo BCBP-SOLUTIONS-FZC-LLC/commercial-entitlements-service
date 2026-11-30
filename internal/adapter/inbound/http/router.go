@@ -106,6 +106,9 @@ func NewRouter(cfg RouterConfig) *Router {
 	// misses the ENT-I3 DENY policy's suffix match; with RawPath routing it
 	// matches no route here (404) instead of reaching ENT-I3 (UM-OQ-3).
 	engine.UseRawPath = true
+	// A known path with an unsupported method answers 405 Method Not Allowed,
+	// not 404; gincommon's error handler renders it as an RFC 9457 problem.
+	engine.HandleMethodNotAllowed = true
 
 	// ObservabilityMiddlewares installs Prometheus + OTel spans + access log +
 	// request timeout. Must be first so all other handlers are traced.

@@ -1323,3 +1323,42 @@ func TestPackStatus_DispositionNotLastOperation(t *testing.T) {
 	assert.Equal(t, domain.AddonStatusRefunded, third.Status)
 	assert.Equal(t, int64(10_000), third.TotalTokens)
 }
+
+// ENT-INV-3: a concurrent call with the same request_id commits first; this
+// call's insert hits the unique index and rolls back. It returns the recorded
+// request, not an error, and draws nothing.
+func TestRecordDrawdown_ConcurrentReplayReturnsRecorded(t *testing.T) {
+	svc, addons, drawdowns, _, _ := newAddonService()
+	tenantID := uuid.New()
+	now := time.Now().UTC()
+	pack := &domain.QuotaAddon{
+		ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TotalTokens: 1_000, RemainingTokens: 1_000, Status: domain.AddonStatusActive,
+		RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, addons.Insert(context.Background(), pack))
+	reqID := uuid.New()
+	winner := &domain.QuotaAddonDrawdown{ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TokensConsumed: 400, PeriodStart: monthStartOf(now), RequestID: &reqID, RecordedAt: now}
+	drawdowns.raceWinner = winner
+
+	got, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 400,
+		PeriodStart: monthStartOf(now), RequestID: &reqID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, winner.ID, got.ID)
+}
+
+// Without a request_id there is nothing to replay: the error is returned.
+func TestRecordDrawdown_InsertConflictWithoutRequestIDFails(t *testing.T) {
+	svc, _, drawdowns, _, _ := newAddonService()
+	reqID := uuid.New()
+	drawdowns.raceWinner = &domain.QuotaAddonDrawdown{ID: uuid.New(), RequestID: &reqID}
+	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
+		TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 10, PeriodStart: monthStartOf(time.Now()),
+	})
+	require.Error(t, err)
+	// The insert conflict itself, not the period_start validation (D-014).
+	assert.ErrorIs(t, err, domain.ErrDrawdownAlreadyRecorded)
+}

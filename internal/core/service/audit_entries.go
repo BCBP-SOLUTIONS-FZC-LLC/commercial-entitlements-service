@@ -153,8 +153,9 @@ func OverrideExpiredAuditEntry(ov *domain.Override, now time.Time) port.AuditEnt
 // AddonExpiredAuditEntry is the AL-5 entry of an expired add-on pack (D-036).
 // a carries the expired row (status, record_version and updated_at already
 // advanced); forfeited is its remaining balance before expiry.
-// AddonService.ExpireAddons and the reconciler's addon-expiry job both write
-// it (D-042).
+// AddonService.expireAddon writes it, with the ENT-D8 settlement fields added;
+// both ExpireAddons (Temporal) and the reconciler's addon-expiry job reach it
+// through ExpireDueAddons (D-042).
 func AddonExpiredAuditEntry(a *domain.QuotaAddon, forfeited int64, now time.Time) port.AuditEntry {
 	return port.AuditEntry{
 		TenantID:        &a.TenantID,

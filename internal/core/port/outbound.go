@@ -49,6 +49,13 @@ type AddonRepository interface {
 	ListExpired(ctx context.Context, before time.Time) ([]domain.QuotaAddon, error)
 	ListActiveByTenantAndKey(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddon, error)
 	SumRemainingByTenantAndKey(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) (int64, error)
+	// RecordExpiryDeferral records a failed pre-expiry settlement of a due,
+	// active pack (ENT-D8). first is true on the pack's first deferral.
+	// ErrAddonNotFound when the pack is no longer active.
+	RecordExpiryDeferral(ctx context.Context, id, tenantID uuid.UUID, at time.Time) (first bool, attempts int, err error)
+	// DeferredExpiryStats counts active packs whose expiry is deferred and
+	// returns the oldest deferral start (nil when none), for the ENT-D8 gauges.
+	DeferredExpiryStats(ctx context.Context) (packs int, oldest *time.Time, err error)
 }
 
 // RefundRepository is the append-only ledger of applied Billing add-on
@@ -125,6 +132,21 @@ type CatalogCacheRepository interface {
 
 // ── Outbound client interfaces ─────────────────────────────────────────────
 
+// AddonSettler asks Usage & Metering to settle a pack's unsettled add-on
+// consumption before the pack is expired (UM-I2, ENT-D8). Usage & Metering
+// records the settlement through ENT-I3 and answers only after it is recorded.
+// A nil error means the pack may be expired: either tokens were settled, or
+// there was nothing to settle (including a tenant Usage & Metering does not
+// meter yet). Any error means the expiry must be deferred and retried.
+//
+// attemptAt identifies the attempt (the expiry run's start time). Usage &
+// Metering replays a stored answer for a repeated Idempotency-Key for 24 h,
+// so each run must send a new key, or tokens used since the previous run's
+// settlement would not be settled; a retry inside one run reuses it.
+type AddonSettler interface {
+	SettleBeforeExpiry(ctx context.Context, tenantID, addonID uuid.UUID, expiresAt, attemptAt time.Time) (tokensSettled int64, err error)
+}
+
 // IAMClient fetches plan and subscription data from the IAM services.
 // FetchPlan and FetchAllPlans target iam-catalog-admin (IAM_CATALOG_BASE_URL).
 // FetchTenantSubscription targets iam-org-membership (IAM_ORG_BASE_URL).
@@ -189,9 +211,6 @@ type Cache interface {
 	// DeleteQuotaCeiling removes the ceiling key. Only for a tenant Core no
 	// longer knows (ForgetTenant, F1): the Rate Limit Service then refuses it.
 	DeleteQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) error
-	// ENT-D13: unused; quota-reset deletes month M−2 via DeleteUsageCounters
-	// (UM-OQ-6). Removal tracked as EN-B 1.
-	ResetUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error
 	// DeleteUsageCounter deletes one tenant's usage counter for a period
 	// (conversion counter reset, ENT-D13e).
 	DeleteUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error

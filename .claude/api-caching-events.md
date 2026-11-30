@@ -17,7 +17,7 @@ Called by in-mesh services that need raw entitlement data or quota enforcement. 
 
 | Method & Full Path | Ref | Purpose | Handler |
 |---|---|---|---|
-| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404 tenant_not_found`, I-17 down → `503 upstream_unavailable`) | `EntitlementHandler.GetEffectiveSetInternal` |
+| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404 tenant_not_found`, I-17 down → `503 upstream_unavailable`) | `EntitlementHandler.GetEffectiveSetInternal`; response `limits.llm_token_quota_monthly.addon_balance` = active add-on balance included in `value`, omitted when 0 (EN-4) |
 | `POST /api/v1/internal/tenants/:id/entitlements/recompute` | ENT-I1b | Trigger full 5-step recompute; body `{cause}` | `EntitlementHandler.Recompute` |
 | `GET /api/v1/internal/tenants/:id/plans/current` | ENT-I2 | Get the tenant's current plan definition | `PlansHandler.GetCurrentPlan` |
 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | ENT-I3 | Record a quota drawdown (idempotent via `request_id`) | `AddonHandler.RecordDrawdownInternal` |

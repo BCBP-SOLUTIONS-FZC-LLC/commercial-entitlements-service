@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	temporalclient "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
@@ -20,6 +21,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/metrics"
+	usagemeteringadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/usagemetering"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
@@ -122,6 +124,18 @@ func main() {
 		})
 	overrideSvc := service.NewOverrideService(overrideRepo, effectSvc, txRunner)
 	addonSvc := service.NewAddonService(addonRepo, drawdownRepo, shortfallRepo, effectSvc, txRunner)
+	// ENT-D8: the Temporal ExpiryFanoutWorkflow expires add-on packs through
+	// the same ExpireDueAddons as the reconciler's addon-expiry job, so it must
+	// settle them through Usage & Metering first under the same flag.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("FEATURE_ADDON_EXPIRY_SETTLEMENT")), "true") {
+		baseURL := os.Getenv("USAGE_METERING_BASE_URL")
+		if baseURL == "" {
+			fmt.Fprintln(os.Stderr, "FEATURE_ADDON_EXPIRY_SETTLEMENT is true but USAGE_METERING_BASE_URL is empty")
+			os.Exit(1)
+		}
+		timeout, _ := time.ParseDuration(os.Getenv("USAGE_METERING_TIMEOUT"))
+		addonSvc.WithSettler(usagemeteringadapter.New(baseURL, timeout))
+	}
 
 	tempAddr := envOr("TEMPORAL_HOST_PORT", "localhost:7233")
 	tc, err := temporalclient.Dial(temporalclient.Options{HostPort: tempAddr})

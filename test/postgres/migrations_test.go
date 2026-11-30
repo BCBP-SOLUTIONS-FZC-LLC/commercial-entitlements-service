@@ -67,12 +67,12 @@ func TestP5Mig001_MigrateSchemaIdempotent(t *testing.T) {
 	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil), "second migration must be a no-op")
 }
 
-// Test Case ID:      MIG-009
+// Test Case ID:      MIG-011
 // Module:            commercial-entitlements · Persistence
 // Feature:           App-role grants — entitlement_snapshots DELETE (D-043)
 // Scenario:          Migrations only, no blanket GRANT; the app role deletes its tenant's snapshot under RLS (ForgetTenant, F1)
 // Expected Result:   has_table_privilege DELETE is true; the row is gone
-func TestMig009_AppRoleCanDeleteSnapshots(t *testing.T) {
+func TestMig011_AppRoleCanDeleteSnapshots(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 

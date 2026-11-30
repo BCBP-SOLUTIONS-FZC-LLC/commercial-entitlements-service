@@ -127,93 +127,9 @@ func TestOverrideExpiry_PartialFailure_ContinueLoop(t *testing.T) {
 	assert.Equal(t, 0, res.Succeeded)
 }
 
-// ── RJ-05 to RJ-07: AddonExpiry ──────────────────────────────────────────
-
-func TestAddonExpiry_ExpiredPacksMarkedExpired(t *testing.T) {
-	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Addons = &stubAddonRepo{
-		expired: []domain.QuotaAddon{
-			{
-				ID: uuid.New(), TenantID: uuid.New(),
-				LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-				Status:   domain.AddonStatusActive, RemainingTokens: 500,
-				RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
-			},
-		},
-	}
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, res.Attempted)
-	assert.Equal(t, 1, res.Succeeded)
-	assert.Equal(t, 0, res.Failed)
-}
-
-// D-042: the job writes the add-on-expired AL-5 entry (LLD rev 1.18) in the
-// expiry transaction, the same entry AddonService.ExpireAddons writes.
-func TestAddonExpiry_WritesExpiredAuditEntry(t *testing.T) {
-	rec := &auditCapture{}
-	jctx := newJobContext()
-	jctx.TxRunner = &stubTxRunner{rec: rec}
-	jctx.ExpiryAudit = service.ExpiryAuditEntries{}
-	past := time.Now().UTC().Add(-time.Hour)
-	pack := domain.QuotaAddon{
-		ID: uuid.New(), TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TotalTokens: 500, RemainingTokens: 300, Status: domain.AddonStatusActive,
-		RecordVersion: 1, CreatedAt: past, UpdatedAt: past,
-	}
-	jctx.Addons = &stubAddonRepo{expired: []domain.QuotaAddon{pack}}
-
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	require.Equal(t, 1, res.Succeeded)
-
-	e := requireOneValidEntry(t, rec)
-	assert.Equal(t, "billing.token_addon.expired", e.EntryType)
-	assert.Equal(t, "expire", e.Action)
-	assert.Equal(t, "TokenAddonExpired", e.SourceEventType)
-	assert.Equal(t, commercialSystemActor, e.Actor)
-	assert.Equal(t, &port.AuditTarget{Type: "quota_addon", ID: pack.ID.String()}, e.Target)
-	assert.Equal(t, &pack.TenantID, e.TenantID)
-	assert.Equal(t, int64(300), e.Metadata["forfeited_tokens"])
-	// The key is taken from the expired row: record_version 2, updated_at = the run time.
-	assert.Equal(t, expiryAuditKey(fmt.Sprintf("quota_addons:%s:%d:%s",
-		pack.ID, 2, e.OccurredAt.Format(time.RFC3339Nano))), e.IdempotencyKey)
-
-	// A run that finds nothing due records nothing.
-	rec2 := &auditCapture{}
-	jctx.TxRunner = &stubTxRunner{rec: rec2}
-	jctx.Addons = &stubAddonRepo{expired: []domain.QuotaAddon{}}
-	_, err = AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Empty(t, rec2.all())
-}
-
-func TestAddonExpiry_NoExpiredAddons_Noop(t *testing.T) {
-	jctx := newJobContext()
-	jctx.Addons = &stubAddonRepo{expired: []domain.QuotaAddon{}}
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 0, res.Attempted)
-	assert.Equal(t, 0, res.Succeeded)
-}
-
-func TestAddonExpiry_PartialFailure_ContinueLoop(t *testing.T) {
-	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Addons = &stubAddonRepo{
-		expired: []domain.QuotaAddon{
-			{ID: uuid.New(), TenantID: uuid.New(), Status: domain.AddonStatusActive, RecordVersion: 1, CreatedAt: now, UpdatedAt: now},
-			{ID: uuid.New(), TenantID: uuid.New(), Status: domain.AddonStatusActive, RecordVersion: 1, CreatedAt: now, UpdatedAt: now},
-		},
-		updateErr: errJobStorage,
-	}
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 2, res.Attempted)
-	assert.Equal(t, 2, res.Failed)
-	assert.Equal(t, 0, res.Succeeded)
-}
+// RJ-05 to RJ-07 (AddonExpiry) moved to the service with ENT-D8: see
+// test/unit/addon_expiry_settlement_test.go; the job only maps the result
+// (jobs_test.go TestAddonExpiry_*).
 
 // ── RJ-08 to RJ-10: QuotaReset ───────────────────────────────────────────
 

@@ -331,7 +331,9 @@ func pushMetrics(ctx context.Context, jobName string, log port.SlogStyleLogger) 
 	if url == "" {
 		return
 	}
-	pushCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// Detached from the run's context: a run that used up its deadline must
+	// still push its metrics (e.g. the ENT-D8 deferral gauges).
+	pushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := push.New(url, "commercial-entitlements-reconciler").
 		Grouping("cronjob", jobName).

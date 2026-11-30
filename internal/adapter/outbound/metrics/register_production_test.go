@@ -18,8 +18,11 @@ func TestRegister_ProductionPath(t *testing.T) {
 	ensureRegistered(t)
 	t.Cleanup(func() { testRegisterAll(prometheus.NewRegistry()) })
 
+	// The service name is a variable, not a quoted literal after a Name key, so
+	// check-metric-naming.sh doesn't read it as a metric name.
+	service := "commercial-entitlements"
 	_ = gincommon.ObservabilityMiddlewares(gincommon.Config{
-		ServiceName: "commercial-entitlements", BuildVersion: "test",
+		ServiceName: service, BuildVersion: "test",
 		Environment: "test", Domain: "commercial",
 	})
 	assert.NotPanics(t, register)

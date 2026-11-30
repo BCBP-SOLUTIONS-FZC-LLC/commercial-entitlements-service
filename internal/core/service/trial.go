@@ -97,13 +97,17 @@ func (s *TrialService) AssignTrialProfile(ctx context.Context, req port.AssignTr
 			meta["previous_profile"] = string(existing.Profile)
 		}
 		recordAudit(txCtx, s.log, port.AuditEntry{
-			TenantID:       &req.TenantID,
-			EntryType:      "config.trial_profile.set",
-			Actor:          port.AuditActor{Type: "platform_operator", ID: req.SetBy.String()},
-			Target:         &port.AuditTarget{Type: "tenant_trial_assignment", ID: req.TenantID.String()},
-			OccurredAt:     now,
-			Metadata:       meta,
-			IdempotencyKey: trialAssignmentAuditKey(req.TenantID, version, now),
+			TenantID: &req.TenantID,
+			// Entry type not yet in Audit Log's taxonomy (AL-5 would answer
+			// 422): name and tier being agreed with Audit Log.
+			EntryType:       "config.trial_profile.set",
+			Action:          "set",
+			SourceEventType: "TrialAssignmentSet",
+			Actor:           port.OperatorActor(req.SetBy),
+			Target:          &port.AuditTarget{Type: "tenant_trial_assignment", ID: req.TenantID.String()},
+			OccurredAt:      now,
+			Metadata:        meta,
+			IdempotencyKey:  trialAssignmentAuditKey(req.TenantID, version, now),
 		})
 		final = assignment
 		return nil

@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -269,6 +270,30 @@ type AuditEntry struct {
 	Target          *AuditTarget
 	Metadata        map[string]any
 	IdempotencyKey  string
+}
+
+// AL-5 actor vocabulary (platform-audit / Audit Log LLD §10.3). Audit Log
+// accepts only these actor types, each with a UUID id; an entry with any other
+// actor is rejected by platform-audit at enqueue and dropped (PA-INV-1).
+const (
+	// AuditActorUser is a human: an operator, id = the operator's Keycloak sub.
+	AuditActorUser = "user"
+	// AuditActorServiceAccount is an automated actor: for Commercial services,
+	// id = CommercialSystemActorID.
+	AuditActorServiceAccount = "service_account"
+	// CommercialSystemActorID is the reserved commercial-system principal
+	// (…00c1, Audit Log D-25), shared by every Commercial service's automated
+	// entries (Billing uses it too).
+	CommercialSystemActorID = "00000000-0000-0000-0000-0000000000c1"
+)
+
+// CommercialSystemActor is the actor of automated Entitlements entries
+// (expiry, deferral, purge forfeiture).
+var CommercialSystemActor = AuditActor{Type: AuditActorServiceAccount, ID: CommercialSystemActorID}
+
+// OperatorActor is the actor of an operator action.
+func OperatorActor(operatorSub fmt.Stringer) AuditActor {
+	return AuditActor{Type: AuditActorUser, ID: operatorSub.String()}
 }
 
 // AuditRecorder enqueues audit entries into the platform-audit outbox inside

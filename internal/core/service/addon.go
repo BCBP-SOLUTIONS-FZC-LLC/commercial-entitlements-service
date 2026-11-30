@@ -182,11 +182,13 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 			return fmt.Errorf("insert addon: %w", err)
 		}
 		recordAudit(txCtx, s.log, port.AuditEntry{
-			TenantID:   &req.TenantID,
-			EntryType:  "billing.token_addon.granted",
-			Actor:      port.AuditActor{Type: "platform_operator", ID: req.GrantedBy.String()},
-			Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-			OccurredAt: now,
+			TenantID:        &req.TenantID,
+			EntryType:       "billing.token_addon.granted",
+			Action:          "granted",
+			SourceEventType: "TokenAddonGranted",
+			Actor:           port.OperatorActor(req.GrantedBy),
+			Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+			OccurredAt:      now,
 			Metadata: map[string]any{
 				"limit_key":    string(req.LimitKey),
 				"total_tokens": req.TotalTokens,
@@ -250,11 +252,13 @@ func (s *AddonService) RemoveAddon(ctx context.Context, req port.RemoveAddonRequ
 			return err
 		}
 		recordAudit(txCtx, s.log, port.AuditEntry{
-			TenantID:   &req.TenantID,
-			EntryType:  "billing.token_addon.revoked",
-			Actor:      port.AuditActor{Type: "platform_operator", ID: req.RemovedBy.String()},
-			Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-			OccurredAt: now,
+			TenantID:        &req.TenantID,
+			EntryType:       "billing.token_addon.revoked",
+			Action:          "revoked",
+			SourceEventType: "TokenAddonRevoked",
+			Actor:           port.OperatorActor(req.RemovedBy),
+			Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+			OccurredAt:      now,
 			Metadata: map[string]any{
 				"limit_key": string(a.LimitKey),
 				"reason":    req.Reason,
@@ -734,13 +738,15 @@ func (s *AddonService) expireAddon(ctx context.Context, a *domain.QuotaAddon, no
 			meta["expiry_attempts"] = attempts
 		}
 		recordAudit(txCtx, s.log, port.AuditEntry{
-			TenantID:       &a.TenantID,
-			EntryType:      "billing.token_addon.expired",
-			Actor:          port.AuditActor{Type: "system", ID: "commercial-entitlements"},
-			Target:         &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-			OccurredAt:     now,
-			Metadata:       meta,
-			IdempotencyKey: addonAuditKey(a.ID, a.RecordVersion, a.UpdatedAt),
+			TenantID:        &a.TenantID,
+			EntryType:       "billing.token_addon.expired",
+			Action:          "expired",
+			SourceEventType: "TokenAddonExpired",
+			Actor:           port.CommercialSystemActor,
+			Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+			OccurredAt:      now,
+			Metadata:        meta,
+			IdempotencyKey:  addonAuditKey(a.ID, a.RecordVersion, a.UpdatedAt),
 		})
 		return nil
 	})
@@ -818,11 +824,13 @@ func (s *AddonService) forfeitPack(txCtx context.Context, a *domain.QuotaAddon, 
 		return fmt.Errorf("forfeit addon %s: %w", a.ID, err)
 	}
 	recordAudit(txCtx, s.log, port.AuditEntry{
-		TenantID:   &a.TenantID,
-		EntryType:  "billing.token_addon.revoked",
-		Actor:      port.AuditActor{Type: "system", ID: "commercial-entitlements"},
-		Target:     &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
-		OccurredAt: now,
+		TenantID:        &a.TenantID,
+		EntryType:       "billing.token_addon.revoked",
+		Action:          "revoked",
+		SourceEventType: "TokenAddonRevoked",
+		Actor:           port.CommercialSystemActor,
+		Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+		OccurredAt:      now,
 		Metadata: map[string]any{
 			"limit_key":        string(a.LimitKey),
 			"forfeited_tokens": forfeited,

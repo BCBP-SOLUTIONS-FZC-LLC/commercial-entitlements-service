@@ -6,6 +6,14 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — every AL-5 audit entry was invalid and dropped
+
+- **Audit Log found all five `recordAudit` call sites invalid.** `platform-audit` validates entries when they are enqueued and drops an invalid one (logged, counted in `platform_audit_invalid_entries_total`); the business transaction still commits, so the entry was silently lost. Nothing was lost in practice, because the service is not deployed.
+  - **Actor:** `platform_operator` and `system` are not AL-5 actor types (and `system`'s id `commercial-entitlements` is not a UUID). Operator actions now carry `{user, <operator sub>}`; automated ones (pack expiry, purge forfeiture) carry the Commercial system actor `{service_account, 00000000-0000-0000-0000-0000000000c1}`, as Billing does.
+  - **`action` and `source_event_type`** were never set. Now per Audit Log LLD §7.1: `granted`/`TokenAddonGranted`, `revoked`/`TokenAddonRevoked` (operator revoke and purge forfeiture), `expired`/`TokenAddonExpired`, and `set`/`TrialAssignmentSet` for the trial assignment.
+  - **Test:** new `auditrecorder.ValidateEntry` applies platform-audit's own `audit.Validate`; `TestAuditEntries_PassPlatformAuditValidation` runs every real flow's entry through it, and the old shapes are shown to fail.
+- Still open with Audit Log: a name for `config.trial_profile.set` (not in their taxonomy) and the release of `billing.token_addon.expiry_deferred`. LLD rev 1.37.
+
 ### Fixed — ENT-I3 drawdowns failed against Postgres; ENT-I3 documented as built (UM-OQ-2); EN-B tidy-ups
 
 - **Every ENT-I3 drawdown failed in the database.** `RecordDrawdown` wrote one `quota_addon_drawdowns` row per request without an `addon_id`, but the table is a per-pack ledger (`addon_id NOT NULL REFERENCES quota_addons`, `tokens_consumed > 0`): every drawdown hit the foreign key, and a shortfall-only request hit the CHECK. Unit tests use in-memory fakes, so nothing caught it.

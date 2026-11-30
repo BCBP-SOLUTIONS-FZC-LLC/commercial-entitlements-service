@@ -97,13 +97,18 @@ func (s *TrialService) AssignTrialProfile(ctx context.Context, req port.AssignTr
 			meta["previous_profile"] = string(existing.Profile)
 		}
 		recordAudit(txCtx, s.log, port.AuditEntry{
-			TenantID:       &req.TenantID,
-			EntryType:      "config.trial_profile.set",
-			Actor:          port.AuditActor{Type: "platform_operator", ID: req.SetBy.String()},
-			Target:         &port.AuditTarget{Type: "tenant_trial_assignment", ID: req.TenantID.String()},
-			OccurredAt:     now,
-			Metadata:       meta,
-			IdempotencyKey: trialAssignmentAuditKey(req.TenantID, version, now),
+			TenantID: &req.TenantID,
+			// Agreed with Audit Log (D-32), ships in iam-audit-log v0.6.0;
+			// until that release is deployed AL-5 answers 422 and
+			// platform-audit parks the row for requeue.
+			EntryType:       "config.trial_assignment.set",
+			Action:          "set",
+			SourceEventType: "TrialAssignmentSet",
+			Actor:           port.OperatorActor(req.SetBy),
+			Target:          &port.AuditTarget{Type: "tenant_trial_assignment", ID: req.TenantID.String()},
+			OccurredAt:      now,
+			Metadata:        meta,
+			IdempotencyKey:  trialAssignmentAuditKey(req.TenantID, version, now),
 		})
 		final = assignment
 		return nil

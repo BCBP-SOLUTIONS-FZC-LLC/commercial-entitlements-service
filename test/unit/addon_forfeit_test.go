@@ -64,7 +64,7 @@ func TestForfeitAddonsAtPurge_ForfeitsActivePacksOnly(t *testing.T) {
 	forfeitedTokens := map[int64]bool{}
 	for _, en := range rec.entries {
 		assert.Equal(t, "billing.token_addon.revoked", en.EntryType)
-		assert.Equal(t, port.AuditActor{Type: "system", ID: "commercial-entitlements"}, en.Actor)
+		assert.Equal(t, port.CommercialSystemActor, en.Actor)
 		assert.Equal(t, "tenant_purged", en.Metadata["reason"])
 		forfeitedTokens[en.Metadata["forfeited_tokens"].(int64)] = true
 	}

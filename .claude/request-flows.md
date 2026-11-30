@@ -190,7 +190,7 @@ caller → PUT /api/v1/operator/tenants/:id/entitlements/trial-profile
          (a read error other than not-found fails the request)
       3. TxRunner.RunInTx:
            TrialRepository.UpsertAssignment({...})
-           recordAudit(AL-5 config.trial_profile.set; reason, previous_profile on change)
+           recordAudit(AL-5 config.trial_assignment.set; reason, previous_profile on change)
            COMMIT
       4. EffectiveSetService.Recompute(ctx, tenantID, TrialChange)  [advisory; failure logged]
 ```

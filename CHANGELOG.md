@@ -6,6 +6,14 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — every AL-5 audit entry was invalid and dropped
+
+- **Audit Log found all five `recordAudit` call sites invalid.** `platform-audit` validates entries when they are enqueued and drops an invalid one (logged, counted in `platform_audit_invalid_entries_total`); the business transaction still commits, so the entry was silently lost. Nothing was lost in practice, because the service is not deployed.
+  - **Actor:** `platform_operator` and `system` are not AL-5 actor types (and `system`'s id `commercial-entitlements` is not a UUID). Operator actions now carry `{user, <operator sub>}`; automated ones (pack expiry, purge forfeiture) carry the Commercial system actor `{service_account, 00000000-0000-0000-0000-0000000000c1}`, as Billing does.
+  - **`action` and `source_event_type`** were never set. Now per Audit Log LLD §7.1: `granted`/`TokenAddonGranted`, `revoked`/`TokenAddonRevoked` (operator revoke and purge forfeiture), `expired`/`TokenAddonExpired`, and `set`/`TrialAssignmentSet` for the trial assignment.
+  - **Test:** new `auditrecorder.ValidateEntry` applies platform-audit's own `audit.Validate`; `TestAuditEntries_PassPlatformAuditValidation` runs every real flow's entry through it, and the old shapes are shown to fail.
+- **Trial-assignment entry renamed** `config.trial_profile.set` → `config.trial_assignment.set`, the name Audit Log accepted (D-32). It ships in `iam-audit-log` v0.6.0 with `billing.token_addon.expiry_deferred`; until that release is deployed, AL-5 answers 422 and `platform-audit` parks the rows for requeue. LLD rev 1.37.
+
 ### Fixed — reconciler metrics never reached Prometheus; GO-2026-5932 suppression removed
 
 - **`PROMETHEUS_PUSHGATEWAY_URL` was empty in every Helm values file**, so no reconciler metric was pushed and the ENT-D8 alert `CommercialEntitlementsAddonExpiryDeferred` could not fire. Helm now sets the platform Pushgateway `http://pushgateway.observability.svc.cluster.local:9091` (the address Billing uses) for every environment. The push uses a context detached from the run's deadline, so a run that timed out still pushes. A failed push still only logs a warning. Helm test pins the variable on every CronJob in dev, staging and prod.

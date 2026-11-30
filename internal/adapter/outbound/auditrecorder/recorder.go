@@ -69,6 +69,21 @@ func (r *AuditRecorder) RecordBatch(ctx context.Context, entries []port.AuditEnt
 	return r.enq.EnqueueBatch(ctx, tx, items)
 }
 
+// ValidateEntry applies platform-audit's enqueue-time checks (audit.Validate,
+// the same structural rules Audit Log applies to AL-5) to e as Record would
+// map it, with sourceService as the enqueuer sets it. An entry that fails is
+// dropped at enqueue (PA-INV-1), so tests run every entry the services build
+// through this. It does not check the entry type against Audit Log's
+// taxonomy, which Audit Log owns.
+func ValidateEntry(e port.AuditEntry, sourceService string) error {
+	entry, err := toEntry(e)
+	if err != nil {
+		return err
+	}
+	entry.SourceService = sourceService
+	return audit.Validate(entry, e.IdempotencyKey, audit.DefaultMaxMetadataBytes)
+}
+
 // toEntry maps the port entry onto audit.Entry.
 func toEntry(e port.AuditEntry) (audit.Entry, error) {
 	var tenantID interface{ String() string }

@@ -1,6 +1,6 @@
 # Reusable workflow — test gate.
 # Race detector (unit · postgres · integration) + coverage + arch lint + Swagger staleness
-# + event schema sync.
+# + event schema sync; the e2e HTTP suite runs as a parallel job.
 # Called by ci.yml and release.yml. Gates trivy and smoke.
 name: Validate / Test
 
@@ -138,3 +138,40 @@ jobs:
             --asyncapi   api/asyncapi.yaml \
             --schema-dir internal/adapter/outbound/eventbus/schemas \
             --check
+
+  # End-to-end HTTP suite (test/e2e): the full router, services and Postgres
+  # repositories behind httptest, against a testcontainers Postgres (the
+  # runner's Docker; no service containers needed). Not part of test-ci or
+  # the coverage merge. Runs in parallel with `test`; callers that need this
+  # workflow (ci.yml, release.yml) wait for both.
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOPRIVATE: github.com/BCBP-SOLUTIONS-FZC-LLC/*
+      GONOSUMDB: github.com/BCBP-SOLUTIONS-FZC-LLC/*
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+          token: ${{ secrets.CI_REPO_READ_TOKEN || github.token }}
+
+      - name: Configure private module access
+        run: |
+          git config --global credential.helper store
+          echo "https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com" > ~/.git-credentials
+          chmod 600 ~/.git-credentials
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            go.mod
+
+      - name: Tests — e2e (HTTP stack against Postgres)
+        run: make test-e2e

@@ -104,16 +104,18 @@ func TestHelmReadCallers_PrincipalsEnv(t *testing.T) {
 	if !strings.Contains(rendered, "ENT_I1_READ_PRINCIPALS") || !strings.Contains(rendered, aiPrincipal) {
 		t.Fatalf("Deployment does not set ENT_I1_READ_PRINCIPALS with %s", aiPrincipal)
 	}
-	if strings.Contains(rendered, "workflow-execution-service-api") {
-		t.Fatal("Workflow callers must stay off until Workflow confirms their identities")
+	for _, p := range []string{
+		"cluster.local/ns/workflow-app/sa/workflow-definition-service",
+		"cluster.local/ns/workflow-app/sa/workflow-execution-service-api",
+	} {
+		if !strings.Contains(rendered, p) {
+			t.Fatalf("ENT_I1_READ_PRINCIPALS is missing Workflow's %s (CD-29)", p)
+		}
 	}
 }
 
-func TestHelmReadCallers_WorkflowWhenEnabled(t *testing.T) {
-	sets := append(append([]string{}, stagingSets...),
-		"--set", "readCallers.workflow-execution-service-api.enabled=true",
-		"--set", "readCallers.workflow-definition-service.enabled=true")
-	docs := renderChart(t, sets...)
+func TestHelmReadCallers_Workflow(t *testing.T) {
+	docs := renderChart(t, stagingSets...)
 	for _, sa := range []string{"workflow-execution-service-api", "workflow-definition-service"} {
 		methods, paths := principalRules(t, docs, "cluster.local/ns/workflow-app/sa/"+sa)
 		if !reflect.DeepEqual(methods, []string{"GET"}) || !reflect.DeepEqual(paths, []string{"/api/v1/internal/tenants/*"}) {

@@ -344,19 +344,19 @@ readCallers:
     podSelector:
       app.kubernetes.io/name: llm-retrieval-generation
   # Workflow Execution API process: reads feature_flags at instance start
-  # (W-4). Identity read from its chart; enable once Workflow confirms it
-  # (Entitlements note to Workflow, 2026-11-30).
+  # (W-4). Identity confirmed by Workflow (CD-29; Workflow reply 2026-11-30);
+  # its worker and connector worker don't call ENT-I1.
   workflow-execution-service-api:
-    enabled: false
+    enabled: true
     namespace: workflow-app
     serviceAccountName: workflow-execution-service-api
     podSelector:
       app.kubernetes.io/name: workflow-execution-service
       app.kubernetes.io/component: api
-  # Workflow Definition: reads limits.workflow_template_limit (W-3). Enable
-  # once Workflow confirms the identity.
+  # Workflow Definition: reads limits.workflow_template_limit (W-3). Identity
+  # confirmed by Workflow (CD-29; Workflow reply 2026-11-30).
   workflow-definition-service:
-    enabled: false
+    enabled: true
     namespace: workflow-app
     serviceAccountName: workflow-definition-service
     podSelector:

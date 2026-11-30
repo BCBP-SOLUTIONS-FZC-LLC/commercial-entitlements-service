@@ -10,6 +10,10 @@ This service has never been deployed to any environment — there is no released
 
 - Workflow confirmed the identities (CD-29), so their `readCallers` entries are on: **Workflow Definition** (`workflow-app/workflow-definition-service`, reads `limits.workflow_template_limit`) and the **Workflow Execution API** (`workflow-app/workflow-execution-service-api`, pods `component: api`, reads `feature_flags`). GET ENT-I1 only, staging and prod. Workflow sets its Entitlements address per environment once we confirm the deployment there.
 
+### Changed — one name for the entitlements topic (UM-OQ-4)
+
+- The SNS topic is **`entitlement-events`** everywhere, the HLD's name, as Usage & Metering proposed to the Commercial TL. It had been `iam-entitlements-events` (AsyncAPI), `commercial-entitlements-events` (local dev, `.env-example`, IAM README) and `commercial.entitlements.events` (README). The LLD names Usage & Metering's queue **`entitlement-usage-q`**, as theirs does. The ARN is configuration (`SNS_TOPIC_ENTITLEMENTS_ARN`): no code change. Local dev: re-create the floci container so `scripts/init-floci.sh` creates the new topic. The Glue registry keeps its name, `commercial-entitlements-events`.
+
 ### Added — ENT-I1 read callers (AI team C-1; Workflow W-3/W-4)
 
 - **The AI team's Retrieval and Generation API is admitted to ENT-I1, read-only.** It reads `feature_flags` (`dedicated_workflow_queue`) when a run starts. New Helm `readCallers` list: for each enabled entry the NetworkPolicy admits its pods by namespace **and** pod labels, the Istio policy admits its principal to `GET /api/v1/internal/tenants/*`, and the server gets the principal in **`ENT_I1_READ_PRINCIPALS`**. In the app, `billingReadOnly` becomes `readOnlyCallers` and confines these callers, like Billing, to GET ENT-I1. Staging and prod only: dev has no mesh to verify the principal, so it admits no read caller. An enabled entry must name its namespace, service account and a non-empty pod selector.

@@ -34,7 +34,7 @@ resource "aws_iam_policy" "commercial_entitlements" {
   name = "commercial-entitlements"
   policy = templatefile("${path.module}/policy.json", {
     # SNS outbound topic.
-    entitlements_events_topic_arn = aws_sns_topic.commercial_entitlements_events.arn
+    entitlements_events_topic_arn = aws_sns_topic.entitlement_events.arn
 
     # SQS inbound queues + their DLQs.
     billing_entitlements_queue_arn        = aws_sqs_queue.billing_entitlements.arn

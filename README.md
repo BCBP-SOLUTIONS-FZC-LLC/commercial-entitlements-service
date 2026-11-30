@@ -304,7 +304,7 @@ service layer  ──(same tx)──▶  outbox_events (Postgres)
                                outbox runner (OUTBOX_POLL_INTERVAL)
                                       │
                                       ▼
-                         SNS: commercial.entitlements.events   (LocalStack)
+                         SNS: entitlement-events   (LocalStack)
                                       │
                     SNS fan-out to downstream SQS queues
 ```
@@ -522,7 +522,7 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 
 | Event | Topic | Consumers |
 |---|---|---|
-| `tenant_entitlements_changed` | `commercial.entitlements.events` → `SNS_TOPIC_ENTITLEMENTS_ARN` | **Audit Log Service** (catch-all — every change event); **Usage & Metering** (quota ceiling refresh on new snapshot); any downstream service that needs to know when a tenant's limits change |
+| `tenant_entitlements_changed` | `entitlement-events` → `SNS_TOPIC_ENTITLEMENTS_ARN` | **Audit Log Service** (catch-all — every change event); **Usage & Metering** (quota ceiling refresh on new snapshot); any downstream service that needs to know when a tenant's limits change |
 
 **Wire format and idempotency:** when `GLUE_REGISTRY_ENTITLEMENTS_NAME` is set, the event payload is wrapped with an 18-byte Glue header (`[0x03][0x00][16-byte schema version UUID]`). The version UUID is resolved once at startup via `GetSchemaByDefinition` — a missing registration is a startup failure, not a runtime error. Consumer dedup: every event processed via `inbox.Store.Process` → `INSERT INTO processed_events ON CONFLICT DO NOTHING` before any side effect.
 
@@ -532,7 +532,7 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 |---|---|
 | **PostgreSQL** (`commercial_entitlements` DB) | Primary store — 8 tables, `FORCE ROW LEVEL SECURITY`; `app.tenant_id` GUC bound transaction-locally; PgBouncer transaction pooling |
 | **Valkey** (Redis-compatible) | Advisory cache (`ent:tenant:*` 5 min; `ent:plans:*` 10 min; `quota:tenant:*` 32 days; `quota:usage:*` TTL set by the Rate Limit Service, month M−2 deleted by `quota-reset`) — a miss or outage falls through to Postgres, never a hard failure (CACHE-1) |
-| **AWS SNS** | One topic: `commercial.entitlements.events` (1 event type via `events.Publisher`) |
+| **AWS SNS** | One topic: `entitlement-events` (1 event type via `events.Publisher`) |
 | **AWS SQS** | 4 inbound queues (billing, tenant, catalog, membership — each with a `-dlq`, `maxReceiveCount=5`) |
 | **AWS Glue Schema Registry** | `commercial-entitlements-events` — version UUIDs resolved once at startup; consumers strip the header and validate against embedded schemas |
 | **Temporal** (optional) | `CatalogFanoutWorkflow` — fans out `Recompute` to all tenants on a changed plan; skipped when `TEMPORAL_HOST_PORT` is unset |

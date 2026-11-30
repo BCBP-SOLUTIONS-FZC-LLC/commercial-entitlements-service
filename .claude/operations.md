@@ -49,7 +49,7 @@ All metrics are Tier 3 service-specific (`commercial_entitlements_*`). Required 
 | `commercial_entitlements_addon_remove_total` | Counter | — | Addon packs removed by operator (ENT-O5 DELETE) |
 | `commercial_entitlements_addon_expire_total` | Counter | — | Addons swept by reconciler |
 | `commercial_entitlements_addon_expiry_deferrals_total` | Counter | — | Pack expiries deferred because UM-I2 settlement failed, or not attempted after three consecutive failures in the run (ENT-D8) |
-| `commercial_entitlements_addon_expiry_deferred_packs` | Gauge | — | Packs past `expires_at` still active awaiting settlement; set on each `addon-expiry` run that lists due packs, pushed via the Pushgateway (`PROMETHEUS_PUSHGATEWAY_URL`, empty in Helm today) |
+| `commercial_entitlements_addon_expiry_deferred_packs` | Gauge | — | Packs past `expires_at` still active awaiting settlement; set on each `addon-expiry` run that lists due packs, pushed via the Pushgateway (`PROMETHEUS_PUSHGATEWAY_URL`) |
 | `commercial_entitlements_addon_expiry_deferred_max_age_seconds` | Gauge | — | Age of the oldest deferral; alert `CommercialEntitlementsAddonExpiryDeferred` above Helm `addonExpiryDeferAlert` (6 h / 50 packs) |
 | `commercial_entitlements_drawdown_total` | Counter | `limit_key`, `shortfall` | Drawdown requests; `shortfall` ∈ `yes`\|`no` |
 | `commercial_entitlements_shortfall_raised_total` | Counter | `limit_key`, `status` | Shortfalls raised; `status` ∈ `auto_accepted`\|`pending_approval` |
@@ -71,7 +71,7 @@ All metrics are Tier 3 service-specific (`commercial_entitlements_*`). Required 
 
 ### Prometheus Pushgateway (reconciler)
 
-`cmd/reconciler/main.go` pushes metrics to `PROMETHEUS_PUSHGATEWAY_URL` after each CronJob run if the env var is set. Groups by `cronjob=<jobName>`.
+`cmd/reconciler/main.go` pushes metrics to `PROMETHEUS_PUSHGATEWAY_URL` after each CronJob run if the env var is set (Helm: the platform Pushgateway `http://pushgateway.observability.svc.cluster.local:9091`, all environments). Groups by `cronjob=<jobName>`. The push uses a context detached from the run's deadline; a failed push only logs a warning.
 
 ### SLOs
 

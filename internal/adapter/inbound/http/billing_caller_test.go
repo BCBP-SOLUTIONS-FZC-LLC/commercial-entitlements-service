@@ -177,3 +177,41 @@ func TestEffectiveSetToResponse_AddonBalance(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &got))
 	assert.NotContains(t, got.Limits["llm_token_quota_monthly"], "addon_balance", "omitted when 0")
 }
+
+// Contract with Usage & Metering (their LLD §8.4, §18.1.1): an ENT-I1 404 for
+// a tenant without a snapshot carries errorCode NOT_FOUND; a client bug (wrong
+// path or method) carries ROUTE_NOT_FOUND or METHOD_NOT_ALLOWED. They treat
+// only NOT_FOUND as "unknown tenant".
+func TestENTI1_ErrorCodesOnTheWire(t *testing.T) {
+	r := NewRouter(RouterConfig{
+		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
+		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{getEffErr: domain.NewError(domain.ErrSnapshotNotFound, "no entitlement snapshot for tenant")}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
+		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
+		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
+		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
+		PlansHandler:       NewPlansHandler(&fakeCatalogSvc{}),
+		Postgres:           &fakePinger{}, Cache: &fakePinger{}, Outbox: &fakePinger{},
+	})
+	tenant := uuid.NewString()
+	for _, tc := range []struct {
+		method, path string
+		status       int
+		code         string
+	}{
+		{http.MethodGet, "/api/v1/internal/tenants/" + tenant + "/entitlements", http.StatusNotFound, "NOT_FOUND"},
+		{http.MethodGet, "/api/v1/internal/tenants/" + tenant + "/entitlementz", http.StatusNotFound, "ROUTE_NOT_FOUND"},
+		{http.MethodPost, "/api/v1/internal/tenants/" + tenant + "/entitlements", http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set(headerServiceToken, "t")
+		w := httptest.NewRecorder()
+		r.Handler().ServeHTTP(w, req)
+		require.Equal(t, tc.status, w.Code, tc.path)
+		var p struct {
+			ErrorCode string `json:"errorCode"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p))
+		assert.Equal(t, tc.code, p.ErrorCode, "%s %s", tc.method, tc.path)
+	}
+}

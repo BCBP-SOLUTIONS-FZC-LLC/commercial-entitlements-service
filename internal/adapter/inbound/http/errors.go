@@ -28,7 +28,33 @@ func HandleError(c *gin.Context, err error) {
 		gincommon.AbortWithProblem(c, prob)
 		return
 	}
+	// A bare domain sentinel wrapped with fmt.Errorf (e.g. a repository's
+	// ErrOptimisticLockConflict wrapped by the service) maps like the
+	// DomainError it stands for, not to 500.
+	for _, sentinel := range mappedSentinels {
+		if errors.Is(err, sentinel) {
+			gincommon.AbortWithProblem(c, domainErrorToProblem(domain.NewError(sentinel, sentinel.Error())))
+			return
+		}
+	}
 	gincommon.AbortWithProblem(c, problem.NewInternalError(err))
+}
+
+// mappedSentinels are the domain sentinels statusForCode maps to a non-500
+// status, for errors that reach HandleError without a DomainError wrapper.
+var mappedSentinels = []error{
+	domain.ErrTenantNotFound, domain.ErrOverrideNotFound, domain.ErrAddonNotFound,
+	domain.ErrPlanNotFound, domain.ErrSnapshotNotFound, domain.ErrTrialAssignmentNotFound,
+	domain.ErrTrialOverrideNotFound, domain.ErrShortfallNotFound,
+	domain.ErrForbidden, domain.ErrOperatorRoleRequired,
+	domain.ErrInvalidLimitKey, domain.ErrInvalidValue, domain.ErrReasonRequired,
+	domain.ErrExpiresAtInPast, domain.ErrTrialEndsAtInPast, domain.ErrInvalidProfile,
+	domain.ErrInvalidAction, domain.ErrTokensRequired, domain.ErrInvalidPeriodStart,
+	domain.ErrDispositionRefRequired, domain.ErrRPSCannotBeUnlimited,
+	domain.ErrShortfallAlreadyResolved, domain.ErrTrialAlreadyActive, domain.ErrPackPartiallyUsed,
+	domain.ErrDrawdownAlreadyRecorded, domain.ErrOptimisticLockConflict, domain.ErrConcurrentUpdate,
+	domain.ErrRequestTimeout, domain.ErrDBUnavailable, domain.ErrDependencyUnavailable,
+	domain.ErrUpstreamUnavailable, domain.ErrCatalogUnavailable,
 }
 
 // domainErrorToProblem converts a DomainError to a *problem.Error.

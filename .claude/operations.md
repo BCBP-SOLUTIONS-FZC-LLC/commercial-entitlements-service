@@ -96,7 +96,7 @@ Dispatched by `cmd/reconciler --job=<name>` as Kubernetes CronJobs (`deploy/helm
 | `outbox-prune` | `commercial-entitlements-outbox-prune` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` (default 8 days) | Postgres (sysPool) |
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` (default 8 days) | Postgres (sysPool) |
 | `catalog-refresh` | `commercial-entitlements-catalog-refresh` | (All Job pods are labelled `app.kubernetes.io/name: commercial-entitlements-reconciler`; Catalog and Org & Membership must admit it in their NetworkPolicy.) Hourly (`15 * * * *`): fetch the catalog; for each plan whose definition changed since last applied (`plan_catalog_cache`), recompute every tenant on it, then mark it applied (option A, ENT-RISK-4; no Temporal) | Catalog (`IAM_CATALOG_BASE_URL`), Org & Membership (`IAM_ORG_BASE_URL`), Postgres (BYPASSRLS), Valkey |
-| `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{prev_period}` at billing period rollover (ENT-D13), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) | Valkey (`VALKEY_URL`), Postgres (BYPASSRLS reconciler pool) |
+| `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{M−2}` at billing period rollover (ENT-D13; M−1 kept for Usage & Metering, UM-OQ-6), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) | Valkey (`VALKEY_URL`), Postgres (BYPASSRLS reconciler pool) |
 
 All reconciler jobs use the **system pool** (`SYSTEM_DATABASE_URL`, `BYPASSRLS`) for cross-tenant sweeps. `SYSTEM_DATABASE_URL` is required in non-dev environments.
 
@@ -144,6 +144,7 @@ See `.env-example` for the full list. Key env vars:
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | SNS topic for produced events |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to the internal group and confined to GET ENT-I1 (B-2). Unset disables principal admission |
+| `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to the internal group, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | — | Tenant lifecycle queue |
 | `SQS_CATALOG_ENTITLEMENTS_QUEUE_URL` | — | Catalog changes queue |
 | `SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL` | — | Membership changes queue |

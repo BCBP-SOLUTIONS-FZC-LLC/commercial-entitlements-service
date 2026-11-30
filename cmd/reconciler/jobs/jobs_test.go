@@ -362,6 +362,20 @@ func TestQuotaReset_DeletesUsageCounters(t *testing.T) {
 	assert.Equal(t, 2, res.Succeeded)
 }
 
+// UM-OQ-6: the job clears month M−2, so last month's counters stay readable
+// for Usage & Metering's final sample and late re-closes.
+func TestClearedPeriod_IsMonthMinusTwo(t *testing.T) {
+	for now, want := range map[time.Time]string{
+		time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC):  "2026-10",
+		time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC):   "2026-11",
+		time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC):   "2026-12",
+		time.Date(2026, 3, 31, 23, 0, 0, 0, time.UTC): "2026-01",
+		time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC): "2026-03",
+	} {
+		assert.Equal(t, want, clearedPeriod(now), now.String())
+	}
+}
+
 func TestQuotaReset_DeleteError_Counted(t *testing.T) {
 	jctx := newJobContext()
 	cache := &stubCache{deleteErr: errJobStorage}

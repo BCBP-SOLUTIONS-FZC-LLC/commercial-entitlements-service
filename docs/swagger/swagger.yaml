@@ -376,6 +376,16 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "401":
+          description: No x-service-token and no admitted mTLS principal
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Caller is not commercial-usage-metering (UM-OQ-3)
+          schema:
+            additionalProperties: true
+            type: object
       summary: Record a quota drawdown (internal)
       tags:
       - internal

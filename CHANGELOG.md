@@ -6,6 +6,17 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Added — settle add-on packs before expiry (ENT-D8, UM-OQ-5)
+
+- **A pack expiring mid-month lost the tokens used from it since the last settlement.** The `addon-expiry` job expired a due pack and zeroed it without asking Usage & Metering to settle first. It now runs `AddonService.ExpireDueAddons`, oldest pack first:
+  - With **`FEATURE_ADDON_EXPIRY_SETTLEMENT=true`** (default `false`), each pack is settled through Usage & Metering **UM-I2** (`POST /api/v1/internal/tenants/:id/usage/addon-settlements`, `Idempotency-Key: settle:<addon_id>:<expires_at>`), new adapter `usagemetering`, `USAGE_METERING_BASE_URL`, `USAGE_METERING_TIMEOUT` (30 s). `200` or `404 TENANT_NOT_METERED` → expire; anything else → **defer**: the pack stays active with its tokens and the next run retries.
+  - After a settlement the pack is **re-read** before it is expired, because UM-I2's ENT-I3 drawdown changed it.
+  - **Migration 000009:** `quota_addons.expiry_deferred_since`, `expiry_attempts` (cleared on expiry).
+  - Metrics `commercial_entitlements_addon_expiry_deferrals_total`, `…_addon_expiry_deferred_packs`, `…_addon_expiry_deferred_max_age_seconds`; alert **`CommercialEntitlementsAddonExpiryDeferred`** (Helm `addonExpiryDeferAlert`: 6 h, 50 packs). The gauges come from the reconciler through the Pushgateway, so the alert needs `PROMETHEUS_PUSHGATEWAY_URL` (empty in every Helm values file today).
+  - After three consecutive UM-I2 failures the rest of the run's packs are deferred without calling Usage & Metering; deferral writes and gauges are not cut off by the run's deadline; a version conflict after settlement re-reads and retries. `cmd/worker` (Temporal `ExpiryFanoutWorkflow`) wires the settler under the same flag.
+- **The reconciler's `addon-expiry` wrote no audit entry.** It now uses the add-on service with the AL-5 audit outbox wired, so `billing.token_addon.expired` is written there too, carrying `tokens_settled` and the deferral history. Audit Log has no `billing.token_addon.expiry_deferred` type yet (AL-5 answers `422`), so the first deferral is logged, not audited.
+- Keep the flag off until Usage & Metering serves UM-I2 and its NetworkPolicy admits the reconciler pods. LLD rev 1.33 (§8.8).
+
 ### Fixed — Usage & Metering hand-off UM-OQ-6 and UM-OQ-3
 
 - **`quota-reset` deleted last month's usage counters before Usage & Metering read them (UM-OQ-6).** The job runs at 00:00 UTC on the 1st and cleared month M−1; Usage & Metering takes its final API sample at 00:00:05 and re-reads for late re-closes. It now clears month **M−2** (`clearedPeriod`). Counters are month-keyed, so keeping M−1 does not change enforcement. Retention of ≥ 7 days is the Rate Limit Service's (it writes the keys); the LLD's "end of period + 60 s" TTL was not something this service sets and is corrected.

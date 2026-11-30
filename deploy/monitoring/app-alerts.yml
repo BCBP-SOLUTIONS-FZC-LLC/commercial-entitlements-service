@@ -217,6 +217,23 @@ groups:
   # ── Reconciler jobs ──────────────────────────────────────────────────────────
   - name: commercial_entitlements_reconciler
     rules:
+      - alert: CommercialEntitlementsAddonExpiryDeferred
+        expr: |
+          max by (domain, service, environment) (commercial_entitlements_addon_expiry_deferred_max_age_seconds) > 6 * 3600
+            or
+          max by (domain, service, environment) (commercial_entitlements_addon_expiry_deferred_packs) > 50
+        for: 0m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Add-on pack expiry deferred too long or for too many packs (ENT-D8)"
+          description: >
+            Due add-on packs stay active because Usage & Metering could not settle
+            them (UM-I2) before expiry (ENT-D8); tenants keep their tokens until it
+            succeeds. Thresholds match Helm addonExpiryDeferAlert (6 h, 50 packs).
+            Check the addon-expiry job logs for the UM-I2 error.
+
       - alert: CommercialEntitlementsReconcilerJobFailed
         expr: |
           kube_job_status_failed{

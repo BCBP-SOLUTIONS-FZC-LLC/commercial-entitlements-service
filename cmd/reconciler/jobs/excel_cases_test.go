@@ -64,53 +64,9 @@ func TestOverrideExpiry_PartialFailure_ContinueLoop(t *testing.T) {
 	assert.Equal(t, 0, res.Succeeded)
 }
 
-// ── RJ-05 to RJ-07: AddonExpiry ──────────────────────────────────────────
-
-func TestAddonExpiry_ExpiredPacksMarkedExpired(t *testing.T) {
-	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Addons = &stubAddonRepo{
-		expired: []domain.QuotaAddon{
-			{
-				ID: uuid.New(), TenantID: uuid.New(),
-				LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-				Status:   domain.AddonStatusActive, RemainingTokens: 500,
-				RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
-			},
-		},
-	}
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, res.Attempted)
-	assert.Equal(t, 1, res.Succeeded)
-	assert.Equal(t, 0, res.Failed)
-}
-
-func TestAddonExpiry_NoExpiredAddons_Noop(t *testing.T) {
-	jctx := newJobContext()
-	jctx.Addons = &stubAddonRepo{expired: []domain.QuotaAddon{}}
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 0, res.Attempted)
-	assert.Equal(t, 0, res.Succeeded)
-}
-
-func TestAddonExpiry_PartialFailure_ContinueLoop(t *testing.T) {
-	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Addons = &stubAddonRepo{
-		expired: []domain.QuotaAddon{
-			{ID: uuid.New(), TenantID: uuid.New(), Status: domain.AddonStatusActive, RecordVersion: 1, CreatedAt: now, UpdatedAt: now},
-			{ID: uuid.New(), TenantID: uuid.New(), Status: domain.AddonStatusActive, RecordVersion: 1, CreatedAt: now, UpdatedAt: now},
-		},
-		updateErr: errJobStorage,
-	}
-	res, err := AddonExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 2, res.Attempted)
-	assert.Equal(t, 2, res.Failed)
-	assert.Equal(t, 0, res.Succeeded)
-}
+// RJ-05 to RJ-07 (AddonExpiry) moved to the service with ENT-D8: see
+// test/unit/addon_expiry_settlement_test.go; the job only maps the result
+// (jobs_test.go TestAddonExpiry_*).
 
 // ── RJ-08 to RJ-10: QuotaReset ───────────────────────────────────────────
 

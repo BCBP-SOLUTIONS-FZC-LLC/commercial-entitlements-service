@@ -49,6 +49,13 @@ type AddonRepository interface {
 	ListExpired(ctx context.Context, before time.Time) ([]domain.QuotaAddon, error)
 	ListActiveByTenantAndKey(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddon, error)
 	SumRemainingByTenantAndKey(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) (int64, error)
+	// RecordExpiryDeferral records a failed pre-expiry settlement of a due,
+	// active pack (ENT-D8). first is true on the pack's first deferral.
+	// ErrAddonNotFound when the pack is no longer active.
+	RecordExpiryDeferral(ctx context.Context, id, tenantID uuid.UUID, at time.Time) (first bool, attempts int, err error)
+	// DeferredExpiryStats counts active packs whose expiry is deferred and
+	// returns the oldest deferral start (nil when none), for the ENT-D8 gauges.
+	DeferredExpiryStats(ctx context.Context) (packs int, oldest *time.Time, err error)
 }
 
 // RefundRepository is the append-only ledger of applied Billing add-on
@@ -124,6 +131,16 @@ type CatalogCacheRepository interface {
 }
 
 // ── Outbound client interfaces ─────────────────────────────────────────────
+
+// AddonSettler asks Usage & Metering to settle a pack's unsettled add-on
+// consumption before the pack is expired (UM-I2, ENT-D8). Usage & Metering
+// records the settlement through ENT-I3 and answers only after it is recorded.
+// A nil error means the pack may be expired: either tokens were settled, or
+// there was nothing to settle (including a tenant Usage & Metering does not
+// meter yet). Any error means the expiry must be deferred and retried.
+type AddonSettler interface {
+	SettleBeforeExpiry(ctx context.Context, tenantID, addonID uuid.UUID, expiresAt time.Time) (tokensSettled int64, err error)
+}
 
 // IAMClient fetches plan and subscription data from the IAM services.
 // FetchPlan and FetchAllPlans target iam-catalog-admin (IAM_CATALOG_BASE_URL).

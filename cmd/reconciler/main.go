@@ -9,21 +9,25 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/cmd/reconciler/jobs"
 	consumeradapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/inbound/consumer"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/inbound/sqspipeline"
+	auditrecorderadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/auditrecorder"
 	eventbusadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/eventbus"
 	iamclientadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/iamclient"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/metrics"
 	pgadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/postgres"
+	usagemeteringadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/usagemetering"
 	valkeyadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/valkey"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit/pkg/auditoutbox"
 	eventcfg "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/config"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/outbox"
@@ -134,6 +138,9 @@ func run() int {
 	// recompute); at scale 1000 packs × 10 s/IAM = 167 min worst-case, so
 	// operators should tune RECONCILER_TIMEOUT for their fleet size.
 	// 5 min was too low for mid-sized deployments (LLD gap, reconciler timeout audit).
+	// With FEATURE_ADDON_EXPIRY_SETTLEMENT each pack also makes one sequential
+	// UM-I2 call (up to USAGE_METERING_TIMEOUT, 30 s); after three consecutive
+	// failures the rest of the run is deferred without calling (ENT-D8).
 	timeout := 15 * time.Minute
 	if s := os.Getenv("RECONCILER_TIMEOUT"); s != "" {
 		if d, err := time.ParseDuration(s); err == nil && d > 0 {
@@ -250,6 +257,30 @@ func run() int {
 			metrics.ObserveRecomputeDuration(cause, outcome, d)
 		})
 
+	// addon-expiry (ENT-D8, UM-OQ-5): the add-on service expires due packs,
+	// settling each through Usage & Metering (UM-I2) first when
+	// FEATURE_ADDON_EXPIRY_SETTLEMENT is on. Its billing.token_addon.expired
+	// entries are enqueued to pending_audit_entries and delivered by the
+	// server's audit runner.
+	var addonExpirer jobs.AddonExpirer
+	if jobName == "addon-expiry" {
+		if !wireAuditRecorder(ctx, pool, txRunner, log, rawLog) {
+			log.Warn("addon-expiry: audit recorder not wired; expiries run without AL-5 entries")
+		}
+		addonSvc := service.NewAddonService(addonRepo, pgadapter.NewDrawdownRepository(pool), shortfallRepo,
+			effectSvc, txRunner).WithLogger(rawLog)
+		if envBool("FEATURE_ADDON_EXPIRY_SETTLEMENT", false) {
+			baseURL := os.Getenv("USAGE_METERING_BASE_URL")
+			if baseURL == "" {
+				log.Error("FEATURE_ADDON_EXPIRY_SETTLEMENT is true but USAGE_METERING_BASE_URL is empty")
+				return 1
+			}
+			addonSvc.WithSettler(usagemeteringadapter.New(baseURL, envDuration("USAGE_METERING_TIMEOUT", usagemeteringadapter.DefaultTimeout)))
+			log.Info("addon-expiry: settling packs through Usage & Metering before expiry (ENT-D8)", "base_url", baseURL)
+		}
+		addonExpirer = addonSvc
+	}
+
 	jctx := &jobs.Context{
 		TxRunner:               txRunner,
 		Overrides:              overrideRepo,
@@ -261,6 +292,7 @@ func run() int {
 		Snapshots:              snapshotRepo,
 		Ceiling:                ceilingSrc,
 		EffectSvc:              effectSvc,
+		AddonExpirer:           addonExpirer,
 		Plans:                  iamClient,
 		PlanRefresh:            catalogSvc,
 		AppliedPlans:           catalogCacheRepo,
@@ -318,6 +350,38 @@ func envDuration(key string, def time.Duration) time.Duration {
 	if v := os.Getenv(key); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
+		}
+	}
+	return def
+}
+
+// wireAuditRecorder attaches the AL-5 audit outbox enqueuer to txRunner, as
+// the server does. Returns false, leaving txRunner unchanged, when the audit
+// configuration or enqueue access is missing, so a misconfigured audit outbox
+// cannot stop the job.
+func wireAuditRecorder(ctx context.Context, pool *pgcommon.Pool, txRunner *pgadapter.TxRunner, log port.SlogStyleLogger, rawLog port.Logger) bool {
+	auditCfg, err := auditrecorderadapter.LoadConfig()
+	if err != nil {
+		log.Warn("audit config", "error", err.Error())
+		return false
+	}
+	if err := auditoutbox.CheckEnqueueAccess(ctx, pool); err != nil {
+		log.Warn("audit enqueue access check", "error", err.Error())
+		return false
+	}
+	enq, err := auditoutbox.NewEnqueuer(auditCfg.EnqueueConfig(rawLog))
+	if err != nil {
+		log.Warn("audit enqueuer", "error", err.Error())
+		return false
+	}
+	txRunner.WithAuditRecorder(auditrecorderadapter.New(enq))
+	return true
+}
+
+func envBool(key string, def bool) bool {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b
 		}
 	}
 	return def

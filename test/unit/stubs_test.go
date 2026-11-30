@@ -268,6 +268,8 @@ type fakeAddonRepo struct {
 	listExpiredErr error
 	expiredList    []domain.QuotaAddon
 	sumFn          func(tenantID uuid.UUID, key domain.LimitKey) (int64, error)
+	deferErr       error
+	conflictOnce   bool // next Update returns ErrOptimisticLockConflict once
 }
 
 func newAddonRepo() *fakeAddonRepo {
@@ -288,6 +290,10 @@ func (r *fakeAddonRepo) Insert(_ context.Context, a *domain.QuotaAddon) error {
 func (r *fakeAddonRepo) Update(_ context.Context, a *domain.QuotaAddon) error {
 	if r.updateErr != nil {
 		return r.updateErr
+	}
+	if r.conflictOnce {
+		r.conflictOnce = false
+		return domain.ErrOptimisticLockConflict
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -349,6 +355,44 @@ func (r *fakeAddonRepo) ListExpired(_ context.Context, _ time.Time) ([]domain.Qu
 		return nil, r.listExpiredErr
 	}
 	return r.expiredList, nil
+}
+
+// RecordExpiryDeferral mirrors the Postgres UPDATE: only an active pack is
+// touched; attempts + 1; deferred_since set on the first deferral.
+func (r *fakeAddonRepo) RecordExpiryDeferral(_ context.Context, id, tenantID uuid.UUID, at time.Time) (bool, int, error) {
+	if r.deferErr != nil {
+		return false, 0, r.deferErr
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.addons[id]
+	if !ok || a.TenantID != tenantID || a.Status != domain.AddonStatusActive {
+		return false, 0, domain.ErrAddonNotFound
+	}
+	a.ExpiryAttempts++
+	if a.ExpiryDeferredSince == nil {
+		t := at
+		a.ExpiryDeferredSince = &t
+	}
+	a.RecordVersion++
+	return a.ExpiryAttempts == 1, a.ExpiryAttempts, nil
+}
+
+func (r *fakeAddonRepo) DeferredExpiryStats(_ context.Context) (int, *time.Time, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	var oldest *time.Time
+	for _, a := range r.addons {
+		if a.Status == domain.AddonStatusActive && a.ExpiryDeferredSince != nil {
+			n++
+			if oldest == nil || a.ExpiryDeferredSince.Before(*oldest) {
+				t := *a.ExpiryDeferredSince
+				oldest = &t
+			}
+		}
+	}
+	return n, oldest, nil
 }
 
 func (r *fakeAddonRepo) ListActiveByTenantAndKey(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddon, error) {

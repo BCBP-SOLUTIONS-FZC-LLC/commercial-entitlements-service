@@ -27,6 +27,7 @@ graph LR
         valkey_out["valkey"]
         eventbus_out["eventbus"]
         iamclient_out["iamclient"]
+        usagemetering_out["usagemetering"]
         metrics_out["metrics"]
         auditrecorder_out["auditrecorder"]
     end
@@ -48,6 +49,8 @@ graph LR
     reconciler_cmd --> postgres_out
     reconciler_cmd --> valkey_out
     reconciler_cmd --> metrics_out
+    reconciler_cmd --> usagemetering_out
+    reconciler_cmd --> auditrecorder_out
     reconciler_cmd --> service_core
 
     worker_cmd --> service_core
@@ -78,6 +81,7 @@ graph LR
     eventbus_out --> domain_core
     iamclient_out --> domain_core
     auditrecorder_out --> port_core
+    usagemetering_out --> port_core
 
     %% Forbidden (enforced by go-arch-lint):
     %% inbound must NOT import outbound

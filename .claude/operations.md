@@ -48,6 +48,9 @@ All metrics are Tier 3 service-specific (`commercial_entitlements_*`). Required 
 | `commercial_entitlements_addon_grant_total` | Counter | `limit_key` | Addon packs granted |
 | `commercial_entitlements_addon_remove_total` | Counter | — | Addon packs removed by operator (ENT-O5 DELETE) |
 | `commercial_entitlements_addon_expire_total` | Counter | — | Addons swept by reconciler |
+| `commercial_entitlements_addon_expiry_deferrals_total` | Counter | — | Pack expiries deferred because UM-I2 settlement failed, or not attempted after three consecutive failures in the run (ENT-D8) |
+| `commercial_entitlements_addon_expiry_deferred_packs` | Gauge | — | Packs past `expires_at` still active awaiting settlement; set on each `addon-expiry` run that lists due packs, pushed via the Pushgateway (`PROMETHEUS_PUSHGATEWAY_URL`, empty in Helm today) |
+| `commercial_entitlements_addon_expiry_deferred_max_age_seconds` | Gauge | — | Age of the oldest deferral; alert `CommercialEntitlementsAddonExpiryDeferred` above Helm `addonExpiryDeferAlert` (6 h / 50 packs) |
 | `commercial_entitlements_drawdown_total` | Counter | `limit_key`, `shortfall` | Drawdown requests; `shortfall` ∈ `yes`\|`no` |
 | `commercial_entitlements_shortfall_raised_total` | Counter | `limit_key`, `status` | Shortfalls raised; `status` ∈ `auto_accepted`\|`pending_approval` |
 | `commercial_entitlements_shortfall_resolve_total` | Counter | `disposition` | Shortfalls resolved by operators; `disposition` ∈ `approve`\|`reject` |
@@ -92,7 +95,7 @@ Dispatched by `cmd/reconciler --job=<name>` as Kubernetes CronJobs (`deploy/helm
 | Job name | CronJob | Purpose | Key dep |
 |----------|---------|---------|---------|
 | `override-expiry` | `commercial-entitlements-override-expiry` | Sweep `entitlement_overrides` where `expires_at <= now`, mark `deleted_at`, write override_history | Postgres (sysPool) |
-| `addon-expiry` | `commercial-entitlements-addon-expiry` | Sweep `quota_addons` where `status='active'` and `expires_at <= now`, mark `status='expired'` | Postgres (sysPool) |
+| `addon-expiry` | `commercial-entitlements-addon-expiry` | Expire `quota_addons` where `status='active'` and `expires_at <= now`, oldest first, mark `status='expired'`. With `FEATURE_ADDON_EXPIRY_SETTLEMENT`, Usage & Metering settles each pack first (UM-I2); on failure the pack stays active and the next run retries (ENT-D8) | Postgres (sysPool), Usage & Metering (`USAGE_METERING_BASE_URL`, when the flag is on), AL-5 audit outbox (`pending_audit_entries`) |
 | `outbox-prune` | `commercial-entitlements-outbox-prune` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` (default 8 days) | Postgres (sysPool) |
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` (default 8 days) | Postgres (sysPool) |
 | `catalog-refresh` | `commercial-entitlements-catalog-refresh` | (All Job pods are labelled `app.kubernetes.io/name: commercial-entitlements-reconciler`; Catalog and Org & Membership must admit it in their NetworkPolicy.) Hourly (`15 * * * *`): fetch the catalog; for each plan whose definition changed since last applied (`plan_catalog_cache`), recompute every tenant on it, then mark it applied (option A, ENT-RISK-4; no Temporal) | Catalog (`IAM_CATALOG_BASE_URL`), Org & Membership (`IAM_ORG_BASE_URL`), Postgres (BYPASSRLS), Valkey |
@@ -145,6 +148,9 @@ See `.env-example` for the full list. Key env vars:
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to the internal group and confined to GET ENT-I1 (B-2). Unset disables principal admission |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to the internal group, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
+| `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it; requires `USAGE_METERING_BASE_URL` |
+| `USAGE_METERING_BASE_URL` | — | Usage & Metering API base URL (UM-I2; reconciler only) |
+| `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | — | Tenant lifecycle queue |
 | `SQS_CATALOG_ENTITLEMENTS_QUEUE_URL` | — | Catalog changes queue |
 | `SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL` | — | Membership changes queue |

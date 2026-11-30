@@ -5,64 +5,14 @@ package jobs
 import (
 	"context"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 )
 
-// ── RJ-01 to RJ-04: OverrideExpiry ───────────────────────────────────────
-
-func TestOverrideExpiry_ExpiredOverridesSwept(t *testing.T) {
-	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Overrides = &stubOverrideRepo{
-		expired: []domain.Override{
-			{TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit, SetBy: uuid.New(), CreatedAt: now, UpdatedAt: now},
-		},
-	}
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, res.Attempted)
-	assert.Equal(t, 1, res.Succeeded)
-	assert.Equal(t, 0, res.Failed)
-}
-
-func TestOverrideExpiry_NoExpiredOverrides_Noop(t *testing.T) {
-	jctx := newJobContext()
-	jctx.Overrides = &stubOverrideRepo{expired: []domain.Override{}}
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 0, res.Attempted)
-	assert.Equal(t, 0, res.Succeeded)
-}
-
-func TestOverrideExpiry_ListExpiredDBError_ReturnsError(t *testing.T) {
-	jctx := newJobContext()
-	jctx.Overrides = &stubOverrideRepo{listErr: errJobStorage}
-	_, err := OverrideExpiry(context.Background(), jctx)
-	require.Error(t, err)
-}
-
-func TestOverrideExpiry_PartialFailure_ContinueLoop(t *testing.T) {
-	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Overrides = &stubOverrideRepo{
-		expired: []domain.Override{
-			{TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit, SetBy: uuid.New(), CreatedAt: now, UpdatedAt: now},
-			{TenantID: uuid.New(), LimitKey: domain.LimitKeyWorkflowTemplateLimit, SetBy: uuid.New(), CreatedAt: now, UpdatedAt: now},
-		},
-		deleteErr: errJobStorage,
-	}
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 2, res.Attempted)
-	assert.Equal(t, 2, res.Failed)
-	assert.Equal(t, 0, res.Succeeded)
-}
+// RJ-01 to RJ-04 (OverrideExpiry) moved to the service with the AL-5
+// override entries: see test/unit (ExpireDueOverrides); the job only maps the
+// result (jobs_test.go TestOverrideExpiry_*).
 
 // RJ-05 to RJ-07 (AddonExpiry) moved to the service with ENT-D8: see
 // test/unit/addon_expiry_settlement_test.go; the job only maps the result

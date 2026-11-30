@@ -262,13 +262,24 @@ func run() int {
 	// FEATURE_ADDON_EXPIRY_SETTLEMENT is on. Its billing.token_addon.expired
 	// entries are enqueued to pending_audit_entries and delivered by the
 	// server's audit runner.
+	// addon-expiry and override-expiry write AL-5 entries (expired packs and
+	// overrides); wire the audit outbox for them.
+	if jobName == "addon-expiry" || jobName == "override-expiry" {
+		if !wireAuditRecorder(ctx, pool, txRunner, log, rawLog) {
+			log.Warn(jobName + ": audit recorder not wired; expiries run without AL-5 entries")
+		}
+	}
+	var overrideExpirer jobs.OverrideExpirer
+	if jobName == "override-expiry" {
+		overrideExpirer = service.NewOverrideService(overrideRepo, effectSvc, txRunner).WithLogger(rawLog)
+	}
 	var addonExpirer jobs.AddonExpirer
 	if jobName == "addon-expiry" {
-		if !wireAuditRecorder(ctx, pool, txRunner, log, rawLog) {
-			log.Warn("addon-expiry: audit recorder not wired; expiries run without AL-5 entries")
-		}
 		addonSvc := service.NewAddonService(addonRepo, pgadapter.NewDrawdownRepository(pool), shortfallRepo,
 			effectSvc, txRunner).WithLogger(rawLog)
+		// AL-5 billing.token_addon.expiry_deferred: on only once iam-audit-log
+		// v0.6.0 (which adds the type) is deployed in the environment.
+		addonSvc.WithDeferralAudit(envBool("FEATURE_AUDIT_EXPIRY_DEFERRED", false))
 		if envBool("FEATURE_ADDON_EXPIRY_SETTLEMENT", false) {
 			baseURL := os.Getenv("USAGE_METERING_BASE_URL")
 			if baseURL == "" {
@@ -293,6 +304,7 @@ func run() int {
 		Ceiling:                ceilingSrc,
 		EffectSvc:              effectSvc,
 		AddonExpirer:           addonExpirer,
+		OverrideExpirer:        overrideExpirer,
 		Plans:                  iamClient,
 		PlanRefresh:            catalogSvc,
 		AppliedPlans:           catalogCacheRepo,

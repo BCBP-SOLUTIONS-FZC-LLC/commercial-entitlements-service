@@ -157,6 +157,15 @@ func (s *TrialService) SetTrialOverride(ctx context.Context, req port.SetTrialOv
 		if err := s.trials.UpsertOverride(txCtx, ov); err != nil {
 			return fmt.Errorf("upsert trial override: %w", err)
 		}
+		// Trial overrides are audited as overrides with scope "trial"
+		// (Audit Log D-32); their automatic deletion at conversion or purge
+		// is not (the conversion or purge is its own audited event).
+		recordAudit(txCtx, s.log, overrideAudit{
+			tenantID: req.TenantID, limitKey: req.LimitKey, scope: overrideScopeTrial,
+			action: domain.ActionSet, actor: port.OperatorActor(req.SetBy),
+			value: req.Value, reason: req.Reason, at: now,
+			version: now.Format(time.RFC3339Nano),
+		}.entry())
 		final = ov
 		return nil
 	})
@@ -177,8 +186,17 @@ func (s *TrialService) RemoveTrialOverride(ctx context.Context, req port.RemoveT
 		return err
 	}
 
+	now := time.Now().UTC()
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
-		return s.trials.DeleteOverride(txCtx, req.TenantID, req.LimitKey)
+		if err := s.trials.DeleteOverride(txCtx, req.TenantID, req.LimitKey); err != nil {
+			return err
+		}
+		recordAudit(txCtx, s.log, overrideAudit{
+			tenantID: req.TenantID, limitKey: req.LimitKey, scope: overrideScopeTrial,
+			action: domain.ActionRemoved, actor: port.OperatorActor(req.RemovedBy),
+			at: now, version: now.Format(time.RFC3339Nano),
+		}.entry())
+		return nil
 	})
 	if txErr != nil {
 		return txErr

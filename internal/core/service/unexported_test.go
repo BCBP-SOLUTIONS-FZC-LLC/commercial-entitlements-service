@@ -99,6 +99,9 @@ func TestLimitValEqual(t *testing.T) {
 	assert.False(t, limitValEqual(domain.LimitValue{Value: &v100}, domain.LimitValue{}))             // bounded vs unlimited
 	assert.True(t, limitValEqual(domain.LimitValue{Value: &v100}, domain.LimitValue{Value: &v100}))  // same value
 	assert.False(t, limitValEqual(domain.LimitValue{Value: &v100}, domain.LimitValue{Value: &v200})) // different value
+	// EN-4: same total, different add-on balance → not equal (not a no-op).
+	assert.False(t, limitValEqual(domain.LimitValue{Value: &v100, AddonBalance: 10}, domain.LimitValue{Value: &v100}))
+	assert.True(t, limitValEqual(domain.LimitValue{Value: &v100, AddonBalance: 10}, domain.LimitValue{Value: &v100, AddonBalance: 10}))
 }
 
 // ── effectiveSetUnchanged ─────────────────────────────────────────────────

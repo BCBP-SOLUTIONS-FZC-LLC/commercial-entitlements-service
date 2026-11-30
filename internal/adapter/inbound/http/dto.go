@@ -36,12 +36,20 @@ type AddonResourceEligibilityResponse struct {
 
 type LimitValueResponse struct {
 	Value *int64 `json:"value"` // null means unlimited
+	// AddonBalance is the remaining add-on balance included in Value (EN-4,
+	// agreed with Usage & Metering as UM-5). Only on llm_token_quota_monthly;
+	// omitted when 0 and when Value is null.
+	AddonBalance int64 `json:"addon_balance,omitempty" example:"1000000"`
 }
 
 func effectiveSetToResponse(es *domain.EffectiveSet) EffectiveSetResponse {
 	limits := make(map[string]LimitValueResponse, len(es.Limits))
 	for k, v := range es.Limits {
-		limits[string(k)] = LimitValueResponse{Value: v.Value}
+		lv := LimitValueResponse{Value: v.Value}
+		if v.Value != nil {
+			lv.AddonBalance = v.AddonBalance
+		}
+		limits[string(k)] = lv
 	}
 	return EffectiveSetResponse{
 		TenantID:         es.TenantID,

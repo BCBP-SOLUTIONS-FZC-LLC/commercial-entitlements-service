@@ -1209,6 +1209,11 @@ const docTemplate = `{
         "http.LimitValueResponse": {
             "type": "object",
             "properties": {
+                "addon_balance": {
+                    "description": "AddonBalance is the remaining add-on balance included in Value (EN-4,\nagreed with Usage \u0026 Metering as UM-5). Only on llm_token_quota_monthly;\nomitted when 0 and when Value is null.",
+                    "type": "integer",
+                    "example": 1000000
+                },
                 "value": {
                     "description": "null means unlimited",
                     "type": "integer"

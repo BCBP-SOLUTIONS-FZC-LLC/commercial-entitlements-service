@@ -236,7 +236,13 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 			}
 			if current.Value != nil {
 				newVal := *current.Value + addonBalance
-				limits[key] = domain.LimitValue{Value: &newVal}
+				lv := domain.LimitValue{Value: &newVal}
+				// EN-4: ENT-I1 reports the token balance separately so Usage &
+				// Metering can split base from add-on (only this key, UM-5).
+				if key == domain.LimitKeyLLMTokenQuotaMonthly {
+					lv.AddonBalance = addonBalance
+				}
+				limits[key] = lv
 			}
 		}
 	}
@@ -387,6 +393,11 @@ func computeChangedKeys(newLimits map[domain.LimitKey]domain.LimitValue, prev *d
 
 func limitValEqual(a, b domain.LimitValue) bool {
 	if a.IsUnlimited() != b.IsUnlimited() {
+		return false
+	}
+	// EN-4: a different add-on balance is a different ENT-I1 answer even when
+	// the total is unchanged (e.g. an override moved by the same amount).
+	if a.AddonBalance != b.AddonBalance {
 		return false
 	}
 	if a.IsUnlimited() {

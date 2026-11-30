@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.32 |
+| Version | 1.34 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.34 | 2026-11-30 | **EN-4 / UM-5: `addon_balance` on ENT-I1.** Numbered after 1.33 (PR #19, ENT-D8). `limits.llm_token_quota_monthly.addon_balance`: the remaining balance of the tenant's `active` packs, already included in `value`, integer ≥ 0, omitted when 0, absent when `value` is `null` and on every other key (shape agreed with Usage & Metering, its LLD §18.1.1). Computed in recompute step 5 (`domain.LimitValue.AddonBalance`) and stored in the snapshot's `limits` JSONB, so it is read with the same `version` as `value`; `limitValEqual` compares it, so a balance change is never a no-op (ENT-INV-6). Also on ENT-T1 (same DTO). Additive: no `TenantEntitlementsChanged` or AsyncAPI change (the event carries no limits). Snapshots written before 1.34 read as 0 until their next recompute; the service has not been deployed, so none exist. Unblocks Usage & Metering's `FEATURE_ADDON_DRAWDOWN` (§4.6, §5.4) |
 | 1.32 | 2026-11-30 | **UM-OQ-6 and UM-OQ-3 (Usage & Metering hand-off).** Follows 1.31 (ENT-D13a–e). (1) **UM-OQ-6:** `quota-reset` clears usage counters of month **M−2**, not M−1, so last month's `quota:usage:*:{YYYY-MM}` keys stay readable for Usage & Metering's final sample (00:00:05 UTC on the 1st, while the job runs at 00:00) and late re-closes. Entitlements sets no TTL on these keys; the "end of period + 60 s" in §6.1/§6.3 was wrong, as was the rollover `SET key 0 EX ttl` reset (no caller), and both are corrected. ENT-I3 routing uses the raw path (`UseRawPath`) so an encoded slash cannot slip past the DENY suffix match. The Rate Limit Service writes the counters and owns their TTL (Usage & Metering asks for ≥ 7 days). (2) **UM-OQ-3:** ENT-I3 is admitted only for principal `cluster.local/ns/commercial/sa/commercial-usage-metering` where Istio is enforced: a DENY `AuthorizationPolicy` (`*-ent-i3-caller`) refuses `POST */entitlements/drawdown` from any other principal, and the app's `drawdownCallerRequired` (`USAGE_METERING_CALLER_PRINCIPAL`) answers `403` to any other caller even with `x-service-token`. `internalServiceRequired` also admits that principal, so Usage & Metering no longer needs `x-service-token`. New Helm values `usageMeteringCaller`; §1, §10.1, §10.2, §12, §13 updated. The ENT-I3 path in §5 is still the LLD's, not the code's (UM-OQ-2, separate change) |
 | 1.30 | 2026-11-30 | **UM-OQ-1 closed: ENT-D13 is the authoritative token-limit model** (Commercial TL + AI team, 30 Nov 2026; Commercial HLD v0.73; Usage & Metering LLD 0.2). Entitlements is the **sole writer** of the Gateway token ceiling `quota:tenant:{id}:llm_token_quota_monthly`. The Rate Limit Service is the sole writer of the consumption counter (`INCR`) and enforces `usage ≤ ceiling`. Usage & Metering only reads the ceiling back and alerts on mismatch, and never writes it. HLD CD-58 configuration rewrite no longer covers the token limit. The ceiling is no longer advisory, so new requirements follow, **required, not yet built**: **ENT-D13a**, ceiling = `V + S` (§6.1); **ENT-D13b**, rewrite triggers and rollover reset; **ENT-D13c**, explicit unlimited sentinel instead of `DEL`; **ENT-D13d**, ceiling write retried and measured, not best-effort; **ENT-D13e**, conversion counter reset owned here, gated on Product E-7 / P-6. **ENT-RISK-1** re-rated: a missing ceiling is now **fail-closed** at the Rate Limit Service (`ENTITLEMENT_UNAVAILABLE`), so a lost key refuses tenants instead of over-serving them. Changed: §2.1, §2.2, §3.4 (new ENT-INV-8), §6.1, §6.3, §7.1, §9.5, §11.2, §11.3, §14.1, §16.1 (new Commercial + AI team group: UM-OQ-14, UM-OQ-15, UM-OQ-16), §16.2 (ENT-D13 row), §16.4 |
 | 1.31 | 2026-11-30 | **ENT-D13a–e built.** Ceiling = `V + Sc` (`DrawdownRepository.SumCoveredInWindow`; the write is skipped if `Sc` cannot be read); `quota-reset` SETs every ceiling with the new month's `Sc`; unlimited written as `unlimited` (`domain.QuotaCeilingUnlimited`), `DEL` only in `ForgetTenant`; writes retried 3× in the Valkey adapter (25 ms / 50 ms) and counted in `commercial_entitlements_quota_ceiling_writes_total`; alert renamed to the repo convention `CommercialEntitlementsQuotaCeilingWriteFailing`. ENT-D13e behind `FEATURE_CONVERSION_RESET` (default `false`): `TenantConverted` records the reset at the envelope time in `quota_counter_resets` (**migration 000008**), deletes the month's token counter and rewrites the ceiling; `Sc` then counts drawdowns with `period_start ≥ reset_at` (`domain.CeilingSegment`). Corrected: Usage & Metering's expected ceiling uses covered tokens too (its LLD 0.2 `Sc`), so a shortfall is not a mismatch. Changed: §6.1, §6.3, §11.2, §11.3, §13.1, §16.1, §16.4 |
@@ -1148,7 +1149,7 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 }
 ```
 
-> **As built (rev 1.22):** the API and the snapshot emit only `{"value": …}` per limit. `source`, `expires_at` and `addon_balance` described below are design intent and are **not** on the wire; `value` for `llm_token_quota_monthly` already includes the add-on balance. The fifth key is `tender_limit` (not `concurrent_tender_limit`). Callers must not depend on the extra fields.
+> **As built (rev 1.22; `addon_balance` rev 1.34):** the API and the snapshot emit `{"value": …}` per limit, plus `addon_balance` on `llm_token_quota_monthly` when the tenant has active add-on balance (EN-4). `source` and `expires_at` described below are design intent and are **not** on the wire; `value` for `llm_token_quota_monthly` already includes the add-on balance, which `addon_balance` reports separately (omitted when 0, absent when `value` is `null`). The fifth key is `tender_limit` (not `concurrent_tender_limit`). Callers must not depend on the extra fields.
 
 `value: null` means **unlimited** for all keys except `api_rate_limit_rps` (which is never null). `source` has three values:
 
@@ -1277,19 +1278,19 @@ Reachable mesh-internally only. `x-tenant-roles` must contain `platform_operator
 | `addon_eligibility` | `object` | Yes (may be empty `{}`) | Per Billing resource eligibility for token add-on purchases (BL-OQ-3 / E-4). Keys are Billing resource names (`llm_tokens`, `api_requests`). Each value is `{eligible: bool, reason: string | null}`; `reason` is `null` when eligible; values: `trial` (`api_requests` only: during a trial only token add-ons may be bought, HLD v0.69 P-5), `not_active` (state neither `active` nor `trial`; an expired trial is `suspended`, P-5f), `unlimited_quota` (effective quota is unlimited — add-ons make no sense; also for a trial whose token entitlement is unlimited, P-5d). `llm_tokens` is eligible during a trial (E-10); Billing enforces the trial cap, owner-only and USD rules (P-5b, P-5c, P-5e). Billing reads this field via ENT-I1 before allowing an add-on purchase |
 | `computed_at` | `string` (RFC 3339) | Yes | Timestamp at which the effective set was last computed |
 
-**Add-on balance note.** For `llm_token_quota_monthly`, `value` already includes the active add-on balance; `addon_balance` and `source` are not emitted (see §4.6 as-built note).
+**Add-on balance note (EN-4, rev 1.34).** For `llm_token_quota_monthly`, `value` already includes the active add-on balance, and `addon_balance` reports that part: the sum of `remaining_tokens` of the tenant's `active` packs, integer ≥ 0, omitted when 0, absent when `value` is `null`. Never on any other key. Usage & Metering computes the plan base as `value − addon_balance`. `source` is not emitted (see §4.6 as-built note).
 
 **`limits` object — all five keys always present:**
 
 | Limit key | Type | Null means | Never null when |
 |---|---|---|---|
-| `llm_token_quota_monthly` | `{value: integer\|null}` | Unlimited | — |
+| `llm_token_quota_monthly` | `{value: integer\|null, addon_balance?: integer}` | Unlimited | — |
 | `api_request_budget_monthly` | `{value: integer\|null}` | Unlimited | — |
 | `api_rate_limit_rps` | `{value: integer}` | — | Always — never null (CD-2, CD-16) |
 | `workflow_template_limit` | `{value: integer\|null}` | Unlimited | — |
 | `tender_limit` | `{value: integer\|null}` | Unlimited | — |
 
-Each limit entry has only `value`: the effective integer value (for `llm_token_quota_monthly`, including the active add-on balance), or `null` for unlimited. The `source` / `expires_at` fields described in §4.6 are not emitted (`dto.go`).
+Each limit entry has `value`: the effective integer value (for `llm_token_quota_monthly`, including the active add-on balance), or `null` for unlimited; `llm_token_quota_monthly` also has `addon_balance` when it is non-zero (EN-4). The `source` / `expires_at` fields described in §4.6 are not emitted (`dto.go`).
 
 Top-level fields: `tenant_id`, `version`, `plan_code`, `state`, `feature_flags`, `model_tier`, `limits`, `trial_profile` (omitted when null), `cause`, `computed_at`, `addon_eligibility`. `addon_eligibility` maps `llm_tokens` and `api_requests` to `{eligible: bool, reason: null | "trial" | "not_active" | "unlimited_quota"}`; Billing reads `addon_eligibility.llm_tokens` (BL-OQ-3).
 
@@ -1306,7 +1307,7 @@ Top-level fields: `tenant_id`, `version`, `plan_code`, `state`, `feature_flags`,
   "feature_flags": ["sso_enabled", "llm_enabled"],
   "model_tier":   "standard",
   "limits": {
-    "llm_token_quota_monthly":    {"value": 5000000},
+    "llm_token_quota_monthly":    {"value": 5000000, "addon_balance": 1000000},
     "api_request_budget_monthly": {"value": 2500000},
     "api_rate_limit_rps":         {"value": 50},
     "workflow_template_limit":    {"value": 80},

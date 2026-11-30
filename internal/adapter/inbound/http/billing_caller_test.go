@@ -1,6 +1,7 @@
 package http
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // B-2 (F-1, F-2, BL-OQ-28): Billing calls ENT-I1 with its mesh identity and
@@ -147,4 +149,31 @@ func TestAddonToResponse_RefundedConsumedRemovable(t *testing.T) {
 	assert.Equal(t, "refunded", rr.Status)
 	assert.Equal(t, int64(0), rr.ConsumedTokens)
 	assert.False(t, rr.Removable)
+}
+
+// EN-4 / UM-5: ENT-I1 reports limits.llm_token_quota_monthly.addon_balance,
+// included in value, omitted when 0, absent when value is null and on every
+// other key.
+func TestEffectiveSetToResponse_AddonBalance(t *testing.T) {
+	total, api := int64(6_000_000), int64(50_500)
+	es := &domain.EffectiveSet{Limits: map[domain.LimitKey]domain.LimitValue{
+		domain.LimitKeyLLMTokenQuotaMonthly:    {Value: &total, AddonBalance: 1_000_000},
+		domain.LimitKeyAPIRequestBudgetMonthly: {Value: &api},
+		domain.LimitKeyTenderLimit:             {Value: nil, AddonBalance: 5}, // defensive: never on null
+	}}
+	raw, err := json.Marshal(effectiveSetToResponse(es))
+	require.NoError(t, err)
+	var got struct {
+		Limits map[string]map[string]any `json:"limits"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &got))
+	assert.Equal(t, map[string]any{"value": float64(6_000_000), "addon_balance": float64(1_000_000)}, got.Limits["llm_token_quota_monthly"])
+	assert.Equal(t, map[string]any{"value": float64(50_500)}, got.Limits["api_request_budget_monthly"])
+	assert.Equal(t, map[string]any{"value": nil}, got.Limits["tender_limit"])
+
+	es.Limits[domain.LimitKeyLLMTokenQuotaMonthly] = domain.LimitValue{Value: &total}
+	raw, err = json.Marshal(effectiveSetToResponse(es))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &got))
+	assert.NotContains(t, got.Limits["llm_token_quota_monthly"], "addon_balance", "omitted when 0")
 }

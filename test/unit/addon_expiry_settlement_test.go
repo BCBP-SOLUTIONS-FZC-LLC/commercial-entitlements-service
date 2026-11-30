@@ -25,10 +25,12 @@ type fakeSettler struct {
 	settled  int64
 	onSettle func(addonID uuid.UUID)
 	calls    []uuid.UUID
+	attempts []time.Time
 }
 
-func (f *fakeSettler) SettleBeforeExpiry(_ context.Context, _, addonID uuid.UUID, _ time.Time) (int64, error) {
+func (f *fakeSettler) SettleBeforeExpiry(_ context.Context, _, addonID uuid.UUID, _, attemptAt time.Time) (int64, error) {
 	f.calls = append(f.calls, addonID)
+	f.attempts = append(f.attempts, attemptAt)
 	if f.err != nil {
 		return 0, f.err
 	}
@@ -240,7 +242,7 @@ func TestExpireDueAddons_DeferralDoesNotBlockOtherPacks(t *testing.T) {
 
 type failFirstSettler struct{ fail uuid.UUID }
 
-func (s *failFirstSettler) SettleBeforeExpiry(_ context.Context, _, addonID uuid.UUID, _ time.Time) (int64, error) {
+func (s *failFirstSettler) SettleBeforeExpiry(_ context.Context, _, addonID uuid.UUID, _, attemptAt time.Time) (int64, error) {
 	if addonID == s.fail {
 		return 0, errors.New("unreachable")
 	}
@@ -307,4 +309,21 @@ func TestExpireDueAddons_PersistentConflictFails(t *testing.T) {
 	res, err := f.svc.ExpireDueAddons(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, domain.AddonExpiryResult{Due: 1, Failed: 1}, res)
+}
+
+// Each run passes its own attempt time, so the UM-I2 key differs between the
+// run that deferred and the run that retries.
+func TestExpireDueAddons_EachRunIsANewAttempt(t *testing.T) {
+	settler := &fakeSettler{err: errors.New("unreachable")}
+	f := newExpiryFixture(t, settler)
+	ctx := context.Background()
+
+	_, err := f.svc.ExpireDueAddons(ctx)
+	require.NoError(t, err)
+	f.addons.expiredList = []domain.QuotaAddon{*f.stored(t)}
+	_, err = f.svc.ExpireDueAddons(ctx)
+	require.NoError(t, err)
+
+	require.Len(t, settler.attempts, 2)
+	assert.True(t, settler.attempts[1].After(settler.attempts[0]))
 }

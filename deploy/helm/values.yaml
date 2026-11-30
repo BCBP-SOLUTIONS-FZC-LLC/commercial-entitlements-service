@@ -127,11 +127,12 @@ env:
 
   # ENT-D8 / UM-OQ-5: settle each due add-on pack through Usage & Metering
   # (UM-I2) before addon-expiry expires it, deferring the expiry when that
-  # fails. Off until Usage & Metering serves UM-I2 (FEATURE_ADDON_DRAWDOWN on
-  # their side) and admits the reconciler pods; when on, USAGE_METERING_BASE_URL
-  # is required (the job refuses to start without it).
+  # fails. Off until Usage & Metering confirms UM-I2 is served in the
+  # environment (FEATURE_ADDON_DRAWDOWN on their side). Its policies already
+  # admit the reconciler pods; the address is the same in every environment
+  # (Usage & Metering reply, 30 Nov 2026).
   FEATURE_ADDON_EXPIRY_SETTLEMENT: "false"
-  USAGE_METERING_BASE_URL: ""
+  USAGE_METERING_BASE_URL: "http://commercial-usage-metering.commercial.svc:8080"
   USAGE_METERING_TIMEOUT: "30s"
 
   # Prometheus pushgateway — reconciler jobs push metrics here when set.

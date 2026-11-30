@@ -593,7 +593,7 @@ func (s *AddonService) ExpireDueAddons(ctx context.Context) (domain.AddonExpiryR
 				settleErr = errSettlerSkipped
 			} else {
 				var n int64
-				n, settleErr = s.settler.SettleBeforeExpiry(ctx, a.TenantID, a.ID, *a.ExpiresAt)
+				n, settleErr = s.settler.SettleBeforeExpiry(ctx, a.TenantID, a.ID, *a.ExpiresAt, now)
 				settled = &n
 			}
 			if settleErr != nil {

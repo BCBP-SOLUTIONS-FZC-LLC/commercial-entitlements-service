@@ -138,8 +138,13 @@ type CatalogCacheRepository interface {
 // A nil error means the pack may be expired: either tokens were settled, or
 // there was nothing to settle (including a tenant Usage & Metering does not
 // meter yet). Any error means the expiry must be deferred and retried.
+//
+// attemptAt identifies the attempt (the expiry run's start time). Usage &
+// Metering replays a stored answer for a repeated Idempotency-Key for 24 h,
+// so each run must send a new key, or tokens used since the previous run's
+// settlement would not be settled; a retry inside one run reuses it.
 type AddonSettler interface {
-	SettleBeforeExpiry(ctx context.Context, tenantID, addonID uuid.UUID, expiresAt time.Time) (tokensSettled int64, err error)
+	SettleBeforeExpiry(ctx context.Context, tenantID, addonID uuid.UUID, expiresAt, attemptAt time.Time) (tokensSettled int64, err error)
 }
 
 // IAMClient fetches plan and subscription data from the IAM services.

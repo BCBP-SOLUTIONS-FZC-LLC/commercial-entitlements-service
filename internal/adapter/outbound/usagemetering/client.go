@@ -72,18 +72,23 @@ type problem struct {
 	Detail    string `json:"detail"`
 }
 
-// IdempotencyKey is the UM-I2 Idempotency-Key for a pack's expiry:
-// settle:<addon_id>:<expires_at>, expires_at in RFC 3339 UTC. It is the same
-// on every retry of the same expiry, so a repeated call settles once.
-func IdempotencyKey(addonID uuid.UUID, expiresAt time.Time) string {
-	return "settle:" + addonID.String() + ":" + expiresAt.UTC().Format(time.RFC3339)
+// IdempotencyKey is the UM-I2 Idempotency-Key for one attempt to expire a
+// pack: settle:<addon_id>:<expires_at>:<attempt_at>, both times in RFC 3339
+// UTC. Usage & Metering replays a stored answer for a repeated key for 24 h
+// (its LLD §5.1), so a key reused by the next hourly run would get the first
+// 200 back and leave tokens used since then unsettled. attempt_at (the run's
+// start) makes each run's key new and keeps it stable within the run. A new
+// key is safe for Usage & Metering: it settles only what is still unsettled,
+// and gives each settlement its own ENT-I3 request_id.
+func IdempotencyKey(addonID uuid.UUID, expiresAt, attemptAt time.Time) string {
+	return "settle:" + addonID.String() + ":" + expiresAt.UTC().Format(time.RFC3339) + ":" + attemptAt.UTC().Format(time.RFC3339)
 }
 
 // SettleBeforeExpiry calls UM-I2 for the pack. It returns the tokens settled
 // on 200, and 0 with no error on 404 TENANT_NOT_METERED (nothing to settle).
 // Every other outcome, including 503 INGEST_BEHIND and 503
 // ENTITLEMENTS_UNAVAILABLE, is an error: the caller defers the expiry.
-func (c *Client) SettleBeforeExpiry(ctx context.Context, tenantID, addonID uuid.UUID, expiresAt time.Time) (int64, error) {
+func (c *Client) SettleBeforeExpiry(ctx context.Context, tenantID, addonID uuid.UUID, expiresAt, attemptAt time.Time) (int64, error) {
 	body, err := json.Marshal(settlementRequest{Reason: "pack_expiry", AddonID: addonID.String()})
 	if err != nil {
 		return 0, fmt.Errorf("usage-metering: encode settlement: %w", err)
@@ -95,7 +100,7 @@ func (c *Client) SettleBeforeExpiry(ctx context.Context, tenantID, addonID uuid.
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Idempotency-Key", IdempotencyKey(addonID, expiresAt))
+	req.Header.Set("Idempotency-Key", IdempotencyKey(addonID, expiresAt, attemptAt))
 
 	resp, err := c.http.Do(req)
 	if err != nil {

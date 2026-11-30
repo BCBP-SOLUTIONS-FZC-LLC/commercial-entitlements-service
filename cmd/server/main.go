@@ -447,6 +447,10 @@ func main() {
 		// B-2: Billing's mTLS principal, admitted to GET ENT-I1 only.
 		// Helm sets it from billingCaller; unset disables principal admission.
 		BillingPrincipal: os.Getenv("BILLING_CALLER_PRINCIPAL"),
+		// UM-OQ-3: Usage & Metering's mTLS principal; when set, the only
+		// caller admitted to ENT-I3. Helm sets it from usageMeteringCaller
+		// only where Istio is enforced; unset leaves ENT-I3 as before.
+		UsageMeteringPrincipal: os.Getenv("USAGE_METERING_CALLER_PRINCIPAL"),
 		Postgres: pingerFunc(func(ctx context.Context) error {
 			if hs := pool.Health(ctx); !hs.Healthy {
 				return fmt.Errorf("database not healthy")

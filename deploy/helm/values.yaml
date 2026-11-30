@@ -293,6 +293,20 @@ billingCaller:
   podSelector:
     app.kubernetes.io/name: commercial-billing
 
+# Usage & Metering records add-on drawdowns (ENT-I3) and reads ENT-I1 (UM-OQ-3).
+# It runs in the commercial namespace, which callers.istio.existingCallerNamespaces
+# already admits, so no ALLOW rule is needed. Where Istio is enforced
+# (callers.enabled and callers.istio.enabled):
+#   - a DENY AuthorizationPolicy refuses POST */entitlements/drawdown from any
+#     other principal;
+#   - USAGE_METERING_CALLER_PRINCIPAL is set, and the app's
+#     drawdownCallerRequired answers 403 to any other principal on ENT-I3.
+# Without Istio (dev) neither renders: there is no verified principal to check.
+usageMeteringCaller:
+  enabled: true
+  namespace: commercial
+  serviceAccountName: commercial-usage-metering
+
 # Callers admission — L7 Istio enforcement toggled per env.
 # Default false; set true in values-staging/prod.yaml once Istio is confirmed.
 callers:

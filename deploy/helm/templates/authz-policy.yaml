@@ -4,7 +4,9 @@
 {{- end }}
 # Istio AuthorizationPolicy for callers of commercial-entitlements.
 #
-# commercial-entitlements is called BY: Billing (ENT-I1 entitlement read only).
+# commercial-entitlements is called BY: Billing (ENT-I1 entitlement read only)
+# and Usage & Metering (only caller of ENT-I3 — see the *-ent-i3-caller DENY
+# policy below).
 # commercial-entitlements calls OUT TO: IAM Catalog (via egress) — that is NOT
 # an ingress rule here and must NOT appear in this policy.
 #
@@ -19,6 +21,8 @@
 #   - PeerAuthentication STRICT mode active in the commercial namespace
 #   - commercial-billing ServiceAccount exists in billing namespace with
 #     Istio sidecar injection enabled
+#   - commercial-usage-metering ServiceAccount exists in commercial namespace
+#     with Istio sidecar injection enabled (UM-OQ-3)
 #
 # Billing (B-2, F-2): the commercial-billing principal may only call
 #   GET /api/v1/internal/tenants/{id}/entitlements   (ENT-I1)
@@ -66,4 +70,41 @@ spec:
             paths:
               - "/api/v1/internal/tenants/*"
     {{- end }}
+{{- if .Values.usageMeteringCaller.enabled }}
+---
+# UM-OQ-3: ENT-I3 (POST /api/v1/internal/tenants/{id}/entitlements/drawdown)
+# is a write; only Usage & Metering may call it. The ALLOW policy above admits
+# the whole commercial namespace, so this is a DENY policy (evaluated before
+# ALLOW): any other principal, or a request with no verified principal, is
+# refused. The suffix "*/entitlements/drawdown" matches ENT-I3 only. Istio's
+# default (BASE) normalisation does not decode %2F, so an encoded-slash path
+# misses this suffix; the app routes on the raw path (UseRawPath), so such a
+# path matches no route. The app's drawdownCallerRequired
+# (USAGE_METERING_CALLER_PRINCIPAL, set under the same conditions) is the
+# authoritative check; this policy is the outer layer.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ include "commercial-entitlements.fullname" . }}-ent-i3-caller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "commercial-entitlements.labels" . | nindent 4 }}
+  annotations:
+    app.kubernetes.io/component: "caller-policy"
+spec:
+  selector:
+    matchLabels:
+      {{- include "commercial-entitlements.selectorLabels" . | nindent 6 }}
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notPrincipals:
+              - "{{ .Values.callers.istio.trustDomain }}/ns/{{ .Values.usageMeteringCaller.namespace }}/sa/{{ .Values.usageMeteringCaller.serviceAccountName }}"
+      to:
+        - operation:
+            methods: ["POST"]
+            paths:
+              - "*/entitlements/drawdown"
+{{- end }}
 {{- end }}

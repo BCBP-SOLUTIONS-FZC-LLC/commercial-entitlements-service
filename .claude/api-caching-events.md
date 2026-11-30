@@ -101,7 +101,7 @@ All keys are derived by the functions in `valkey/cache.go`. Use these exact stri
 | `ent:tenant:{tenant_id}` | 5 min | `effectiveSetKey` | Latest effective set (GetEffectiveSet fast path) |
 | `ent:plans:{plan_code}` | 10 min | `planKey` | Plan definition cache (CatalogService read-through) |
 | `quota:tenant:{tenant_id}:llm_token_quota_monthly` | 32 days | `quotaCeilingKey` | **Authoritative** Gateway token ceiling; this service is its only writer (ENT-INV-8, UM-OQ-1). Value `V + Sc` (ENT-D13a) or the sentinel `unlimited` (ENT-D13c). `SET` after every recompute that writes and by monthly `quota-reset` (ENT-D13b); `SET NX` + `EXPIRE` refresh by no-op recomputes outside a tx (R-1); `DEL` only when Core no longer knows the tenant (F1). Writes retried 3× and counted (ENT-D13d) |
-| `quota:usage:{tenant_id}:{limit_key}:{YYYY-MM}` | 32 days | `usageCounterKey` | Per-period usage counter; incremented by quota enforcer; reset by quota-reset reconciler |
+| `quota:usage:{tenant_id}:{limit_key}:{YYYY-MM}` | Set by the Rate Limit Service (writer); Entitlements sets none | `usageCounterKey` | Per-period usage counter; incremented by the Rate Limit Service; month M−2 deleted by the quota-reset reconciler (M−1 kept for Usage & Metering, UM-OQ-6) |
 
 **TTL rationale:** `quotaCeilingTTL = 32 * 24 * time.Hour` — slightly longer than a billing month to tolerate clock skew on the first request of a new period (ENT-D13).
 
@@ -116,7 +116,7 @@ After every `Recompute` that commits a new snapshot, `writeQuotaCeiling` SETs `q
 
 ### DeleteUsageCounters
 
-The `quota-reset` reconciler calls `Cache.DeleteUsageCounters(ctx, limitKey, prevPeriod)` which uses Redis `SCAN MATCH quota:usage:*:{limitKey}:{period} DEL` to atomically clear all tenants' stale usage counters at billing period rollover — no tenant enumeration from Postgres needed.
+The `quota-reset` reconciler calls `Cache.DeleteUsageCounters(ctx, limitKey, clearedPeriod(now))` (month M−2, UM-OQ-6) which uses Redis `SCAN MATCH quota:usage:*:{limitKey}:{period} DEL` to atomically clear all tenants' stale usage counters at billing period rollover — no tenant enumeration from Postgres needed.
 
 ## Events
 

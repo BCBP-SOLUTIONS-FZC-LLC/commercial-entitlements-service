@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.31 |
+| Version | 1.32 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.32 | 2026-11-30 | **UM-OQ-6 and UM-OQ-3 (Usage & Metering hand-off).** Follows 1.31 (ENT-D13a–e). (1) **UM-OQ-6:** `quota-reset` clears usage counters of month **M−2**, not M−1, so last month's `quota:usage:*:{YYYY-MM}` keys stay readable for Usage & Metering's final sample (00:00:05 UTC on the 1st, while the job runs at 00:00) and late re-closes. Entitlements sets no TTL on these keys; the "end of period + 60 s" in §6.1/§6.3 was wrong, as was the rollover `SET key 0 EX ttl` reset (no caller), and both are corrected. ENT-I3 routing uses the raw path (`UseRawPath`) so an encoded slash cannot slip past the DENY suffix match. The Rate Limit Service writes the counters and owns their TTL (Usage & Metering asks for ≥ 7 days). (2) **UM-OQ-3:** ENT-I3 is admitted only for principal `cluster.local/ns/commercial/sa/commercial-usage-metering` where Istio is enforced: a DENY `AuthorizationPolicy` (`*-ent-i3-caller`) refuses `POST */entitlements/drawdown` from any other principal, and the app's `drawdownCallerRequired` (`USAGE_METERING_CALLER_PRINCIPAL`) answers `403` to any other caller even with `x-service-token`. `internalServiceRequired` also admits that principal, so Usage & Metering no longer needs `x-service-token`. New Helm values `usageMeteringCaller`; §1, §10.1, §10.2, §12, §13 updated. The ENT-I3 path in §5 is still the LLD's, not the code's (UM-OQ-2, separate change) |
 | 1.30 | 2026-11-30 | **UM-OQ-1 closed: ENT-D13 is the authoritative token-limit model** (Commercial TL + AI team, 30 Nov 2026; Commercial HLD v0.73; Usage & Metering LLD 0.2). Entitlements is the **sole writer** of the Gateway token ceiling `quota:tenant:{id}:llm_token_quota_monthly`. The Rate Limit Service is the sole writer of the consumption counter (`INCR`) and enforces `usage ≤ ceiling`. Usage & Metering only reads the ceiling back and alerts on mismatch, and never writes it. HLD CD-58 configuration rewrite no longer covers the token limit. The ceiling is no longer advisory, so new requirements follow, **required, not yet built**: **ENT-D13a**, ceiling = `V + S` (§6.1); **ENT-D13b**, rewrite triggers and rollover reset; **ENT-D13c**, explicit unlimited sentinel instead of `DEL`; **ENT-D13d**, ceiling write retried and measured, not best-effort; **ENT-D13e**, conversion counter reset owned here, gated on Product E-7 / P-6. **ENT-RISK-1** re-rated: a missing ceiling is now **fail-closed** at the Rate Limit Service (`ENTITLEMENT_UNAVAILABLE`), so a lost key refuses tenants instead of over-serving them. Changed: §2.1, §2.2, §3.4 (new ENT-INV-8), §6.1, §6.3, §7.1, §9.5, §11.2, §11.3, §14.1, §16.1 (new Commercial + AI team group: UM-OQ-14, UM-OQ-15, UM-OQ-16), §16.2 (ENT-D13 row), §16.4 |
 | 1.31 | 2026-11-30 | **ENT-D13a–e built.** Ceiling = `V + Sc` (`DrawdownRepository.SumCoveredInWindow`; the write is skipped if `Sc` cannot be read); `quota-reset` SETs every ceiling with the new month's `Sc`; unlimited written as `unlimited` (`domain.QuotaCeilingUnlimited`), `DEL` only in `ForgetTenant`; writes retried 3× in the Valkey adapter (25 ms / 50 ms) and counted in `commercial_entitlements_quota_ceiling_writes_total`; alert renamed to the repo convention `CommercialEntitlementsQuotaCeilingWriteFailing`. ENT-D13e behind `FEATURE_CONVERSION_RESET` (default `false`): `TenantConverted` records the reset at the envelope time in `quota_counter_resets` (**migration 000008**), deletes the month's token counter and rewrites the ceiling; `Sc` then counts drawdowns with `period_start ≥ reset_at` (`domain.CeilingSegment`). Corrected: Usage & Metering's expected ceiling uses covered tokens too (its LLD 0.2 `Sc`), so a shortfall is not a mismatch. Changed: §6.1, §6.3, §11.2, §11.3, §13.1, §16.1, §16.4 |
 | 1.29 | 2026-11-29 | **Option A for ENT-RISK-4: plan changes reach tenants without Temporal; IAM base URLs in Helm; override-expiry recompute.** (1) New reconciler job `catalog-refresh` (hourly `15 * * * *`): fetch the catalog (CAT-I2); for each plan whose definition differs from the one last applied (`plan_catalog_cache`, trial profiles included) write it to the plan cache, recompute every tenant on it (`SnapshotRepository.ListTenantIDsByPlanAfter`, paged, BYPASSRLS pool; `CauseCatalogRefresh`) and mark it applied only when every recompute succeeded, so a failure retries next run. It covers the fan-out the server skips without Temporal and a lost `PlanCatalogChanged`. (2) The reconciler now wires `EffectSvc` (with the recompute metrics hook); before this, `override-expiry` and `addon-expiry` removed overrides and packs without recomputing. Their recompute failures now count as `Failed`. CronJob `activeDeadlineSeconds` is per job, default 1200 s (was 900 s, equal to `RECONCILER_TIMEOUT`). (3) Helm: `IAM_ORG_BASE_URL` was not declared and `IAM_CATALOG_BASE_URL` was empty, so every I-17 read (every recompute) failed in a deployed environment; both now default to the in-mesh IAM addresses. (4) §16.4 ENT-RISK-4 recorded; option B (Temporal, ENT-D10) stays the long-term path. (5) Reconciler Job pods are labelled `app.kubernetes.io/name: commercial-entitlements-reconciler` (`component: reconciler`), not the Service selector labels. Catalog's and Org & Membership's NetworkPolicies must admit that label from namespace `commercial` before the reconciler can call CAT-I2/CAT-I2a/I-17. |
@@ -101,7 +102,7 @@ The service answers one question for every caller on the platform: **what is thi
 - Owning the **per-tenant trial entitlement profile assignment** (`trial_specific`, `reduced_plan`, `full_plan`, or `custom`), set by an operator with a mandatory reason.
 - Emitting `TenantEntitlementsChanged` whenever the effective set changes, so downstream enforcers re-render without polling.
 - Caching the computed effective set in Valkey (short TTL) and snapshotting it in Postgres (rebuildable).
-- **Sole writer of the Gateway token ceiling** in Valkey (`quota:tenant:{tenant_id}:llm_token_quota_monthly`, ENT-D13, authoritative since UM-OQ-1). It publishes `V + S` (ENT-D13a) on every recompute and every trigger of ENT-D13b, writes an explicit sentinel for unlimited (ENT-D13c), and resets the usage counter (`quota:usage:{tenant_id}:llm_token_quota_monthly:{period}`) at period rollover and, if Product decides so, at conversion (ENT-D13e). This lets the AI Team's Rate Limit Service enforce by atomic `INCR` without a network hop to this service. No other service writes the ceiling.
+- **Sole writer of the Gateway token ceiling** in Valkey (`quota:tenant:{tenant_id}:llm_token_quota_monthly`, ENT-D13, authoritative since UM-OQ-1). It publishes `V + S` (ENT-D13a) on every recompute and every trigger of ENT-D13b, writes an explicit sentinel for unlimited (ENT-D13c), deletes month M−2 usage counters (`quota:usage:{tenant_id}:llm_token_quota_monthly:{period}`) monthly via `quota-reset` (UM-OQ-6; the Rate Limit Service writes the counters and owns their TTL) and, if Product decides so, deletes the tenant's current-month counter at conversion (ENT-D13e). This lets the AI Team's Rate Limit Service enforce by atomic `INCR` without a network hop to this service. No other service writes the ceiling.
 - Delivering operator mutations as AL-5 audit entries to the Audit Log Service.
 - Running the override expiry CronJob and the catalog refresh TTL backstop.
 - Managing the tenant's **token add-on balance** (CD-55): accumulating purchased packs in `quota_addons`, recording period draw-downs in `quota_addon_drawdowns`, expiring packs 12 months after purchase, and forfeiting the balance on `TenantMembershipsPurged`. The effective `llm_token_quota_monthly` = plan or operator-override base + add-on balance available this period (FIFO, oldest pack drawn down first).
@@ -155,7 +156,7 @@ commercial-entitlements/
 │   │       ├── addon_expiry.go       # --job=addon-expiry     (30 * * * *) expires due add-on packs (ENT-D8, §8.8)
 │   │       ├── outbox_prune.go       # --job=outbox-prune     (0 2 * * *)  prunes delivered outbox_events rows
 │   │       ├── processed_events_prune.go # --job=processed-events-prune (30 2 * * *) prunes processed_events
-│   │       ├── quota_reset.go        # --job=quota-reset      (0 0 1 * *)  resets monthly quota counters; refreshes ENT-D13 ceilings (R-1); rewrites them with S = 0 (ENT-D13b, required)
+│   │       ├── quota_reset.go        # --job=quota-reset      (0 0 1 * *)  deletes month M−2 usage counters (UM-OQ-6); rewrites ENT-D13 ceilings with this month's Sc (ENT-D13b; renews the TTL, R-1)
 │   │       └── catalog_refresh.go    # --job=catalog-refresh  (15 * * * *)  applies Catalog plan changes to tenants without Temporal (option A, ENT-RISK-4)
 │   ├── expiry/
 │   │   └── main.go               # standalone expiry binary (direct invocation / local dev); Helm uses cmd/reconciler
@@ -252,7 +253,7 @@ commercial-entitlements/
 │           ├── valkey/
 │           │   └── cache.go                # go-redis/v9 — ent:tenant:{id} snapshot cache; ent:plans catalog cache;
 │           │                               #   quota:tenant:{id}:llm_token_quota_monthly (ENT-D13 enforcement ceiling);
-│           │                               #   quota:usage:{id}:llm_token_quota_monthly:{period} reset at rollover (ENT-D13)
+│           │                               #   quota:usage:{id}:llm_token_quota_monthly:{period} month M−2 SCAN+DEL by quota-reset (ENT-D13, UM-OQ-6)
 │           ├── iamclient/
 │           │   └── client.go               # FetchPlan + FetchAllPlans → {IAM_CATALOG_BASE_URL}/api/v1/internal/plans (iam-catalog-admin, CAT-I2)
 │           │                               #   FetchTenantSubscription → {IAM_ORG_BASE_URL}/api/v1/internal/tenants/:id/plan-context (iam-org-membership, I-17)
@@ -1197,7 +1198,7 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 
 | Prefix | Reachable from | Identity source |
 |---|---|---|
-| `/api/v1/internal/*` | Mesh-only (never through ingress) | As built: `internalServiceRequired` admits a caller that sends `x-service-token`, or whose mTLS principal (last `X-Forwarded-Client-Cert` element) equals `BILLING_CALLER_PRINCIPAL` (Billing, F-2). `x-user-id`, `x-tenant-id`, `x-tenant-roles` from mesh headers |
+| `/api/v1/internal/*` | Mesh-only (never through ingress) | As built: `internalServiceRequired` admits a caller that sends `x-service-token`, or whose mTLS principal (last `X-Forwarded-Client-Cert` element) equals `BILLING_CALLER_PRINCIPAL` (Billing, F-2) or `USAGE_METERING_CALLER_PRINCIPAL` (Usage & Metering, UM-OQ-3). ENT-I3 additionally requires the Usage & Metering principal when that is set (`drawdownCallerRequired`). `x-user-id`, `x-tenant-id`, `x-tenant-roles` from mesh headers |
 | `/api/v1/tenants/*` | Tenant admin UI through ingress Envoy | As above; `x-tenant-id` must equal `:id` |
 | `/api/v1/operator/*` | `platform_operator` only, mesh-only | `x-tenant-roles` must contain `platform_operator`, checked in handler before DB access |
 
@@ -1205,7 +1206,7 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 
 | Route | Required role / check |
 |---|---|
-| `GET /api/v1/internal/tenants/:id/entitlements` | mTLS caller is an admitted namespace (§10.2) and sends `x-service-token`, **or** the caller is Billing by mTLS principal `cluster.local/ns/billing/sa/commercial-billing` (F-2; no `x-service-token`/`x-service-name`). `x-user-id`, `x-tenant-id`, `x-tenant-roles` present. Billing may call **only** this route, `GET` only (`billingReadOnly`; Istio rule §13.1) |
+| `GET /api/v1/internal/tenants/:id/entitlements` | mTLS caller is an admitted namespace (§10.2) and sends `x-service-token`, **or** the caller is Billing by mTLS principal `cluster.local/ns/billing/sa/commercial-billing` (F-2; no `x-service-token`/`x-service-name`). `x-user-id`, `x-tenant-id`, `x-tenant-roles` present. Billing may call **only** this route, `GET` only (`billingReadOnly`; Istio rule §13.1). Usage & Metering is also admitted by mTLS principal `cluster.local/ns/commercial/sa/commercial-usage-metering` without `x-service-token` when `USAGE_METERING_CALLER_PRINCIPAL` is set (UM-OQ-3) |
 | `GET /api/v1/internal/plans` | Same as above |
 | `GET /api/v1/tenants/:id/entitlements` | `x-tenant-roles` contains `tenant_owner` or `tenant_admin`, AND `x-tenant-id == :id` |
 | `PUT /api/v1/operator/tenants/:id/entitlement-overrides/:key` | `x-tenant-roles` contains `platform_operator`; re-checked in handler |
@@ -1213,7 +1214,7 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 | `PUT /api/v1/operator/tenants/:id/entitlements/trial-profile` | `x-tenant-roles` contains `platform_operator`; re-checked in handler |
 | `PUT /api/v1/operator/tenants/:id/entitlements/trial-overrides/:key` | Same |
 | `DELETE /api/v1/operator/tenants/:id/entitlements/trial-overrides/:key` | Same |
-| `POST /api/v1/internal/tenants/:id/quota-addons/drawdowns` | mTLS caller is `commercial-usage-metering` (namespace `commercial`, NetworkPolicy-enforced) |
+| `POST /api/v1/internal/tenants/:id/quota-addons/drawdowns` | mTLS caller is `commercial-usage-metering` (namespace `commercial`): Istio DENY policy `*-ent-i3-caller` and app check `drawdownCallerRequired` on `USAGE_METERING_CALLER_PRINCIPAL`, staging and prod (UM-OQ-3) |
 | `POST /api/v1/operator/tenants/:id/quota-addons` | `x-tenant-roles` contains `platform_operator`; re-checked in handler |
 
 ### 5.3 Endpoint catalogue
@@ -1547,7 +1548,7 @@ Post-commit: evict `ent:tenant:{id}` from Valkey.
 
 Called by Usage & Metering at UTC calendar month rollover to record how many add-on tokens the tenant consumed during the closing period. Idempotent on `(tenant_id, period_start)`.
 
-**Auth:** mTLS caller must be `commercial-usage-metering` (namespace `commercial`, NetworkPolicy-enforced).
+**Auth:** mTLS caller must be `commercial-usage-metering` (principal `cluster.local/ns/commercial/sa/commercial-usage-metering`). Where Istio is enforced (staging, prod) a DENY `AuthorizationPolicy` refuses any other principal, and the app (`drawdownCallerRequired`, `USAGE_METERING_CALLER_PRINCIPAL`) answers `403` to any other caller, `x-service-token` or not (UM-OQ-3). In dev (no mesh) the variable is unset and any admitted internal caller may call ENT-I3.
 
 **Request body:**
 
@@ -1681,9 +1682,9 @@ Moves a shortfall above tolerance to `under_review` or `resolves` it under the E
 | `ent:tenant:{tenant_id}` | 5 min | Serialised `EffectiveSetResponse` (ENT-I1 shape) | On override mutation, trial profile change, add-on mutation (post-commit); on `TenantEntitlementsChanged` outbox enqueue |
 | `ent:plans` | 600 s | Serialised `PlansResponse` (ENT-I2 shape) | On `PlanCatalogChanged` event receipt |
 | `quota:tenant:{tenant_id}:llm_token_quota_monthly` | 32 days (`quotaCeilingTTL`) | **Authoritative** Gateway token ceiling (ENT-D13, UM-OQ-1); this service is its only writer. It is read by the Rate Limit Service for atomic `INCR` enforcement and read back by Usage & Metering. **Value (ENT-D13a, built 1.31):** `V + Sc`, an integer, or the sentinel `unlimited` (ENT-D13c) | **Set** by every recompute that writes a snapshot. **Refreshed** (`SET NX` + `EXPIRE`: restores a missing key, extends the TTL, never replaces the value) by a no-op recompute outside a transaction and, for every tenant with a snapshot, by the monthly `quota-reset` job (R-1). **Deleted** when Core no longer knows the tenant after an offboard or purge (`ForgetTenant`, F1) |
-| `quota:usage:{tenant_id}:llm_token_quota_monthly:{period}` | End of period + 60 s | Running usage counter; atomically incremented by the Rate Limit Service per request, which is the only writer of increments (ENT-D13) | Reset to `0` by this service at period rollover (drawdown recompute) and, if Product decides to reset, at conversion (ENT-D13e); evicted on `TenantMembershipsPurged` |
+| `quota:usage:{tenant_id}:llm_token_quota_monthly:{period}` | Set by the Rate Limit Service, which writes the key (Usage & Metering asks for ≥ 7 days after period end); Entitlements sets none | Running usage counter; atomically incremented by the Rate Limit Service per request, which is the only writer of increments (ENT-D13) | Month-keyed, so a new month starts from an empty key. Deleted for the tenant's current month at conversion if Product decides to reset (ENT-D13e, `FEATURE_CONVERSION_RESET`). Deleted for month **M−2** by the monthly `quota-reset` job (UM-OQ-6: month M−1 stays readable for Usage & Metering's final sample and late re-closes) |
 
-Snapshot and plans keys use `SET key value EX ttl` via `go-redis/v9`. Quota enforcement ceiling key uses `SET`. Usage counter key uses `SET key 0 EX ttl` at rollover reset — the Rate Limit Service owns all subsequent `INCR` operations on the counter. No sliding TTL on any key — absolute expiry only.
+Snapshot and plans keys use `SET key value EX ttl` via `go-redis/v9`. Quota enforcement ceiling key uses `SET`. This service does not write usage counter keys: the Rate Limit Service creates and increments them (and sets their TTL); `quota-reset` only deletes month M−2 (UM-OQ-6). No sliding TTL on any key — absolute expiry only.
 
 **Token ceiling requirements (ENT-D13a–e; UM-OQ-1; built in rev 1.31, ENT-D13e behind `FEATURE_CONVERSION_RESET`).** Since UM-OQ-1 the ceiling is the enforced number, so it is no longer an advisory projection.
 
@@ -1721,7 +1722,7 @@ Compute effective set → upsert snapshot → SET Valkey → return response
 - **Event-driven recompute:** Consumer processes event → recomputes → upserts snapshot → evicts Valkey key. All within the consumer's message processing before SQS `ack`.
 - **Cold start:** If Valkey is unavailable, the service falls back to Postgres snapshot directly. If both are unavailable and no snapshot exists, the service returns `503`.
 - **Enforcement ceiling key (ENT-D13, authoritative since UM-OQ-1; target behaviour ENT-D13a–d, §6.1):** Set post-commit by every recompute that writes a snapshot. To stop a stable tenant losing it to the 32-day TTL (R-1, ENT-RISK-1), two paths **refresh** it with `SET NX` + `EXPIRE`, which restores a missing key and extends the TTL but never replaces an existing value, so a refresh from an older snapshot cannot overwrite a newer ceiling: (a) a no-op recompute that is **not** inside a transaction (in inbox join mode the snapshot read may be the transaction's own uncommitted write, ENT-RISK-3, so it is skipped there); (b) the monthly `quota-reset` job, for every tenant that has a snapshot. Tenants Core no longer knows have their snapshot and ceiling deleted (F1), so they are not refreshed. If a set fails (ENT-D13d, built 1.31: retried 3× in the adapter, counted, and alerted; CACHE-1 does not apply to this key), the stale value stays until the next recompute that writes; refreshes do not correct a stale value, only a missing one. A recompute that writes a *new* set inside an inbox transaction can still put the key ahead of Postgres if that transaction rolls back (ENT-RISK-3).
-- **Usage counter reset (ENT-D13):** Written (`SET key 0 EX ttl`) during the period-rollover recompute triggered by ENT-I3 drawdown. Must complete before the new period's first request is enforced. If the reset write fails, the counter retains last period's value — Rate Limit Service enforces correctly (new period traffic is incremented on top of the stale counter, which may be conservative). The reset is retried on the next recompute cycle.
+- **Usage counters at rollover (ENT-D13):** No reset is written. Counters are month-keyed (`…:{YYYY-MM}`), so the new month starts from an empty key the Rate Limit Service creates. `quota-reset` deletes month M−2 so month M−1 stays readable for Usage & Metering (UM-OQ-6). `Cache.ResetUsageCounter` has no callers (EN-B 1, separate change). The reset is retried on the next recompute cycle.
 
 ### 6.4 Postgres snapshot — `entitlement_snapshots`
 
@@ -2299,10 +2300,10 @@ All inbound traffic arrives over mTLS terminated by the Envoy sidecar. The servi
 
 | Namespace | Service account | Routes allowed |
 |---|---|---|
-| `commercial` | `commercial-usage-metering` | `/api/v1/internal/*` |
-| `workflow-app` | `workflow-definition-service` | `/api/v1/internal/*` |
-| `workflow-app` | `workflow-execution-service-api` | `/api/v1/internal/*` |
-| `commercial` | `commercial-tender-service` | `/api/v1/internal/*` |
+| `commercial` | `commercial-usage-metering` | `/api/v1/internal/*`; the only caller of ENT-I3 (`POST …/entitlements/drawdown`) where Istio is enforced (UM-OQ-3) |
+| `workflow-app` | `workflow-definition-service` | `/api/v1/internal/*` except ENT-I3 (staging, prod: DENY `*-ent-i3-caller`, UM-OQ-3) |
+| `workflow-app` | `workflow-execution-service-api` | `/api/v1/internal/*` except ENT-I3 (staging, prod: DENY `*-ent-i3-caller`, UM-OQ-3) |
+| `commercial` | `commercial-tender-service` | `/api/v1/internal/*` except ENT-I3 (staging, prod: DENY `*-ent-i3-caller`, UM-OQ-3) |
 | `billing` | `commercial-billing` | `GET /api/v1/internal/tenants/:id/entitlements` (ENT-I1) only — mTLS principal `cluster.local/ns/billing/sa/commercial-billing`; Istio admits `GET /api/v1/internal/tenants/*` and `billingReadOnly` narrows it to ENT-I1 (B-2). The `billing` namespace is never in `existingCallerNamespaces` (W-10). Billing also publishes to `billing-entitlements-q` |
 | `iam` | `iam-operator-portal` | `/api/v1/operator/*` |
 | `monitoring` | `prometheus` | `:9090/metrics` |
@@ -2435,6 +2436,7 @@ All configuration is via environment variables. Loaded at startup; no runtime re
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | Entitlement events topic; empty = NoopPublisher |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | required | `billing-entitlements-q` URL |
 | `BILLING_CALLER_PRINCIPAL` | — | Billing's mTLS principal (`cluster.local/ns/billing/sa/commercial-billing`; Helm sets it when `billingCaller.enabled`). Matched against the last `X-Forwarded-Client-Cert` URI; admits Billing to `/api/v1/internal/*` where `billingReadOnly` confines it to GET ENT-I1 (B-2). Empty disables principal admission |
+| `USAGE_METERING_CALLER_PRINCIPAL` | — | Usage & Metering's mTLS principal (`cluster.local/ns/commercial/sa/commercial-usage-metering`; Helm sets it when `usageMeteringCaller.enabled`, `callers.enabled` and `callers.istio.enabled`, i.e. staging and prod). Admits Usage & Metering to `/api/v1/internal/*` by principal; when set, `drawdownCallerRequired` answers `403` to any other caller on ENT-I3, `x-service-token` or not (UM-OQ-3). Empty (dev, no mesh) leaves ENT-I3 admitted as any internal route |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | required | `tenant-entitlements-q` URL |
 | `SQS_CATALOG_ENTITLEMENTS_QUEUE_URL` | required | `catalog-entitlements-q` URL |
 | `SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL` | required | `membership-entitlements-q` URL |
@@ -2492,11 +2494,11 @@ All configuration is via environment variables. Loaded at startup; no runtime re
 | `CronJob` — addon-expiry | `30 * * * *` (hourly, offset); `cmd/reconciler --job=addon-expiry`; expires due add-on packs (ENT-D8, §8.8) |
 | `CronJob` — outbox-prune | `0 2 * * *` (daily 02:00 UTC); `cmd/reconciler --job=outbox-prune`; prunes delivered `outbox_events` rows |
 | `CronJob` — processed-events-prune | `30 2 * * *` (daily 02:30 UTC); `cmd/reconciler --job=processed-events-prune`; prunes old `processed_events` rows |
-| `CronJob` — quota-reset | `0 0 1 * *` (monthly); `cmd/reconciler --job=quota-reset`; resets monthly quota counters, then rewrites (`SET`) every snapshot tenant's ENT-D13 ceiling as `V + Sc` for the new month (ENT-D13b; also renews the TTL, R-1) |
+| `CronJob` — quota-reset | `0 0 1 * *` (monthly); `cmd/reconciler --job=quota-reset`; deletes the usage counters of month M−2 (UM-OQ-6), then rewrites (`SET`) every snapshot tenant's ENT-D13 ceiling as `V + Sc` for the new month (ENT-D13b; also renews the TTL, R-1) |
 | `CronJob` — catalog-refresh | `15 * * * *` (hourly); `cmd/reconciler --job=catalog-refresh`; fetches the catalog (CAT-I2), and for each plan whose definition (trial profiles included) differs from the one last applied (`plan_catalog_cache`), writes it to the plan cache, recomputes every tenant on the plan (BYPASSRLS pool, `CauseCatalogRefresh`) and marks it applied only if every recompute succeeded (option A, ENT-RISK-4) |
 | `Job` — migrate | Helm `pre-install`/`pre-upgrade` hook; `cmd/migrate` binary; `RUN_MIGRATIONS=true` |
 | `NetworkPolicy` | Ingress from admitted namespaces (§10.2); egress to upstream services; worker and API pods also egress to the platform Temporal frontend (ENT-D1) |
-| `AuthorizationPolicy` (`authz-policy.yaml`) | Istio ALLOW policy, rendered when `callers.enabled` and `callers.istio.enabled` (staging, prod). Rule 1: namespaces in `callers.istio.existingCallerNamespaces` (`commercial`, `gateway`, `observability`). Rule 2 (when `billingCaller.enabled`): principal `{callers.istio.trustDomain}/ns/{billingCaller.namespace}/sa/{billingCaller.serviceAccountName}` → `GET /api/v1/internal/tenants/*` only. Istio `paths` support only exact/prefix/suffix, so the app's `billingReadOnly` narrows this to ENT-I1 (E-5 / BL-OQ-3, B-2). The Deployment receives the same principal as `BILLING_CALLER_PRINCIPAL` |
+| `AuthorizationPolicy` (`authz-policy.yaml`) | Istio ALLOW policy, rendered when `callers.enabled` and `callers.istio.enabled` (staging, prod). Rule 1: namespaces in `callers.istio.existingCallerNamespaces` (`commercial`, `gateway`, `observability`). Rule 2 (when `billingCaller.enabled`): principal `{callers.istio.trustDomain}/ns/{billingCaller.namespace}/sa/{billingCaller.serviceAccountName}` → `GET /api/v1/internal/tenants/*` only. Istio `paths` support only exact/prefix/suffix, so the app's `billingReadOnly` narrows this to ENT-I1 (E-5 / BL-OQ-3, B-2). The Deployment receives the same principal as `BILLING_CALLER_PRINCIPAL`. A second, DENY policy `*-ent-i3-caller` (when `usageMeteringCaller.enabled`) refuses `POST */entitlements/drawdown` (ENT-I3) from any principal but `{trustDomain}/ns/{usageMeteringCaller.namespace}/sa/{usageMeteringCaller.serviceAccountName}`; Usage & Metering is in `commercial`, which Rule 1 admits, so only a DENY can narrow it. The Deployment receives that principal as `USAGE_METERING_CALLER_PRINCIPAL` (UM-OQ-3) |
 | `ServiceMonitor` | Scrape `:9090/metrics` every 30 s |
 | `PrometheusRule` | Alerts defined in §11.3 |
 | `HTTPRoute` | Internal mesh routing only; no ingress gateway route |

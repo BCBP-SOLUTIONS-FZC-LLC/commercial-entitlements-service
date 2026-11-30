@@ -6,6 +6,15 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — Usage & Metering hand-off UM-OQ-6 and UM-OQ-3
+
+- **`quota-reset` deleted last month's usage counters before Usage & Metering read them (UM-OQ-6).** The job runs at 00:00 UTC on the 1st and cleared month M−1; Usage & Metering takes its final API sample at 00:00:05 and re-reads for late re-closes. It now clears month **M−2** (`clearedPeriod`). Counters are month-keyed, so keeping M−1 does not change enforcement. Retention of ≥ 7 days is the Rate Limit Service's (it writes the keys); the LLD's "end of period + 60 s" TTL was not something this service sets and is corrected.
+- **Any in-mesh caller with an `x-service-token` could record a drawdown (UM-OQ-3).** ENT-I3 is now admitted only for `cluster.local/ns/commercial/sa/commercial-usage-metering` where Istio is enforced (staging, prod):
+  - Istio DENY `AuthorizationPolicy` `*-ent-i3-caller` refuses `POST */entitlements/drawdown` from any other principal (Usage & Metering is in `commercial`, which the ALLOW policy admits wholesale).
+  - App check `drawdownCallerRequired` on new env `USAGE_METERING_CALLER_PRINCIPAL` answers `403` to any other caller, token or not. `internalServiceRequired` also admits that principal, so Usage & Metering no longer needs `x-service-token`.
+  - New Helm values `usageMeteringCaller`. Dev (no mesh) renders neither, so ENT-I3 there is unchanged.
+- Tests: `clearedPeriod`, ENT-I3 caller matrix (`usage_metering_caller_test.go`), Helm (`test/helm/usage_metering_caller_test.go`). LLD rev 1.32.
+
 ### Changed — ENT-D13 token ceiling is authoritative (UM-OQ-1, ENT-D13a–e)
 
 UM-OQ-1 (HLD v0.73 CD-62) made this service the only writer of the Gateway token ceiling `quota:tenant:{id}:llm_token_quota_monthly`; the Rate Limit Service enforces against it and refuses a tenant whose key is missing (fail-closed, ENT-RISK-1).

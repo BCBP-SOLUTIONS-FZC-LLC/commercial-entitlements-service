@@ -11,8 +11,13 @@ import (
 
 // QuotaReset deletes stale per-period usage counters in Valkey at billing
 // period rollover (ENT-D13). Uses SCAN+DEL on the pattern
-// quota:usage:*:{limitKey}:{prevPeriod} to clear all tenants in one pass
+// quota:usage:*:{limitKey}:{period} to clear all tenants in one pass
 // without enumerating tenant IDs from Postgres.
+//
+// It clears month M−2, not the month that just ended (UM-OQ-6). Usage &
+// Metering takes the final sample of month M−1 at 00:00:05 UTC on the 1st and
+// may re-read it for late re-closes, while this job runs at 00:00; counters
+// are month-keyed, so keeping M−1 does not affect enforcement in month M.
 func QuotaReset(ctx context.Context, jctx *Context) (Result, error) {
 	var res Result
 	if jctx.Cache == nil {
@@ -22,7 +27,7 @@ func QuotaReset(ctx context.Context, jctx *Context) (Result, error) {
 
 	now := time.Now().UTC()
 	period := now.Format("2006-01")
-	prevPeriod := now.AddDate(0, -1, 0).Format("2006-01")
+	prevPeriod := clearedPeriod(now)
 
 	jctx.Logger.Info("quota-reset: clearing stale usage counters",
 		"active_period", period, "clearing_period", prevPeriod)
@@ -51,6 +56,14 @@ func QuotaReset(ctx context.Context, jctx *Context) (Result, error) {
 	jctx.Logger.Info("quota-reset complete",
 		"period", prevPeriod, "attempted", res.Attempted, "succeeded", res.Succeeded, "failed", res.Failed)
 	return res, nil
+}
+
+// clearedPeriod returns the period ("YYYY-MM") whose usage counters
+// quota-reset deletes when it runs at now: month M−2 (UM-OQ-6). It counts from
+// the first of the month so day-of-month normalisation cannot skip a month.
+func clearedPeriod(now time.Time) string {
+	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	return first.AddDate(0, -2, 0).Format("2006-01")
 }
 
 // rewriteQuotaCeilings rewrites (SET) every snapshot tenant's ENT-D13 token

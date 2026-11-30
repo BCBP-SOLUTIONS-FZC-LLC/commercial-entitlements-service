@@ -147,9 +147,6 @@ func (c *fakeCacheConsumer) DeleteQuotaCeiling(_ context.Context, _ uuid.UUID, _
 func (c *fakeCacheConsumer) DeleteUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil
 }
-func (c *fakeCacheConsumer) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
-	return nil
-}
 func (c *fakeCacheConsumer) DeleteUsageCounters(_ context.Context, _ domain.LimitKey, _ string) (int64, error) {
 	return 0, nil
 }

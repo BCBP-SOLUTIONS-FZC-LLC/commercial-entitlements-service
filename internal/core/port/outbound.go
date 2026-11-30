@@ -204,9 +204,6 @@ type Cache interface {
 	// DeleteQuotaCeiling removes the ceiling key. Only for a tenant Core no
 	// longer knows (ForgetTenant, F1): the Rate Limit Service then refuses it.
 	DeleteQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) error
-	// ENT-D13: unused; quota-reset deletes month M−2 via DeleteUsageCounters
-	// (UM-OQ-6). Removal tracked as EN-B 1.
-	ResetUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error
 	// DeleteUsageCounter deletes one tenant's usage counter for a period
 	// (conversion counter reset, ENT-D13e).
 	DeleteUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error

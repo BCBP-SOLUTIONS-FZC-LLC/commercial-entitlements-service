@@ -7,12 +7,12 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.33 |
+| Version | 1.35 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
 | Namespace / service account | `commercial` / `commercial-entitlements` |
-| Base HLD | Commercial Domain HLD **v0.62** §5.2 |
+| Base HLD | Commercial Domain HLD **v0.73** §5.2 |
 | Sibling LLDs | `iam-lld-org-membership-service.md` (Core, rev 2.41), `iam-lld-catalog-admin-config-service.md` (Catalog, **v1.57**), `iam-lld-audit-log-service.md` (Audit Log, v0.29) |
 | Deployment stage | Phase 1 (MVP) — not yet deployed to any environment |
 
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.35 | 2026-11-30 | **UM-OQ-2 (ENT-I3 as built) and EN-B tidy-ups; ENT-I3 storage fixed.** Numbered after 1.34 (PR #20). (1) **ENT-I3 failed on every call against Postgres:** the code wrote one `quota_addon_drawdowns` row per request with no `addon_id`, while the table is a per-pack ledger (`addon_id NOT NULL REFERENCES quota_addons`, `tokens_consumed > 0`), so every drawdown hit the FK and a shortfall-only request the CHECK. Migration **000010** adds `quota_addon_drawdown_requests` (one row per request: `tokens_requested`, `tokens_covered`, `shortfall_tokens`, unique `(tenant_id, request_id)`, RLS, `SELECT, INSERT` only) and `quota_addon_drawdowns.drawdown_request_id`; the `request_id` uniqueness moves to the request table; ledger rows get `seq` (FIFO order) and a `NOT VALID` CHECK requiring the request link. ENT-I3 now writes the request row and one ledger row per pack drawn (FIFO); a concurrent replay that loses the race on the unique index returns the recorded request, not a 500; a shortfall references the request; `GetByRequestID` / `ListByTenantAndKey` / `SumCoveredInWindow` read requests. The API is unchanged. (2) **UM-OQ-2:** §5.4 ENT-I3, §4 `quota_addon_drawdowns` and QAD-1 now describe the code: `POST /api/v1/internal/tenants/:id/entitlements/drawdown`, body `{limit_key, tokens_consumed, period_start, request_id?}`, `201`, idempotent on `request_id`, **several drawdowns per tenant and period** (mid-month settlement UM-I2, close, late re-close); no per-period uniqueness. (3) **EN-B:** `Cache.ResetUsageCounter` removed (no callers; counters are month-keyed, §6.3); ENT-D13 row says the Rate Limit Service increments; base HLD v0.73; the e2e harness creates `entitlements_app` and `commercial_entitlements_app` before migrating |
 | 1.33 | 2026-11-30 | **ENT-D8 built: settle before pack expiry (UM-OQ-5).** (1) The `addon-expiry` job now runs `AddonService.ExpireDueAddons` (the reconciler wires the add-on service and the AL-5 audit outbox for this job; before this the job expired packs without an audit entry). Due packs are taken oldest first. With `FEATURE_ADDON_EXPIRY_SETTLEMENT` (default `false`) each pack is first settled through Usage & Metering UM-I2 (`POST /api/v1/internal/tenants/:id/usage/addon-settlements`, `Idempotency-Key: settle:<addon_id>:<expires_at>:<attempt_at>` (new per hourly attempt: Usage & Metering replays a repeated key for 24 h), body `{"reason":"pack_expiry","addon_id"}`; new outbound adapter `usagemetering`, `USAGE_METERING_BASE_URL`, `USAGE_METERING_TIMEOUT`). `200`, or `404 TENANT_NOT_METERED` (nothing used), lets the pack expire; every other outcome defers it. After a successful settlement the pack is **re-read**, because UM-I2's ENT-I3 drawdown changed its balance and `record_version`. (2) **Deferral:** migration **000009** adds `quota_addons.expiry_deferred_since` and `expiry_attempts` (cleared on expiry); new `AddonRepository.RecordExpiryDeferral` and `DeferredExpiryStats`. (3) **Audit:** Audit Log has no `billing.token_addon.expiry_deferred` type (AL-5 answers `422 unknown_entry_type`), so no entry is written on the first deferral; `billing.token_addon.expired` carries `expiry_deferred_since`, `expiry_attempts` and `tokens_settled` instead. Hand-off to Audit Log to add the type. (4) **Metrics and alert:** `commercial_entitlements_addon_expiry_deferrals_total`, gauges `…_addon_expiry_deferred_packs` and `…_addon_expiry_deferred_max_age_seconds` (set every run from the database), alert `CommercialEntitlementsAddonExpiryDeferred` (renamed from the design's `EntitlementsAddonExpiryDeferred` to the repo's `CommercialEntitlements*` convention) with thresholds in Helm `addonExpiryDeferAlert` (§11, §12, §13). Deferred and no-longer-active packs count as the job's `Skipped`, not `Failed`. After three consecutive UM-I2 failures the rest of the run's packs are deferred without calling it; deferral writes and the gauges run detached from the run's deadline; a version conflict after settlement re-reads and retries (up to 3). `cmd/worker` wires the settler under the same flag for the Temporal `ExpiryFanoutWorkflow`. (5) The flag stays off until Usage & Metering serves UM-I2 and admits the reconciler pods (§8.8) |
 | 1.32 | 2026-11-30 | **UM-OQ-6 and UM-OQ-3 (Usage & Metering hand-off).** Follows 1.31 (ENT-D13a–e). (1) **UM-OQ-6:** `quota-reset` clears usage counters of month **M−2**, not M−1, so last month's `quota:usage:*:{YYYY-MM}` keys stay readable for Usage & Metering's final sample (00:00:05 UTC on the 1st, while the job runs at 00:00) and late re-closes. Entitlements sets no TTL on these keys; the "end of period + 60 s" in §6.1/§6.3 was wrong, as was the rollover `SET key 0 EX ttl` reset (no caller), and both are corrected. ENT-I3 routing uses the raw path (`UseRawPath`) so an encoded slash cannot slip past the DENY suffix match. The Rate Limit Service writes the counters and owns their TTL (Usage & Metering asks for ≥ 7 days). (2) **UM-OQ-3:** ENT-I3 is admitted only for principal `cluster.local/ns/commercial/sa/commercial-usage-metering` where Istio is enforced: a DENY `AuthorizationPolicy` (`*-ent-i3-caller`) refuses `POST */entitlements/drawdown` from any other principal, and the app's `drawdownCallerRequired` (`USAGE_METERING_CALLER_PRINCIPAL`) answers `403` to any other caller even with `x-service-token`. `internalServiceRequired` also admits that principal, so Usage & Metering no longer needs `x-service-token`. New Helm values `usageMeteringCaller`; §1, §10.1, §10.2, §12, §13 updated. The ENT-I3 path in §5 is still the LLD's, not the code's (UM-OQ-2, separate change) |
 | 1.30 | 2026-11-30 | **UM-OQ-1 closed: ENT-D13 is the authoritative token-limit model** (Commercial TL + AI team, 30 Nov 2026; Commercial HLD v0.73; Usage & Metering LLD 0.2). Entitlements is the **sole writer** of the Gateway token ceiling `quota:tenant:{id}:llm_token_quota_monthly`. The Rate Limit Service is the sole writer of the consumption counter (`INCR`) and enforces `usage ≤ ceiling`. Usage & Metering only reads the ceiling back and alerts on mismatch, and never writes it. HLD CD-58 configuration rewrite no longer covers the token limit. The ceiling is no longer advisory, so new requirements follow, **required, not yet built**: **ENT-D13a**, ceiling = `V + S` (§6.1); **ENT-D13b**, rewrite triggers and rollover reset; **ENT-D13c**, explicit unlimited sentinel instead of `DEL`; **ENT-D13d**, ceiling write retried and measured, not best-effort; **ENT-D13e**, conversion counter reset owned here, gated on Product E-7 / P-6. **ENT-RISK-1** re-rated: a missing ceiling is now **fail-closed** at the Rate Limit Service (`ENTITLEMENT_UNAVAILABLE`), so a lost key refuses tenants instead of over-serving them. Changed: §2.1, §2.2, §3.4 (new ENT-INV-8), §6.1, §6.3, §7.1, §9.5, §11.2, §11.3, §14.1, §16.1 (new Commercial + AI team group: UM-OQ-14, UM-OQ-15, UM-OQ-16), §16.2 (ENT-D13 row), §16.4 |
@@ -214,7 +215,7 @@ commercial-entitlements/
 │       │   │   │                           # GET /api/v1/tenants/:id/entitlements
 │       │   │   │                           # GET /api/v1/internal/plans
 │       │   │   ├── override_handler.go     # PUT/DELETE /api/v1/operator/tenants/:id/entitlement-overrides/:key
-│       │   │   ├── addon_handler.go        # POST /api/v1/internal/tenants/:id/quota-addons/drawdowns (ENT-I3)
+│       │   │   ├── addon_handler.go        # POST /api/v1/internal/tenants/:id/entitlements/drawdown (ENT-I3)
 │       │   │   │                           # POST /api/v1/operator/tenants/:id/quota-addons (ENT-O5)
 │       │   │   ├── middleware.go           # IdentityBridgeMiddleware, RequireSystemRole, RequireOperatorRole,
 │       │   │   │                           #   RequireTenantOwnerOrAdmin, HandleError, NormalizeAuthErrors,
@@ -365,8 +366,9 @@ erDiagram
     ENTITLEMENT_OVERRIDES ||--o| ENTITLEMENT_SNAPSHOTS : "subscription overrides shape"
     TENANT_TRIAL_ASSIGNMENTS ||--o| ENTITLEMENT_SNAPSHOTS : "trial profile shapes"
     TRIAL_ENTITLEMENT_OVERRIDES ||--o| ENTITLEMENT_SNAPSHOTS : "custom trial limits shape"
-    QUOTA_ADDONS ||--o{ QUOTA_ADDON_DRAWDOWNS : "period drawdown records"
-    QUOTA_ADDON_DRAWDOWNS ||--o| QUOTA_ADDON_SHORTFALLS : "uncovered amount (ENT-D9)"
+    QUOTA_ADDONS ||--o{ QUOTA_ADDON_DRAWDOWNS : "per-pack ledger rows"
+    QUOTA_ADDON_DRAWDOWN_REQUESTS ||--o{ QUOTA_ADDON_DRAWDOWNS : "packs drawn by the request"
+    QUOTA_ADDON_DRAWDOWN_REQUESTS ||--o| QUOTA_ADDON_SHORTFALLS : "uncovered amount (ENT-D9)"
     QUOTA_ADDONS ||--o| ENTITLEMENT_SNAPSHOTS : "addon_balance on llm_token_quota_monthly"
     PLAN_CATALOG_CACHE ||--o{ ENTITLEMENT_SNAPSHOTS : "plan limits base (no DB FK — Catalog-owned)"
     %% outbox_events and pending_audit_entries are written in the same tx as the triggering business write; no FK.
@@ -469,15 +471,28 @@ erDiagram
         timestamptz updated_at
     }
 
+    QUOTA_ADDON_DRAWDOWN_REQUESTS {
+        uuid id PK
+        uuid tenant_id "NOT NULL; UNIQUE(tenant_id, request_id) WHERE request_id IS NOT NULL"
+        text limit_key "NOT NULL"
+        timestamptz period_start "NOT NULL; several requests per period (UM-OQ-2)"
+        uuid request_id "idempotency key (ENT-INV-3)"
+        bigint tokens_requested "NOT NULL; > 0"
+        bigint tokens_covered "NOT NULL; drawn from packs"
+        bigint shortfall_tokens "NOT NULL; covered + shortfall = requested"
+        timestamptz recorded_at
+    }
+
     QUOTA_ADDON_DRAWDOWNS {
         uuid id PK
-        uuid tenant_id "NOT NULL; UNIQUE(tenant_id, period_start) — idempotent per period"
-        date period_start "UTC calendar month start (1st of month); UNIQUE with tenant_id"
-        bigint tokens_drawn "NOT NULL; CHECK >= 0; total drawn across all packs for this period"
-        jsonb pack_draws "NOT NULL; [{addon_id, tokens_drawn}] ordered FIFO"
-        bigint tokens_requested "NOT NULL; consumption reported by Usage & Metering"
-        bigint shortfall_tokens "NOT NULL DEFAULT 0; tokens_requested - tokens_drawn (ENT-D9)"
-        timestamptz created_at
+        uuid addon_id FK "NOT NULL; the pack drawn"
+        uuid drawdown_request_id FK "the ENT-I3 request (000010)"
+        uuid tenant_id "NOT NULL"
+        text limit_key "NOT NULL"
+        bigint tokens_consumed "NOT NULL; > 0; drawn from this pack"
+        timestamptz period_start "NOT NULL"
+        uuid request_id "copied from the request; not unique"
+        timestamptz recorded_at
     }
 
     QUOTA_ADDON_SHORTFALLS {
@@ -518,7 +533,7 @@ erDiagram
     }
 ```
 
-**Uniqueness constraints in the ERD.** Mermaid `erDiagram` has no native composite/partial-unique notation, so each entity's domain uniqueness key is annotated in the comment of its leading column above. Key composite PKs: `ENTITLEMENT_OVERRIDES` and `TRIAL_ENTITLEMENT_OVERRIDES` are keyed on `(tenant_id, limit_key)`; `QUOTA_ADDON_DRAWDOWNS` enforces `UNIQUE (tenant_id, period_start)` for idempotent period-close writes (ENT-I3); `PROCESSED_EVENTS` uses `(event_id, consumer)` for per-consumer deduplication. `TENANT_TRIAL_ASSIGNMENTS` and `ENTITLEMENT_SNAPSHOTS` have a single `tenant_id` PK — at most one row per tenant. `PLAN_CATALOG_CACHE` has no `tenant_id` and no RLS; `PENDING_AUDIT_ENTRIES` and `OUTBOX_EVENTS` are likewise global infrastructure tables.
+**Uniqueness constraints in the ERD.** Mermaid `erDiagram` has no native composite/partial-unique notation, so each entity's domain uniqueness key is annotated in the comment of its leading column above. Key composite PKs: `ENTITLEMENT_OVERRIDES` and `TRIAL_ENTITLEMENT_OVERRIDES` are keyed on `(tenant_id, limit_key)`; `QUOTA_ADDON_DRAWDOWN_REQUESTS` enforces `UNIQUE (tenant_id, request_id)` for idempotent ENT-I3 writes (several per period, UM-OQ-2); `PROCESSED_EVENTS` uses `(event_id, consumer)` for per-consumer deduplication. `TENANT_TRIAL_ASSIGNMENTS` and `ENTITLEMENT_SNAPSHOTS` have a single `tenant_id` PK — at most one row per tenant. `PLAN_CATALOG_CACHE` has no `tenant_id` and no RLS; `PENDING_AUDIT_ENTRIES` and `OUTBOX_EVENTS` are likewise global infrastructure tables.
 
 ---
 
@@ -874,47 +889,61 @@ CREATE POLICY tenant_isolation ON quota_addons
 | QA-6 | `status = 'consumed'` when `remaining_tokens` reaches 0 through any combination of drawdowns and refunds in which the refunded quantity is less than `total_tokens`; `status = 'refunded'` only when cumulative refunds equal the original `total_tokens` (`Σ quota_addon_refunds.tokens_removed = total_tokens`, ENT-D16). The status reflects the disposition of the purchased quantity, not which operation removed the last tokens; `status = 'revoked'` when an operator removes an active pack from which nothing was drawn. None of these states is reversible, and none counts toward the effective set (only `active` packs do). |
 | QA-7 | **Removability (ENT-O5 `remove_unused`, ENT-D16).** A pack is removable only when `status = 'active'` and nothing was drawn: `remaining_tokens + Σ refunds = total_tokens`. Refunded tokens are not use, so an undrawn, partly refunded pack is removable. A non-active pack (including `refunded`) → `400 invalid_action`; a drawn pack → `409 pack_partially_used`. Listings (`GET …/entitlements/addons`) return `refunded_tokens`, `consumed_tokens` and `removable` alongside `total_tokens` and `remaining_tokens`. |
 
-#### `quota_addon_drawdowns` (CD-55)
+#### `quota_addon_drawdown_requests` and `quota_addon_drawdowns` (CD-55; as built rev 1.35)
 
-One record per period close per tenant. Written by ENT-I3 (`POST /api/v1/internal/tenants/:id/quota-addons/drawdowns`) when Usage & Metering reports a period's add-on consumption at rollover. Idempotent on `(tenant_id, period_start)`. Records which packs were drawn from (FIFO) and by how much.
+ENT-I3 (`POST /api/v1/internal/tenants/:id/entitlements/drawdown`) records each add-on consumption report from Usage & Metering as **one request row plus one ledger row per pack drawn**. Usage & Metering sends **several reports per tenant and period**: a mid-month settlement when a pack expires (UM-I2, ENT-D8), the month close, and late re-closes. Each carries its own deterministic `request_id` (UUID v5), which makes it idempotent (ENT-INV-3). There is no per-period uniqueness (UM-OQ-2).
 
 ```sql
-CREATE TABLE quota_addon_drawdowns (
-  id              uuid          NOT NULL PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id       uuid          NOT NULL,
-  period_start    date          NOT NULL,                       -- UTC calendar month start (1st of month)
-  tokens_drawn    bigint        NOT NULL CHECK (tokens_drawn >= 0),   -- tokens actually covered by add-on packs
-  tokens_requested bigint       NOT NULL CHECK (tokens_requested >= 0), -- consumption reported by Usage & Metering (ENT-D9)
-  shortfall_tokens bigint       NOT NULL DEFAULT 0 CHECK (shortfall_tokens >= 0),
-  pack_draws      jsonb         NOT NULL DEFAULT '[]',          -- [{addon_id, tokens_drawn}] ordered FIFO
-  created_at      timestamptz   NOT NULL DEFAULT now(),
-  CONSTRAINT uq_drawdown_period UNIQUE (tenant_id, period_start),
-  CONSTRAINT chk_drawdown_sum CHECK (tokens_drawn + shortfall_tokens = tokens_requested)
+-- One row per ENT-I3 request (migration 000010).
+CREATE TABLE quota_addon_drawdown_requests (
+  id                uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id         uuid        NOT NULL,
+  limit_key         text        NOT NULL,
+  period_start      timestamptz NOT NULL,       -- as sent by Usage & Metering (month start, or the conversion moment, ENT-D13e)
+  request_id        uuid,                       -- idempotency key
+  tokens_requested  bigint      NOT NULL CHECK (tokens_requested > 0),
+  tokens_covered    bigint      NOT NULL,       -- drawn from packs
+  shortfall_tokens  bigint      NOT NULL,       -- not covered (ENT-D9)
+  recorded_at       timestamptz NOT NULL DEFAULT now(),
+  CHECK (tokens_covered >= 0 AND shortfall_tokens >= 0
+         AND tokens_covered + shortfall_tokens = tokens_requested)
 );
+CREATE UNIQUE INDEX uniq_quota_drawdown_requests_request
+  ON quota_addon_drawdown_requests (tenant_id, request_id) WHERE request_id IS NOT NULL;
+-- RLS enabled + forced, tenant_isolation policy; app role: SELECT, INSERT only.
 
-CREATE INDEX idx_drawdown_tenant
-  ON quota_addon_drawdowns (tenant_id, period_start DESC);
-
-ALTER TABLE quota_addon_drawdowns ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON quota_addon_drawdowns
-  USING (tenant_id = current_setting('app.tenant_id')::uuid);
+-- One ledger row per pack drawn (migration 000001; drawdown_request_id 000010).
+CREATE TABLE quota_addon_drawdowns (
+  id                  uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  addon_id            uuid        NOT NULL REFERENCES quota_addons(id) ON DELETE RESTRICT,
+  drawdown_request_id uuid        REFERENCES quota_addon_drawdown_requests(id) ON DELETE RESTRICT,
+  tenant_id           uuid        NOT NULL,
+  limit_key           text        NOT NULL,
+  tokens_consumed     bigint      NOT NULL CHECK (tokens_consumed > 0),
+  period_start        timestamptz NOT NULL,
+  request_id          uuid,                   -- copied from the request; not unique
+  seq                 smallint,               -- FIFO position within the request (1, 2, …)
+  recorded_at         timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT quota_drawdowns_request_required
+    CHECK (drawdown_request_id IS NOT NULL AND seq IS NOT NULL) NOT VALID
+);
 ```
 
 **Notes:**
 
-- One record per `(tenant_id, period_start)` — idempotent via `UNIQUE (tenant_id, period_start)`. ENT-I3 returns `200` (not an error) on a duplicate write (`drawdown_already_recorded`).
-- Each drawdown record is per individual addon pack (`addon_id`), recording `tokens_consumed` for that pack in the period.
-- Financial record — retained 7 years (§15.1); **not** deleted on `TenantOffboarded` or `TenantMembershipsPurged`.
-- `period_start` is a `date` (UTC calendar month start, 1st of month). An `invalid_period_start` error is returned if it is not the 1st of a month.
+- A request fully in shortfall (no active balance) has a request row and **no** ledger rows; its `quota_addon_shortfalls` row references the request (`drawdown_id` = request `id`).
+- `SumCoveredInWindow` (the `Sc` of the ENT-D13a ceiling) sums `tokens_covered` of the requests whose `period_start` is in the window.
+- Financial records, retained 7 years (§15.1). Neither table is deleted on `TenantOffboarded` or `TenantMembershipsPurged`; the ledger references packs `ON DELETE RESTRICT`.
+- `period_start` is stored as sent. It is not required to be the 1st of a month: after a conversion reset, Usage & Metering sends the conversion moment (ENT-D13e).
 
-**`quota_addon_drawdowns` invariants:**
+**Drawdown invariants:**
 
 | # | Invariant |
 |---|---|
-| QAD-1 | `UNIQUE (tenant_id, period_start)` — one drawdown record per period per tenant. ENT-I3 is idempotent: a redelivered call finds the existing row and returns `200` without re-drawing. |
-| QAD-2 | Written by ENT-I3 only (Usage & Metering at period-close). No operator or event consumer path writes this table. |
-| QAD-3 | Financial record — retained 7 years for compliance (§15.1). Never deleted, including on `TenantMembershipsPurged`. |
-| QAD-4 | `tokens_drawn + shortfall_tokens = tokens_requested`. When `shortfall_tokens > 0`, a `quota_addon_shortfalls` row is written in the same transaction (QAS-1); the uncovered amount is never discarded (ENT-D9). |
+| QAD-1 | `UNIQUE (tenant_id, request_id)` on `quota_addon_drawdown_requests`: one request per idempotency key. A replay (same `request_id`) returns the recorded request without drawing again (ENT-INV-3). **Several requests per tenant and period are allowed** (UM-OQ-2) |
+| QAD-2 | Written by ENT-I3 only (Usage & Metering). No operator or event consumer path writes either table |
+| QAD-3 | Financial records, retained 7 years for compliance (§15.1). Never deleted, including on `TenantMembershipsPurged` |
+| QAD-4 | For each request, Σ ledger `tokens_consumed` = `tokens_covered`, and `tokens_covered + shortfall_tokens = tokens_requested` (CHECK on the request row). When `shortfall_tokens > 0`, a `quota_addon_shortfalls` row referencing the request is written in the same transaction (QAS-1); the uncovered amount is never discarded (ENT-D9) |
 
 #### `quota_addon_refunds` (F-3, BL-OQ-20 W-5)
 
@@ -1191,7 +1220,7 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 | `entitlement_snapshots` | **This service** (cache, not source of truth) | Re-compute on every event / override mutation | **Yes** — from all override tables + CAT-I2 (with `trial_profiles`) + I-17 |
 | `plan_catalog_cache` | Catalog / Admin Config Service (authoritative) | Replaced on `PlanCatalogChanged` and TTL backstop | **Yes** — from CAT-I2 |
 | `quota_addons` | **This service** | Written on `TenantQuotaAddOnChanged`; updated by drawdown, expiry, Billing refund, operator correction, purge forfeiture (E-9) | No — business data (purchased packs) |
-| `quota_addon_drawdowns` | **This service** | Written by ENT-I3 at period close; idempotent per `(tenant_id, period_start)` | No — financial record of period consumption |
+| `quota_addon_drawdowns` | **This service** | Per-pack ledger written by ENT-I3, with its request in `quota_addon_drawdown_requests`; idempotent per `(tenant_id, request_id)`, several per period | No — financial record of period consumption |
 | `quota_addon_shortfalls` | **This service** | Written by ENT-I3 when reported consumption exceeds the balance; resolved by operators (ENT-O7) | No — financial reconciliation record |
 | `pending_audit_entries` | **This service** (transient buffer) | Written in same tx as any operator mutation; deleted on AL-5 delivery | No, but harmless to lose — Audit Log is the system of record |
 
@@ -1224,7 +1253,7 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 | `PUT /api/v1/operator/tenants/:id/entitlements/trial-profile` | `x-tenant-roles` contains `platform_operator`; re-checked in handler |
 | `PUT /api/v1/operator/tenants/:id/entitlements/trial-overrides/:key` | Same |
 | `DELETE /api/v1/operator/tenants/:id/entitlements/trial-overrides/:key` | Same |
-| `POST /api/v1/internal/tenants/:id/quota-addons/drawdowns` | mTLS caller is `commercial-usage-metering` (namespace `commercial`): Istio DENY policy `*-ent-i3-caller` and app check `drawdownCallerRequired` on `USAGE_METERING_CALLER_PRINCIPAL`, staging and prod (UM-OQ-3) |
+| `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | mTLS caller is `commercial-usage-metering` (namespace `commercial`): Istio DENY policy `*-ent-i3-caller` and app check `drawdownCallerRequired` on `USAGE_METERING_CALLER_PRINCIPAL`, staging and prod (UM-OQ-3) |
 | `POST /api/v1/operator/tenants/:id/quota-addons` | `x-tenant-roles` contains `platform_operator`; re-checked in handler |
 
 ### 5.3 Endpoint catalogue
@@ -1239,7 +1268,7 @@ Reachable mesh-internally only (never through ingress Envoy). Identity from mTLS
 |---|---|---|---|---|
 | ENT-I1 | `GET /api/v1/internal/tenants/:id/entitlements` | Usage & Metering, Workflow Definition (W-3), Workflow Execution (W-4), Tender Service (CD-33), **Billing** (`GET` only; B-P19 eligibility, B-P20 add-on purchase check — reads `limits.llm_token_quota_monthly.value` and `addon_eligibility.llm_tokens`; 1 s timeout, fails closed) | The effective entitlement set — primary read path | yes (Valkey 5 min) |
 | ENT-I2 | `GET /api/v1/internal/plans` | Mesh services | Cached pass-through of Catalog CAT-I2 | yes (plan_catalog_cache) |
-| ENT-I3 | `POST /api/v1/internal/tenants/:id/quota-addons/drawdowns` | Usage & Metering only (`commercial-usage-metering` SA) | Record period add-on consumption at rollover; idempotent per `(tenant_id, period_start)`; FIFO drawdown (CD-55) | no |
+| ENT-I3 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | Usage & Metering only (`commercial-usage-metering` SA) | Record period add-on consumption at rollover; idempotent per `request_id`; several per tenant and period (UM-OQ-2) | no |
 
 #### Tenant routes
 
@@ -1554,55 +1583,55 @@ Post-commit: evict `ent:tenant:{id}` from Valkey.
 
 **AL-5 `entry_type`:** `config.trial_override.set` / `config.trial_override.removed`.
 
-#### ENT-I3 — `POST /api/v1/internal/tenants/:id/quota-addons/drawdowns` (CD-55)
+#### ENT-I3 — `POST /api/v1/internal/tenants/:id/entitlements/drawdown` (CD-55; as built rev 1.35, UM-OQ-2)
 
-Called by Usage & Metering at UTC calendar month rollover to record how many add-on tokens the tenant consumed during the closing period. Idempotent on `(tenant_id, period_start)`.
+Called by Usage & Metering to record add-on tokens a tenant consumed: at a mid-month settlement before a pack expires (UM-I2, ENT-D8), at the month close, and at late re-closes. **Several calls per tenant and period are expected**; each is idempotent on its own `request_id` (deterministic UUID v5 on Usage & Metering's side).
 
 **Auth:** mTLS caller must be `commercial-usage-metering` (principal `cluster.local/ns/commercial/sa/commercial-usage-metering`). Where Istio is enforced (staging, prod) a DENY `AuthorizationPolicy` refuses any other principal, and the app (`drawdownCallerRequired`, `USAGE_METERING_CALLER_PRINCIPAL`) answers `403` to any other caller, `x-service-token` or not (UM-OQ-3). In dev (no mesh) the variable is unset and any admitted internal caller may call ENT-I3.
 
-**Request body:**
+**Request body** (`RecordDrawdownBody`, `dto.go`):
 
 ```json
 {
-  "period_start":  "2026-11-01",
-  "tokens_drawn":  750000
+  "limit_key":       "llm_token_quota_monthly",
+  "tokens_consumed": 750000,
+  "period_start":    "2026-11-01T00:00:00Z",
+  "request_id":      "6f1c2a9e-5b7d-5e3a-9c41-2d8f0b7a1e55"
 }
 ```
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `period_start` | ISO date (`YYYY-MM-DD`) | Yes | First day of the UTC calendar month being closed |
-| `tokens_drawn` | integer ≥ 0 | Yes | Total add-on tokens the tenant consumed that period, as computed by Usage & Metering (stored as `tokens_requested`) |
+| `limit_key` | string | Yes | A known limit key; in practice `llm_token_quota_monthly` |
+| `tokens_consumed` | integer > 0 | Yes | Add-on tokens consumed, as computed by Usage & Metering (stored as `tokens_requested`) |
+| `period_start` | RFC 3339 timestamp | Yes | Start of the period or segment the tokens belong to (month start, or the conversion moment, ENT-D13e). Used for the ENT-D13a `Sc` window |
+| `request_id` | UUID | No (always sent by Usage & Metering) | Idempotency key. `400` if not a UUID |
 
 **Processing — FIFO drawdown:**
-1. Reject if `(tenant_id, period_start)` already exists in `quota_addon_drawdowns` → `200` (idempotent replay).
-2. Load all `active` `quota_addons` for the tenant ordered by `expires_at ASC NULLS LAST, created_at ASC` (soonest-expiring first).
-3. Draw down packs sequentially: subtract from `remaining_tokens` until `tokens_drawn` is satisfied or packs exhausted.
-4. If total available `remaining_tokens` < `tokens_drawn` → drain every active pack to zero and record the **uncovered amount** as a shortfall (ENT-D9): `shortfall_tokens = tokens_drawn − covered`. Never an error and never a negative balance, but never silent either: in the same transaction insert a `quota_addon_shortfalls` row (`status = open`) and a `pending_audit_entries` row (`billing.token_addon.drawdown_shortfall`, with requested, covered and shortfall tokens), and after commit increment the shortfall metrics (§11.2). Then apply the ENT-D11 policy in the same transaction: first set `escalated` per QAS-7; then, if the shortfall is **not escalated** and `shortfall_tokens` ≤ `SHORTFALL_TOLERANCE_TOKENS` **and** ≤ `SHORTFALL_TOLERANCE_PCT` % of `tokens_drawn`, resolve it as `accepted_loss` (`auto_accepted = true`, `resolved_by` = `commercial-system`) and add a `billing.token_addon.shortfall_resolved` audit row. An escalated shortfall is never auto-accepted (ENT-D12). Above tolerance it stays `open` and `EntitlementsAddonShortfall` fires; escalation fires `EntitlementsAddonShortfallEscalated` (§11.3).
-5. Mark any fully drained packs `status = 'consumed'`.
-6. Insert `quota_addon_drawdowns` row with `tokens_requested`, `tokens_drawn` (covered), `shortfall_tokens` and the `pack_draws` JSON array.
-7. Recompute effective `llm_token_quota_monthly` and upsert snapshot.
-8. Enqueue `TenantEntitlementsChanged` in outbox.
+1. If `request_id` was already recorded for the tenant → return the recorded request (`201`, same body), no new draw (ENT-INV-3, QAD-1). A concurrent call with the same `request_id` that passes this check loses on the unique index in step 5, rolls back, and also returns the recorded request.
+2. Load the tenant's `active` packs for `limit_key` with `remaining_tokens > 0`, ordered by `expires_at ASC NULLS LAST, created_at ASC` (soonest-expiring first).
+3. Draw sequentially: subtract from each pack's `remaining_tokens` until `tokens_consumed` is covered or the packs are exhausted; a pack drawn to 0 becomes `consumed`.
+4. If total available `remaining_tokens` < `tokens_consumed` → drain every active pack to zero and record the **uncovered amount** as a shortfall (ENT-D9): `shortfall_tokens = tokens_consumed − covered`. Never an error and never a negative balance, but never silent either: in the same transaction insert a `quota_addon_shortfalls` row (`status = open`) and a `pending_audit_entries` row (`billing.token_addon.drawdown_shortfall`, with requested, covered and shortfall tokens), and after commit increment the shortfall metrics (§11.2). Then apply the ENT-D11 policy in the same transaction: first set `escalated` per QAS-7; then, if the shortfall is **not escalated** and `shortfall_tokens` ≤ `SHORTFALL_TOLERANCE_TOKENS` **and** ≤ `SHORTFALL_TOLERANCE_PCT` % of `tokens_drawn`, resolve it as `accepted_loss` (`auto_accepted = true`, `resolved_by` = `commercial-system`) and add a `billing.token_addon.shortfall_resolved` audit row. An escalated shortfall is never auto-accepted (ENT-D12). Above tolerance it stays `open` and `EntitlementsAddonShortfall` fires; escalation fires `EntitlementsAddonShortfallEscalated` (§11.3).
+5. In one transaction (`RunInTx`): update the packs (optimistic lock, CONC-1), insert the `quota_addon_drawdown_requests` row and one `quota_addon_drawdowns` ledger row per pack drawn, and the shortfall row if any.
+6. After commit: drawdown and shortfall metrics; recompute the effective set (advisory: a failure is logged, the drawdown stands), which writes the snapshot, enqueues `TenantEntitlementsChanged` and rewrites the ENT-D13 ceiling.
 
-All steps atomic in one transaction (`RunInTx`).
+> **As built:** the shortfall policy in step 4 (escalation, tolerance auto-accept) is applied when the shortfall row is built (`buildShortfall`); its status is `auto_accepted` or `pending_approval`. The AL-5 audit rows named in step 4 are not written by this path.
 
-**Success response `200`:**
+**Success response `201`** (`DrawdownResponse`):
 
 ```json
 {
-  "tenant_id":     "a1b2c3d4-0001-0001-0001-000000000001",
-  "period_start":  "2026-11-01",
-  "tokens_requested": 750000,
-  "tokens_drawn":  750000,
-  "shortfall_tokens": 0,
-  "shortfall_id":  null,
-  "shortfall_disposition": null,
-  "packs_drawn": [
-    {"addon_id": "uuid-pack-1", "tokens_drawn": 500000},
-    {"addon_id": "uuid-pack-2", "tokens_drawn": 250000}
-  ]
+  "id":              "0b7e…",
+  "tenant_id":       "a1b2c3d4-0001-0001-0001-000000000001",
+  "limit_key":       "llm_token_quota_monthly",
+  "tokens_consumed": 750000,
+  "period_start":    "2026-11-01T00:00:00Z",
+  "request_id":      "6f1c2a9e-5b7d-5e3a-9c41-2d8f0b7a1e55",
+  "recorded_at":     "2026-12-01T00:00:07Z"
 }
 ```
+
+`tokens_consumed` in the response is the **covered** amount (drawn from packs); `id` is the request's id. Errors: `400` (validation, unknown `limit_key`, bad `request_id`), `401`/`403` (caller), `409 optimistic_lock_conflict` (a concurrent change to a pack; retry with the same `request_id`).
 
 #### ENT-O5 — `POST /api/v1/operator/tenants/:id/quota-addons` (CD-55)
 
@@ -1732,7 +1761,7 @@ Compute effective set → upsert snapshot → SET Valkey → return response
 - **Event-driven recompute:** Consumer processes event → recomputes → upserts snapshot → evicts Valkey key. All within the consumer's message processing before SQS `ack`.
 - **Cold start:** If Valkey is unavailable, the service falls back to Postgres snapshot directly. If both are unavailable and no snapshot exists, the service returns `503`.
 - **Enforcement ceiling key (ENT-D13, authoritative since UM-OQ-1; target behaviour ENT-D13a–d, §6.1):** Set post-commit by every recompute that writes a snapshot. To stop a stable tenant losing it to the 32-day TTL (R-1, ENT-RISK-1), two paths **refresh** it with `SET NX` + `EXPIRE`, which restores a missing key and extends the TTL but never replaces an existing value, so a refresh from an older snapshot cannot overwrite a newer ceiling: (a) a no-op recompute that is **not** inside a transaction (in inbox join mode the snapshot read may be the transaction's own uncommitted write, ENT-RISK-3, so it is skipped there); (b) the monthly `quota-reset` job, for every tenant that has a snapshot. Tenants Core no longer knows have their snapshot and ceiling deleted (F1), so they are not refreshed. If a set fails (ENT-D13d, built 1.31: retried 3× in the adapter, counted, and alerted; CACHE-1 does not apply to this key), the stale value stays until the next recompute that writes; refreshes do not correct a stale value, only a missing one. A recompute that writes a *new* set inside an inbox transaction can still put the key ahead of Postgres if that transaction rolls back (ENT-RISK-3).
-- **Usage counters at rollover (ENT-D13):** No reset is written. Counters are month-keyed (`…:{YYYY-MM}`), so the new month starts from an empty key the Rate Limit Service creates. `quota-reset` deletes month M−2 so month M−1 stays readable for Usage & Metering (UM-OQ-6). `Cache.ResetUsageCounter` has no callers (EN-B 1, separate change). The reset is retried on the next recompute cycle.
+- **Usage counters at rollover (ENT-D13):** No reset is written. Counters are month-keyed (`…:{YYYY-MM}`), so the new month starts from an empty key the Rate Limit Service creates. `quota-reset` deletes month M−2 so month M−1 stays readable for Usage & Metering (UM-OQ-6). `Cache.ResetUsageCounter` was removed (EN-B 1, rev 1.35). The reset is retried on the next recompute cycle.
 
 ### 6.4 Postgres snapshot — `entitlement_snapshots`
 
@@ -2367,7 +2396,7 @@ All `/api/v1/operator/*` handlers re-check `x-tenant-roles` contains `platform_o
 | `GET /api/v1/internal/tenants/:id/entitlements` — full compute: I-17 + CAT-I2 + merge (ENT-I1 cold) | < 200 ms |
 | `GET /api/v1/internal/plans` (ENT-I2 — plan_catalog_cache read) | < 10 ms |
 | `PUT /api/v1/operator/tenants/:id/entitlement-overrides/:key` (ENT-O1 — 5-table tx) | < 100 ms |
-| `POST /api/v1/internal/tenants/:id/quota-addons/drawdowns` (ENT-I3 — FIFO drawdown) | < 50 ms |
+| `POST /api/v1/internal/tenants/:id/entitlements/drawdown` (ENT-I3 — FIFO drawdown) | < 50 ms |
 | **Inbound event freshness** — producer publish → `entitlement_snapshots` reflects it | 30 s p99 |
 | `TenantEntitlementsChanged` outbox → SNS publish latency | 5 s p99 (platform outbox SLO) |
 
@@ -2579,7 +2608,7 @@ resources:
 | Duplicate trigger starts no second run | Integration | Workflow ID reuse policy; `AlreadyStarted` = ack |
 | No-op recompute writes nothing | Postgres | ENT-INV-6 |
 | Drawdown above balance records a shortfall, audit row and metric in one tx | Postgres | ENT-D9, QAD-4, QAS-1 |
-| Replayed ENT-I3 with a shortfall creates no second shortfall | Postgres | `uq_shortfall_period`, QAD-1 |
+| Replayed ENT-I3 (same `request_id`) draws nothing and creates no second shortfall; several requests per period; a request spanning packs writes one ledger row per pack (`test/postgres/drawdown_ent_i3_test.go`) | Postgres | QAD-1, QAD-4, ENT-INV-3 |
 | ENT-O7 resolve requires resolution and reason; resolved is final | Unit + Postgres | QAS-3 |
 | Shortfall within tolerance auto-accepted and audited in the ENT-I3 transaction | Postgres | QAS-5 |
 | Correction/escalation dispositions require `disposition_ref`; owner derived | Unit + Postgres | QAS-6 |
@@ -2833,9 +2862,9 @@ Tender Service namespace, ServiceAccount, and pod label are needed to admit Tend
 | ENT-D12 | Shortfall defaults approved: tolerance 10,000 tokens and 1 %, high-value 250,000 tokens, repetition 2 within 3 periods; configuration-driven, adjustable after production review; high-value or repeated shortfalls always go to operator review and Commercial escalation | Commercial | 2026-11-18 |
 | ENT-D8 | Add-on packs stay active past expiry when final usage reconciliation cannot complete because Usage & Metering is unavailable; retried on every `addon-expiry` reconciler run and expired only after a successful drawdown; deferrals measured and alerted (first-deferral audit entry pending Audit Log's `expiry_deferred` type, rev 1.33); reconciliation correctness over strict expiry timing (§8.8, QA-4, QA-6) | Commercial + Usage & Metering | 2026-11-18 |
 | B-2 | `entitlement_override_history` is retained when `TenantMembershipsPurged` is processed: active state and operational overrides are deleted, history stays as an immutable audit record under the platform's standard audit-retention policy and may be archived; erasure only if Legal identifies a regulatory requirement (EOH-3, §15.2) | Commercial + Finance/Legal | 2026-11-18 |
-| ENT-D13 | **Atomic INCR token enforcement via Valkey (replaces existing Gateway enforcement; Amazon Bedrock).** Existing approach (Gateway → network hop → Rate Limit Service → decision) replaced with atomic counter enforcement: request arrives at Gateway → Gateway atomically increments `quota:usage:{tenant_id}:llm_token_quota_monthly:{period}` in Valkey by the request token size → result exceeds `quota:tenant:{tenant_id}:llm_token_quota_monthly`? YES → reject `429` before Bedrock is called; NO → allow → call Amazon Bedrock. Eliminates race conditions (TOCTOU) and fail-open (CD-57). Two implementation responsibilities: **(1) Entitlements (this service)** — write `quota:tenant:{tenant_id}:llm_token_quota_monthly` to Valkey on every recompute (effective base + add-on balance, refreshed on every `TenantEntitlementsChanged`); reset `quota:usage:{tenant_id}:llm_token_quota_monthly:{period}` to `0` at period rollover via drawdown recompute; Valkey already in stack (`go-redis/v9`, `VALKEY_URL`, `adapter/outbound/valkey/cache.go`). **(2) AI Team (Rate Limit Service)** — implement atomic INCR against usage counter; read quota ceiling from Valkey key written by Entitlements; no fail-open — enforce from local Valkey cache when upstream unreachable. **Confirmed authoritative 30 Nov 2026 (UM-OQ-1, Commercial TL + AI team; HLD v0.73):** Entitlements is the sole writer of the ceiling; the Rate Limit Service is the sole writer of the counter's increments and enforces; Usage & Metering only reads back and alerts and never writes. HLD CD-58 configuration rewrite no longer covers tokens. Where this row says "Gateway increments", read Rate Limit Service. The ceiling value becomes `V + S` (ENT-D13a), with an explicit unlimited sentinel (ENT-D13c), and a missing key is fail-closed (ENT-RISK-1) | Commercial Team + AI Team | 2026-11-18; confirmed 2026-11-30 |
+| ENT-D13 | **Atomic INCR token enforcement via Valkey (replaces existing Gateway enforcement; Amazon Bedrock).** Existing approach (Gateway → network hop → Rate Limit Service → decision) replaced with atomic counter enforcement: request arrives at Gateway → the Rate Limit Service atomically increments `quota:usage:{tenant_id}:llm_token_quota_monthly:{period}` in Valkey by the request token size → result exceeds `quota:tenant:{tenant_id}:llm_token_quota_monthly`? YES → reject `429` before Bedrock is called; NO → allow → call Amazon Bedrock. Eliminates race conditions (TOCTOU) and fail-open (CD-57). Two implementation responsibilities: **(1) Entitlements (this service)** — write `quota:tenant:{tenant_id}:llm_token_quota_monthly` to Valkey on every recompute (effective base + add-on balance, refreshed on every `TenantEntitlementsChanged`); reset `quota:usage:{tenant_id}:llm_token_quota_monthly:{period}` to `0` at period rollover via drawdown recompute; Valkey already in stack (`go-redis/v9`, `VALKEY_URL`, `adapter/outbound/valkey/cache.go`). **(2) AI Team (Rate Limit Service)** — implement atomic INCR against usage counter; read quota ceiling from Valkey key written by Entitlements; no fail-open — enforce from local Valkey cache when upstream unreachable. **Confirmed authoritative 30 Nov 2026 (UM-OQ-1, Commercial TL + AI team; HLD v0.73):** Entitlements is the sole writer of the ceiling; the Rate Limit Service is the sole writer of the counter's increments and enforces; Usage & Metering only reads back and alerts and never writes. HLD CD-58 configuration rewrite no longer covers tokens. The ceiling value becomes `V + S` (ENT-D13a), with an explicit unlimited sentinel (ENT-D13c), and a missing key is fail-closed (ENT-RISK-1) | Commercial Team + AI Team | 2026-11-18; confirmed 2026-11-30 |
 | ENT-D14 | **Add-on balance after a conversion reversal (Billing E-4, BL-OQ-27 b): kept.** When a trial→paid conversion is reversed the tenant returns to a trial snapshot, and `computeEffectiveSet` step 5 still adds the remaining balance of active `quota_addons` packs to `llm_token_quota_monthly` / `api_request_budget_monthly` (`effective_set.go`). Rationale: a token add-on is a separate purchase; Billing refunds the conversion payment but not the add-on, which is refunded only if an operator refunds it — the customer keeps what they paid for. An operator refund arrives as `TenantQuotaAddOnChanged{reason: refund}` and reduces the pack as usual. No code change; Billing needs no change | Entitlements (Commercial Team) | 2026-11-27 |
-| ENT-D15 | **Add-on changes publish `TenantEntitlementsChanged{cause: addon_change}`; allowed under S-8 (Billing F-4, BL-OQ-20 W-6).** S-8 (BL-OQ-23 c) forbids a separate add-on *balance* event; it does not restrict the effective-set event. Because `llm_token_quota_monthly` includes the remaining add-on balance (§4.6), every add-on write that changes it recomputes and publishes `addon_change` with `changed_keys` naming the moved key: Billing purchase, Billing refund, operator grant/remove (ENT-O5), drawdown at period close (ENT-I3, at most once per tenant per period — confirmed: drawdowns publish too), pack expiry. A recompute that changes nothing publishes nothing (ENT-INV-6). Usage & Metering depends on it to raise the ceiling after a purchase (Billing LLD §8.7 `TenantQuotaRestored`). Audit stays on AL-5 only, as S-8 requires. No code change | Commercial TL | 2026-11-27 |
+| ENT-D15 | **Add-on changes publish `TenantEntitlementsChanged{cause: addon_change}`; allowed under S-8 (Billing F-4, BL-OQ-20 W-6).** S-8 (BL-OQ-23 c) forbids a separate add-on *balance* event; it does not restrict the effective-set event. Because `llm_token_quota_monthly` includes the remaining add-on balance (§4.6), every add-on write that changes it recomputes and publishes `addon_change` with `changed_keys` naming the moved key: Billing purchase, Billing refund, operator grant/remove (ENT-O5), drawdown at period close (ENT-I3, once per ENT-I3 request (several per tenant and period, UM-OQ-2) — confirmed: drawdowns publish too), pack expiry. A recompute that changes nothing publishes nothing (ENT-INV-6). Usage & Metering depends on it to raise the ceiling after a purchase (Billing LLD §8.7 `TenantQuotaRestored`). Audit stays on AL-5 only, as S-8 requires. No code change | Commercial TL | 2026-11-27 |
 | ENT-D16 | **Refunds never reduce `total_tokens`; refund records and pack status carry them.** `quota_addons.total_tokens` is the original purchased (or granted) quantity and is immutable. A Billing refund lowers the effective balance (`remaining_tokens`) and is recorded in `quota_addon_refunds`, which is the system of record for refunded amounts. **Pack status is determined by the disposition of the purchased quantity:** a pack moves to `refunded` (zero effective balance) only when cumulative refunds equal its original `total_tokens`; if it reaches zero remaining balance through any combination of consumption and refunds where the refunded quantity is less than `total_tokens`, the final status is `consumed`. Status therefore reflects the overall disposition of the entitlement, not the operation that removed the final remaining tokens — e.g. 7k drawn then a 3k refund, or a 2k refund then 8k drawn, both end `consumed`. (Refunds are capped at the remaining balance, so cumulative refunds can never exceed `total_tokens`.) Operator actions, entitlement calculations and listings account for refunded quantities: consumed = total − remaining − refunded; a pack is removable only when `active` and nothing was drawn; the effective set counts only `active` packs' remaining balance; listings return `refunded_tokens`, `consumed_tokens`, `removable`. (Before this decision a refund's `total_tokens` decrement was never persisted, so refunded packs looked partly used.) | Commercial (product owner) | 2026-11-27 |
 
 ### 16.3 Sign-off
@@ -2882,7 +2911,7 @@ All errors follow `gincommon.ErrorResponse`: `{"code": "<snake_case>", "message"
 | 404 | `trial_assignment_not_found` | ENT-O3 (GET) | No trial assignment exists |
 | 409 | `optimistic_lock_conflict` | ENT-O1/O3/O4 | `record_version` mismatch; body includes current version |
 | 409 | `concurrent_update` | ENT-O1/O2/O3/O4/O5 | Deadlock/serialisation failure after 3 retries |
-| 409 | `drawdown_already_recorded` | ENT-I3 | `(tenant_id, period_start)` already in `quota_addon_drawdowns` — idempotent, returns 200 |
+| — | (none) | ENT-I3 | A replayed `request_id` is not an error: the recorded request is returned (`201`). There is no `drawdown_already_recorded` code |
 | 503 | `upstream_unavailable` | ENT-I1/T1 | Cannot reach Core I-17; no snapshot exists |
 | 503 | `db_unavailable` | All | Postgres pool unavailable |
 | — | `billing_ref_already_claimed` | Consumer-internal | `billing_ref` already held by a different tenant's pack (insert `ON CONFLICT DO NOTHING` affected 0 rows); event logged at ERROR, counted in `commercial_entitlements_billing_ref_conflict_total`, alerted (`CommercialEntitlementsBillingRefConflict`), and acknowledged (not surfaced as HTTP error; not retried) |

@@ -342,6 +342,7 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 
 	remaining := req.TokensConsumed
 	var updatedAddons []*domain.QuotaAddon
+	var packs []domain.PackDraw
 
 	now := time.Now().UTC()
 	for i := range activeAddons {
@@ -353,6 +354,7 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 			continue
 		}
 		draw := min64(a.RemainingTokens, remaining)
+		packs = append(packs, domain.PackDraw{AddonID: a.ID, Drawn: draw})
 		a.RemainingTokens -= draw
 		remaining -= draw
 		if a.RemainingTokens == 0 {
@@ -366,14 +368,19 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 	tokensDrawn := req.TokensConsumed - remaining
 	shortfall := remaining
 
+	// One request row plus one ledger row per pack drawn (UM-OQ-2; a request
+	// fully in shortfall has no ledger rows).
 	drawdown := &domain.QuotaAddonDrawdown{
-		ID:             uuid.New(),
-		TenantID:       req.TenantID,
-		LimitKey:       req.LimitKey,
-		TokensConsumed: tokensDrawn,
-		PeriodStart:    req.PeriodStart,
-		RequestID:      req.RequestID,
-		RecordedAt:     now,
+		ID:              uuid.New(),
+		TenantID:        req.TenantID,
+		LimitKey:        req.LimitKey,
+		TokensRequested: req.TokensConsumed,
+		TokensConsumed:  tokensDrawn,
+		ShortfallTokens: shortfall,
+		PeriodStart:     req.PeriodStart,
+		RequestID:       req.RequestID,
+		RecordedAt:      now,
+		Packs:           packs,
 	}
 
 	var sfRecord *domain.QuotaAddonShortfall
@@ -398,6 +405,14 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 		return nil
 	})
 	if txErr != nil {
+		// A concurrent call with the same request_id committed first (both
+		// passed the read check above): this transaction rolled back, nothing
+		// was drawn twice; answer with the recorded request (ENT-INV-3).
+		if req.RequestID != nil && errors.Is(txErr, domain.ErrDrawdownAlreadyRecorded) {
+			if existing, err := s.drawdowns.GetByRequestID(ctx, req.TenantID, *req.RequestID); err == nil && existing != nil {
+				return existing, nil
+			}
+		}
 		return nil, txErr
 	}
 

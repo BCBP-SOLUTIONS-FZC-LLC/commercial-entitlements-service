@@ -15,7 +15,7 @@ Go service for the XpertPMS Commercial domain. Resolves each tenant's **effectiv
 | `entitlement_snapshots` — versioned effective limit sets (plan + overrides + addons + trial) per tenant | The plan definition catalog itself (IAM Org Membership / Catalog Admin Config) |
 | `entitlement_overrides` — operator-set per-tenant, per-limit-key value overrides with optional expiry | Subscription lifecycle, seat counts, feature-flag deltas (IAM Org Membership) |
 | `quota_addons` — quota addon packs with per-pack remaining tokens and FIFO drawdown | Raw usage event ingestion (Usage & Metering) |
-| `quota_addon_drawdowns` — idempotent drawdown records (ENT-INV-3) | Billing plan changes / payment events (Billing Service) |
+| `quota_addon_drawdown_requests` + `quota_addon_drawdowns` — ENT-I3 requests (idempotent, ENT-INV-3) and their per-pack ledger | Billing plan changes / payment events (Billing Service) |
 | `quota_shortfalls` — raised when packs are exhausted; operator resolves approve/reject | Tenant provisioning, realm management (Realm Provisioner) |
 | `tenant_trial_assignments` / `trial_entitlement_overrides` — trial profile bundles applied only while `state == trial` | Display identity, membership roles (IAM Org Membership) |
 | `plan_definitions` (Postgres cache + Valkey) — read-through over IAM plan catalog | Workflow execution or tender ACL (Workflow Service / Tender ACL) |

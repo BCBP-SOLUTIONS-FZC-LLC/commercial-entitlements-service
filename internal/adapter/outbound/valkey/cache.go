@@ -275,14 +275,6 @@ func ceilingValue(ceiling *int64) interface{} {
 	return *ceiling
 }
 
-// ResetUsageCounter resets the per-period usage counter to 0 for a tenant+key+period.
-// Not called in production: counters are month-keyed and quota-reset deletes
-// month M−2 via DeleteUsageCounters (UM-OQ-6). Removal tracked as EN-B 1.
-func (c *Cache) ResetUsageCounter(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, period string) error {
-	key := usageCounterKey(tenantID, limitKey, period)
-	return c.rdb.Set(ctx, key, 0, quotaCeilingTTL).Err()
-}
-
 // DeleteUsageCounter deletes one tenant's usage counter for a period
 // (conversion counter reset, ENT-D13e). The Rate Limit Service's next INCR
 // starts it again from 1.

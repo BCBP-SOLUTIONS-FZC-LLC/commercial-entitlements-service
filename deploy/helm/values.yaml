@@ -304,7 +304,7 @@ networkPolicy:
 # Billing Service reads ENT-I1 (GET /api/v1/internal/tenants/:id/entitlements) only.
 # NetworkPolicy: admits pods in the billing namespace to the API port.
 # Istio AuthorizationPolicy: admits its principal to GET /api/v1/internal/tenants/*;
-# the app's billingReadOnly narrows that to ENT-I1. Also sets BILLING_CALLER_PRINCIPAL.
+# the app's readOnlyCallers narrows that to ENT-I1. Also sets BILLING_CALLER_PRINCIPAL.
 billingCaller:
   enabled: true
   namespace: billing
@@ -313,6 +313,49 @@ billingCaller:
     kubernetes.io/metadata.name: billing
   podSelector:
     app.kubernetes.io/name: commercial-billing
+
+# Other callers that read ENT-I1 (GET /api/v1/internal/tenants/:id/entitlements)
+# only, admitted like Billing. For each enabled entry:
+#   - NetworkPolicy: its pods (namespace AND podSelector) to the API port;
+#   - Istio AuthorizationPolicy: its principal to GET /api/v1/internal/tenants/*;
+#   - its principal goes into ENT_I1_READ_PRINCIPALS, and the app's
+#     readOnlyCallers confines it to GET ENT-I1 (403 on any other route).
+# Match by service account and pod labels, never by namespace alone: a
+# namespace may hold other workloads (tender-app holds Tender and Domain
+# Profile too); namespace, serviceAccountName and podSelector are required.
+# Rendered only where Istio is enforced (callers.enabled and
+# callers.istio.enabled: staging, prod). The app confines these callers by
+# their verified principal, so without a mesh (dev) they are not admitted.
+# Callers need an Istio sidecar.
+readCallers:
+  # AI team, Retrieval and Generation API: reads feature_flags
+  # (dedicated_workflow_queue) at run start (C-1, AI team reply 2026-11-30).
+  # Only the API pods carry this name label; its migrate and sweep jobs share
+  # the service account but not the label, and don't call ENT-I1.
+  llm-retrieval-generation:
+    enabled: true
+    namespace: tender-app
+    serviceAccountName: llm-retrieval-generation
+    podSelector:
+      app.kubernetes.io/name: llm-retrieval-generation
+  # Workflow Execution API process: reads feature_flags at instance start
+  # (W-4). Identity read from its chart; enable once Workflow confirms it
+  # (Entitlements note to Workflow, 2026-11-30).
+  workflow-execution-service-api:
+    enabled: false
+    namespace: workflow-app
+    serviceAccountName: workflow-execution-service-api
+    podSelector:
+      app.kubernetes.io/name: workflow-execution-service
+      app.kubernetes.io/component: api
+  # Workflow Definition: reads limits.workflow_template_limit (W-3). Enable
+  # once Workflow confirms the identity.
+  workflow-definition-service:
+    enabled: false
+    namespace: workflow-app
+    serviceAccountName: workflow-definition-service
+    podSelector:
+      app.kubernetes.io/name: workflow-definition-service
 
 # Usage & Metering records add-on drawdowns (ENT-I3) and reads ENT-I1 (UM-OQ-3).
 # It runs in the commercial namespace, which callers.istio.existingCallerNamespaces

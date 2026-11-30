@@ -451,6 +451,9 @@ func main() {
 		// caller admitted to ENT-I3. Helm sets it from usageMeteringCaller
 		// only where Istio is enforced; unset leaves ENT-I3 as before.
 		UsageMeteringPrincipal: os.Getenv("USAGE_METERING_CALLER_PRINCIPAL"),
+		// C-1, W-3, W-4: the other callers admitted to GET ENT-I1 only, by
+		// mTLS principal. Helm sets it from the enabled readCallers.
+		ReadPrincipals: splitList(os.Getenv("ENT_I1_READ_PRINCIPALS")),
 		Postgres: pingerFunc(func(ctx context.Context) error {
 			if hs := pool.Health(ctx); !hs.Healthy {
 				return fmt.Errorf("database not healthy")
@@ -597,6 +600,17 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// splitList splits a comma-separated value into its trimmed, non-empty items.
+func splitList(v string) []string {
+	var out []string
+	for _, item := range strings.Split(v, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func envBool(key string, def bool) bool {

@@ -47,10 +47,11 @@ func operatorRequired() gin.HandlerFunc {
 //     connection the Istio sidecar appends the verified peer certificate's
 //     URI there (APPEND_FORWARD), and Envoy drops the header on a non-mTLS
 //     connection, so with PeerAuthentication STRICT a caller cannot forge it.
-//     billingReadOnly then confines that caller to GET ENT-I1.
+//     readOnlyCallers then confines that caller to GET ENT-I1.
 //
-// Each principal in admitted (UM-OQ-3: Usage & Metering's, which calls
-// ENT-I1 and ENT-I3 with its mesh identity) is admitted the same way.
+// Each principal in admitted is admitted the same way: Usage & Metering's
+// (UM-OQ-3), which calls ENT-I1 and ENT-I3 with its mesh identity, and the
+// ENT-I1 read callers (readOnlyCallers confines those to GET ENT-I1).
 //
 // Without a mesh (local dev) the header is caller-controlled, exactly as
 // x-service-token presence is; the Istio AuthorizationPolicy is the
@@ -140,23 +141,32 @@ func hasRole(roles []string, role string) bool { //nolint:unparam
 	return slices.Contains(roles, role)
 }
 
-// billingReadOnly is layer 3 of W-2 (W-2 app allow-list, BL-OQ-3).
-// It restricts Billing to exactly one route: GET
-// /api/v1/internal/tenants/:id/entitlements (ENT-I1). All other routes return
-// 403, providing defense-in-depth behind the Istio AuthorizationPolicy and
-// NetworkPolicy layers.
+// readOnlyCallers is layer 3 of W-2 (W-2 app allow-list, BL-OQ-3), for every
+// caller admitted to read ENT-I1 only. It restricts each to exactly one route:
+// GET /api/v1/internal/tenants/:id/entitlements (ENT-I1). All other routes
+// return 403, providing defense-in-depth behind the Istio AuthorizationPolicy
+// and NetworkPolicy layers.
 //
-// A request is Billing's when its mTLS principal (X-Forwarded-Client-Cert) is
-// billingPrincipal — the identity Billing actually presents (B-2, F-2) — or
-// when it sends x-service-name: commercial-billing.
-func billingReadOnly(billingPrincipal string) gin.HandlerFunc {
+// A request is a read-only caller's when its mTLS principal
+// (X-Forwarded-Client-Cert) is billingPrincipal — the identity Billing
+// actually presents (B-2, F-2) — or one of readPrincipals (Helm readCallers:
+// the AI team's Retrieval and Generation API (C-1), Workflow Definition W-3
+// and Execution W-4), or when it sends x-service-name: commercial-billing.
+// Empty principals are ignored.
+func readOnlyCallers(billingPrincipal string, readPrincipals ...string) gin.HandlerFunc {
 	const billingCaller = "commercial-billing"
 	const allowedRoute = "/api/v1/internal/tenants/:id/entitlements"
 
+	principals := make([]string, 0, 1+len(readPrincipals))
+	for _, p := range append([]string{billingPrincipal}, readPrincipals...) {
+		if p != "" {
+			principals = append(principals, p)
+		}
+	}
 	return func(c *gin.Context) {
-		isBilling := c.GetHeader(headerServiceName) == billingCaller ||
-			(billingPrincipal != "" && principalFromXFCC(c.GetHeader(headerXFCC)) == billingPrincipal)
-		if !isBilling {
+		readOnly := c.GetHeader(headerServiceName) == billingCaller ||
+			(len(principals) > 0 && slices.Contains(principals, principalFromXFCC(c.GetHeader(headerXFCC))))
+		if !readOnly {
 			c.Next()
 			return
 		}
@@ -164,6 +174,6 @@ func billingReadOnly(billingPrincipal string) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		gincommon.AbortWithProblem(c, problem.NewForbiddenError("commercial-billing is only permitted to read entitlements (ENT-I1)."))
+		gincommon.AbortWithProblem(c, problem.NewForbiddenError("This caller is only permitted to read entitlements (ENT-I1)."))
 	}
 }

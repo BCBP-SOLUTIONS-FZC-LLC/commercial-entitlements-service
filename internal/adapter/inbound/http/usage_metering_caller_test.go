@@ -91,7 +91,7 @@ func TestENTI3_NoPrincipalNoToken_401(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-// Billing stays confined to GET ENT-I1 (billingReadOnly runs first).
+// Billing stays confined to GET ENT-I1 (readOnlyCallers runs first).
 func TestENTI3_BillingPrincipal_403(t *testing.T) {
 	w := serve(umRouter(testUMPrincipal), drawdownRequest(billingXFCC, ""))
 	assert.Equal(t, http.StatusForbidden, w.Code)

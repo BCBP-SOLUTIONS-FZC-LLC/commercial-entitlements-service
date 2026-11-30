@@ -48,3 +48,9 @@ func TestLoggerEnv_NonDev_ReturnsEnv(t *testing.T) {
 	assert.Equal(t, "staging", loggerEnv("staging"))
 	assert.Equal(t, "production", loggerEnv("production"))
 }
+
+func TestSplitList(t *testing.T) {
+	assert.Nil(t, splitList(""))
+	assert.Nil(t, splitList(" , ,"))
+	assert.Equal(t, []string{"a", "b/c"}, splitList(" a ,, b/c ,"))
+}

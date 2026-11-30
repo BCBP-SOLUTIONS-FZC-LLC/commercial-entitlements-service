@@ -116,7 +116,7 @@ func TestInternalServiceRequired_NoToken_Unauthorized(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-// ── billingReadOnly ───────────────────────────────────────────────────────
+// ── readOnlyCallers ───────────────────────────────────────────────────────
 
 func TestBillingReadOnly_NonBillingCaller_Passes(t *testing.T) {
 	w := httptest.NewRecorder()
@@ -124,14 +124,14 @@ func TestBillingReadOnly_NonBillingCaller_Passes(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/operator/tenants/abc/something", nil)
 	req.Header.Set(headerServiceName, "some-other-service")
 	c.Request = req
-	billingReadOnly("")(c)
+	readOnlyCallers("")(c)
 	assert.NotEqual(t, http.StatusForbidden, w.Code)
 }
 
 func TestBillingReadOnly_BillingOnAllowedRoute_Passes(t *testing.T) {
 	r := gin.New()
 	allowedPath := "/api/v1/internal/tenants/:id/entitlements"
-	r.Use(billingReadOnly(""))
+	r.Use(readOnlyCallers(""))
 	r.GET(allowedPath, func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	w := httptest.NewRecorder()
@@ -143,7 +143,7 @@ func TestBillingReadOnly_BillingOnAllowedRoute_Passes(t *testing.T) {
 
 func TestBillingReadOnly_BillingOnOtherRoute_Forbidden(t *testing.T) {
 	r := gin.New()
-	r.Use(billingReadOnly(""))
+	r.Use(readOnlyCallers(""))
 	r.POST("/api/v1/operator/tenants/:id/something", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	w := httptest.NewRecorder()

@@ -51,12 +51,19 @@ func effectiveSetToResponse(es *domain.EffectiveSet) EffectiveSetResponse {
 		}
 		limits[string(k)] = lv
 	}
+	// The contract (LLD §5.2) says feature_flags is always an array, never
+	// null: Workflow Execution and the AI team treat a non-array as an
+	// unreadable answer and fall back.
+	flags := es.FeatureFlags
+	if flags == nil {
+		flags = []string{}
+	}
 	return EffectiveSetResponse{
 		TenantID:         es.TenantID,
 		Version:          es.Version,
 		PlanCode:         es.PlanCode,
 		State:            string(es.State),
-		FeatureFlags:     es.FeatureFlags,
+		FeatureFlags:     flags,
 		ModelTier:        es.ModelTier,
 		Limits:           limits,
 		TrialProfile:     es.TrialProfile,

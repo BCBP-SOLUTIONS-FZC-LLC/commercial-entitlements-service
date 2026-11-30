@@ -6,6 +6,15 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Added — ENT-I1 read callers (AI team C-1; Workflow W-3/W-4)
+
+- **The AI team's Retrieval and Generation API is admitted to ENT-I1, read-only.** It reads `feature_flags` (`dedicated_workflow_queue`) when a run starts. New Helm `readCallers` list: for each enabled entry the NetworkPolicy admits its pods by namespace **and** pod labels, the Istio policy admits its principal to `GET /api/v1/internal/tenants/*`, and the server gets the principal in **`ENT_I1_READ_PRINCIPALS`**. In the app, `billingReadOnly` becomes `readOnlyCallers` and confines these callers, like Billing, to GET ENT-I1. Staging and prod only: dev has no mesh to verify the principal, so it admits no read caller. An enabled entry must name its namespace, service account and a non-empty pod selector.
+- **Workflow Execution (W-4) and Workflow Definition (W-3) were never admitted** in any environment, although the LLD listed them. Their `readCallers` entries are in the chart, **off** until Workflow confirms the identities. Tender is not admitted yet: its identity is unconfirmed.
+
+### Fixed — `feature_flags` could be `null`
+
+- The ENT-I1/ENT-T1 response passed `feature_flags` through unchanged, so a set with no flag list answered `null`, although the contract says it is always an array. Workflow Execution and the AI team treat a non-array as unreadable and fall back. It is now always an array (`[]`).
+
 ### Fixed — every AL-5 audit entry was invalid and dropped
 
 - **Audit Log found all five `recordAudit` call sites invalid.** `platform-audit` validates entries when they are enqueued and drops an invalid one (logged, counted in `platform_audit_invalid_entries_total`); the business transaction still commits, so the entry was silently lost. Nothing was lost in practice, because the service is not deployed.

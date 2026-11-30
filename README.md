@@ -394,7 +394,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 
 | Topic | Guidance |
 |---|---|
-| **Three-layer isolation** | Kubernetes NetworkPolicy (commercial namespace only); PostgreSQL RLS (`FORCE ROW LEVEL SECURITY` + `tenant_isolation` policy on `app.tenant_id` GUC); audit-tagged writes via platform-audit outbox |
+| **Three-layer isolation** | Kubernetes NetworkPolicy (the commercial namespace, plus Billing and the enabled `readCallers` by namespace and pod labels, confined to GET ENT-I1); PostgreSQL RLS (`FORCE ROW LEVEL SECURITY` + `tenant_isolation` policy on `app.tenant_id` GUC); audit-tagged writes via platform-audit outbox |
 | **RLS-6** | `app.tenant_id` is `SET LOCAL` (transaction-scoped) on every pool checkout — a pooled PgBouncer connection can never leak a GUC value to the next caller; CI greps for any non-`LOCAL` `SET` as a forbidden pattern |
 | **Cross-tenant admin** | Requires the `BYPASSRLS` role (`SYSTEM_DATABASE_URL`) — used only by reconciler jobs' cross-tenant sweeps; never the app role |
 | **No JWT parsing** | This service trusts gateway/mesh-injected headers and NetworkPolicy; callers are authenticated by the mesh, not by this service |
@@ -452,6 +452,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | **Required outside dev.** SNS topic for `tenant_entitlements_changed` |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing lifecycle events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to `/api/v1/internal` and confined to GET ENT-I1 (B-2). Unset disables principal admission |
+| `ENT_I1_READ_PRINCIPALS` | — (Helm: the enabled `readCallers`, where Istio is enforced; staging and prod: `cluster.local/ns/tender-app/sa/llm-retrieval-generation`) | Comma-separated mTLS principals of the other callers admitted to GET ENT-I1 only (AI team C-1; Workflow W-3/W-4 once enabled). Empty admits none |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to `/api/v1/internal`, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
 | `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it and defers on failure. Requires `USAGE_METERING_BASE_URL` |
 | `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL for UM-I2 (reconciler `addon-expiry` only) |
@@ -498,11 +499,12 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 | Caller | Endpoints used | Purpose |
 |---|---|---|
 | **Quota Enforcer / Usage & Metering** | ENT-I3 `POST /internal/tenants/:id/entitlements/drawdown` | Record a quota deduction; idempotent via `request_id`; raises shortfall if packs exhausted |
-| **In-mesh services** (any service that gate-checks features) | ENT-I1 `GET /internal/tenants/:id/entitlements` | Read the latest effective set without triggering a recompute |
+| **In-mesh services** (with `x-service-token` or an admitted principal) | ENT-I1 `GET /internal/tenants/:id/entitlements` | Read the latest effective set without triggering a recompute |
 | **In-mesh services / BFF** | ENT-I1b `POST /internal/tenants/:id/entitlements/recompute` | Trigger a full 5-step recompute when the caller knows state has changed |
 | **In-mesh services** | ENT-I2 `GET /internal/tenants/:id/plans/current` | Read the tenant's current plan definition from cache |
 | **Operator tooling** | ENT-O1..O7 (overrides, trial profile, addons, shortfalls) | Lifecycle management of overrides, addon packs, trial profiles, shortfall resolution |
 | **Billing Service** (mTLS principal `cluster.local/ns/billing/sa/commercial-billing`) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Add-on eligibility and purchase checks (`addon_eligibility.llm_tokens`, `limits.llm_token_quota_monthly`). Add-on grants arrive as `TenantQuotaAddOnChanged` events, not HTTP |
+| **AI team Retrieval and Generation API** (mTLS principal `cluster.local/ns/tender-app/sa/llm-retrieval-generation`; Helm `readCallers`, C-1; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `feature_flags` (`dedicated_workflow_queue`) when a run starts. Workflow Definition (W-3) and Execution (W-4) have `readCallers` entries, off until Workflow confirms |
 
 ### 3. Async event dependencies
 

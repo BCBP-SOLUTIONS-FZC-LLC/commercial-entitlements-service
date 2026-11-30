@@ -52,6 +52,12 @@ type RouterConfig struct {
 	// any admitted internal caller (local dev without a mesh).
 	UsageMeteringPrincipal string
 
+	// ReadPrincipals are the mTLS principals of the other callers admitted to
+	// read ENT-I1 only (Helm readCallers: the AI team's Retrieval and
+	// Generation API, C-1; Workflow Definition W-3 and Execution W-4). Each is
+	// admitted to the internal group and confined to GET ENT-I1, like Billing.
+	ReadPrincipals []string
+
 	Postgres  Pinger
 	Cache     Pinger
 	Outbox    Pinger
@@ -148,13 +154,14 @@ func NewRouter(cfg RouterConfig) *Router {
 	api := engine.Group("/api/v1")
 
 	// Internal service-to-service routes (ENT-I1, ENT-I2, ENT-I3).
-	// internalServiceRequired admits x-service-token callers and Billing and
-	// Usage & Metering by their mTLS principals; billingReadOnly confines
-	// Billing to GET ENT-I1; drawdownCallerRequired confines ENT-I3 to Usage &
-	// Metering's principal (UM-OQ-3).
+	// internalServiceRequired admits x-service-token callers, and Billing,
+	// Usage & Metering and the ENT-I1 read callers by their mTLS principals;
+	// readOnlyCallers confines Billing and the read callers to GET ENT-I1;
+	// drawdownCallerRequired confines ENT-I3 to Usage & Metering's principal
+	// (UM-OQ-3).
 	internal := api.Group("/internal")
-	internal.Use(internalServiceRequired(cfg.BillingPrincipal, cfg.UsageMeteringPrincipal))
-	internal.Use(billingReadOnly(cfg.BillingPrincipal))
+	internal.Use(internalServiceRequired(cfg.BillingPrincipal, append([]string{cfg.UsageMeteringPrincipal}, cfg.ReadPrincipals...)...))
+	internal.Use(readOnlyCallers(cfg.BillingPrincipal, cfg.ReadPrincipals...))
 	{
 		internalTenant := internal.Group("/tenants/:id")
 		internalTenant.Use(tenantIDGate())

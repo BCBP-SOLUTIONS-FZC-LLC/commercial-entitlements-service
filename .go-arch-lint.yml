@@ -61,6 +61,7 @@ components:
       - internal/adapter/outbound/valkey
       - internal/adapter/outbound/eventbus
       - internal/adapter/outbound/iamclient
+      - internal/adapter/outbound/usagemetering
       - internal/adapter/outbound/auditrecorder
 
   # Temporal workflow worker + activities + catalog fan-out workflow.

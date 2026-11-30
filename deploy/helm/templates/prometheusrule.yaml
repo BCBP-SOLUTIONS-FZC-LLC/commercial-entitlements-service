@@ -246,6 +246,26 @@ spec:
 
     - name: commercial_entitlements_reconciler
       rules:
+        - alert: CommercialEntitlementsAddonExpiryDeferred
+          expr: |
+            max by (domain, service, environment) (commercial_entitlements_addon_expiry_deferred_max_age_seconds) > {{ mul .Values.addonExpiryDeferAlert.maxAgeHours 3600 }}
+              or
+            max by (domain, service, environment) (commercial_entitlements_addon_expiry_deferred_packs) > {{ .Values.addonExpiryDeferAlert.maxPacks }}
+          for: 0m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: Add-on pack expiry deferred too long or for too many packs (ENT-D8)
+            description: >-
+              Due add-on packs stay active because Usage & Metering could not settle
+              them (UM-I2) before expiry (ENT-D8). Tenants keep using these packs'
+              tokens until the settlement succeeds. Thresholds: oldest deferral over
+              {{ .Values.addonExpiryDeferAlert.maxAgeHours }} h, or more than
+              {{ .Values.addonExpiryDeferAlert.maxPacks }} packs. Check the addon-expiry
+              job logs ("addon expiry deferred") for the UM-I2 error, then Usage &
+              Metering (INGEST_BEHIND, ENTITLEMENTS_UNAVAILABLE, CALLER_NOT_ADMITTED).
+
         - alert: CommercialEntitlementsReconcilerJobFailed
           expr: |
             kube_job_status_failed{

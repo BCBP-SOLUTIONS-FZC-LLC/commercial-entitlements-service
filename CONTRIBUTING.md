@@ -55,6 +55,7 @@ internal/
     valkey/          ← Cache adapter (rueidis) — advisory-only (CACHE-1)
     eventbus/        ← Publisher (single SNS topic, GlueCodec) + outbox runner
     iamclient/       ← HTTP client for IAM Catalog service (plan definitions)
+    usagemetering/   ← HTTP client for Usage & Metering UM-I2 (settle before pack expiry)
     auditrecorder/   ← platform-audit outbox mode (pending_audit_entries)
     metrics/         ← Tier 3 Prometheus collectors (commercial_entitlements_*)
   adapter/temporal/  ← Temporal workflow + activity definitions

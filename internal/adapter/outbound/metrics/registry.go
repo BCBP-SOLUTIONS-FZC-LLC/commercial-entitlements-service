@@ -75,12 +75,16 @@ var (
 	// DrawdownTotal:         limit_key, shortfall ∈ {"yes","no"}
 	// ShortfallRaisedTotal:  limit_key, status
 	// ShortfallResolveTotal: disposition
-	AddonGrantTotal       *prometheus.CounterVec
-	AddonRemoveTotal      prometheus.Counter
-	AddonExpireTotal      prometheus.Counter
-	DrawdownTotal         *prometheus.CounterVec
-	ShortfallRaisedTotal  *prometheus.CounterVec
-	ShortfallResolveTotal *prometheus.CounterVec
+	AddonGrantTotal  *prometheus.CounterVec
+	AddonRemoveTotal prometheus.Counter
+	AddonExpireTotal prometheus.Counter
+	// ENT-D8 deferred pack expiry (reconciler addon-expiry job).
+	AddonExpiryDeferralsTotal     prometheus.Counter
+	AddonExpiryDeferredPacks      prometheus.Gauge
+	AddonExpiryDeferredMaxAgeSecs prometheus.Gauge
+	DrawdownTotal                 *prometheus.CounterVec
+	ShortfallRaisedTotal          *prometheus.CounterVec
+	ShortfallResolveTotal         *prometheus.CounterVec
 
 	// ── Tier 3: Trial assignment ───────────────────────────────────────────
 	// profile ∈ {"trial_specific","reduced_plan","full_plan","custom"}
@@ -200,6 +204,21 @@ func register() {
 	AddonExpireTotal = must(gincommon.NewCounter(nil,
 		"commercial_entitlements_addon_expire_total",
 		"Addon packs swept by the reconciler addon-expiry job."))
+
+	AddonExpiryDeferralsTotal = must(gincommon.NewCounter(nil,
+		"commercial_entitlements_addon_expiry_deferrals_total",
+		"Due add-on pack expiries deferred because Usage & Metering could not settle "+
+			"the pack (UM-I2); the next addon-expiry run retries (ENT-D8)."))
+
+	AddonExpiryDeferredPacks = must(gincommon.NewGauge(nil,
+		"commercial_entitlements_addon_expiry_deferred_packs",
+		"Add-on packs past expires_at still active because their settlement has not "+
+			"succeeded (ENT-D8). Set by each addon-expiry run."))
+
+	AddonExpiryDeferredMaxAgeSecs = must(gincommon.NewGauge(nil,
+		"commercial_entitlements_addon_expiry_deferred_max_age_seconds",
+		"Age in seconds of the oldest deferred add-on pack expiry, 0 when none (ENT-D8). "+
+			"Set by each addon-expiry run."))
 
 	DrawdownTotal = must(gincommon.NewCounterVec(nil,
 		"commercial_entitlements_drawdown_total",

@@ -52,6 +52,12 @@ type QuotaAddon struct {
 	RecordVersion int64
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// ExpiryDeferredSince is when expiry was first deferred because Usage &
+	// Metering could not settle the pack (ENT-D8); nil when not deferred.
+	// ExpiryAttempts counts failed settlements since then. Both are cleared
+	// when the pack is expired.
+	ExpiryDeferredSince *time.Time
+	ExpiryAttempts      int
 }
 
 // ConsumedTokens is the quantity drawn by usage. It is meaningful while the
@@ -104,4 +110,24 @@ type QuotaAddonDrawdown struct {
 type PackDraw struct {
 	AddonID uuid.UUID
 	Drawn   int64
+}
+
+// AddonExpiryResult summarises one run of add-on pack expiry (ENT-D8).
+type AddonExpiryResult struct {
+	// Due is the number of active packs past expires_at at the start of the run.
+	Due int
+	// Expired packs were settled (or needed no settlement) and expired.
+	Expired int
+	// Deferred packs stay active because Usage & Metering could not settle
+	// them (UM-I2); the next run retries.
+	Deferred int
+	// Skipped packs were no longer active when expiry reached them (consumed
+	// by the settlement, or expired, revoked or forfeited meanwhile).
+	Skipped int
+	// Failed packs hit an error in this service (listing excepted) and are
+	// retried next run.
+	Failed int
+	// RecomputeFailed counts expired packs whose tenant recompute failed; the
+	// limit stays stale until the tenant's next recompute.
+	RecomputeFailed int
 }

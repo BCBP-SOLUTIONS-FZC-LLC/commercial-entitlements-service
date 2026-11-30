@@ -69,12 +69,14 @@ func (r *AddonRepository) GetByBillingRef(ctx context.Context, tenantID uuid.UUI
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT id, tenant_id, limit_key, total_tokens, remaining_tokens, granted_by,
-			       reason, status, expires_at, record_version, created_at, updated_at
+			       reason, status, expires_at, record_version, created_at, updated_at,
+			       expiry_deferred_since, expiry_attempts
 			FROM quota_addons
 			WHERE tenant_id=$1 AND billing_ref=$2`, tenantID, billingRef).
 			Scan(&a.ID, &a.TenantID, &lk, &a.TotalTokens, &a.RemainingTokens,
 				&a.GrantedBy, &a.Reason, &status, &a.ExpiresAt,
-				&a.RecordVersion, &a.CreatedAt, &a.UpdatedAt)
+				&a.RecordVersion, &a.CreatedAt, &a.UpdatedAt,
+				&a.ExpiryDeferredSince, &a.ExpiryAttempts)
 	})
 	if err != nil {
 		if errors.Is(err, pgcommon.ErrNoRows) {
@@ -98,12 +100,14 @@ func (r *AddonRepository) Update(ctx context.Context, a *domain.QuotaAddon) erro
 		tag, err := tx.Exec(ctx, `
 			UPDATE quota_addons
 			SET remaining_tokens = $3, status = $4,
-			    record_version   = $5, updated_at = $6
+			    record_version   = $5, updated_at = $6,
+			    expiry_deferred_since = $8, expiry_attempts = $9
 			WHERE id=$1 AND tenant_id=$2 AND record_version=$7`,
 			a.ID, a.TenantID,
 			a.RemainingTokens, string(a.Status),
 			a.RecordVersion, a.UpdatedAt,
 			a.RecordVersion-1,
+			a.ExpiryDeferredSince, a.ExpiryAttempts,
 		)
 		if err != nil {
 			return err
@@ -122,11 +126,13 @@ func (r *AddonRepository) GetByID(ctx context.Context, id uuid.UUID) (*domain.Qu
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT id, tenant_id, limit_key, total_tokens, remaining_tokens, granted_by,
-			       reason, status, expires_at, record_version, created_at, updated_at
+			       reason, status, expires_at, record_version, created_at, updated_at,
+			       expiry_deferred_since, expiry_attempts
 			FROM quota_addons WHERE id=$1`, id).
 			Scan(&a.ID, &a.TenantID, &lk, &a.TotalTokens, &a.RemainingTokens,
 				&a.GrantedBy, &a.Reason, &status, &a.ExpiresAt,
-				&a.RecordVersion, &a.CreatedAt, &a.UpdatedAt)
+				&a.RecordVersion, &a.CreatedAt, &a.UpdatedAt,
+				&a.ExpiryDeferredSince, &a.ExpiryAttempts)
 	})
 	if err != nil {
 		if errors.Is(err, pgcommon.ErrNoRows) {
@@ -148,13 +154,15 @@ func (r *AddonRepository) ListByTenant(ctx context.Context, tenantID uuid.UUID, 
 		if limitKey != nil {
 			rows, err = tx.Query(ctx, `
 				SELECT id, tenant_id, limit_key, total_tokens, remaining_tokens, granted_by,
-				       reason, status, expires_at, record_version, created_at, updated_at
+				       reason, status, expires_at, record_version, created_at, updated_at,
+			       expiry_deferred_since, expiry_attempts
 				FROM quota_addons WHERE tenant_id=$1 AND limit_key=$2
 				ORDER BY created_at DESC`, tenantID, string(*limitKey))
 		} else {
 			rows, err = tx.Query(ctx, `
 				SELECT id, tenant_id, limit_key, total_tokens, remaining_tokens, granted_by,
-				       reason, status, expires_at, record_version, created_at, updated_at
+				       reason, status, expires_at, record_version, created_at, updated_at,
+			       expiry_deferred_since, expiry_attempts
 				FROM quota_addons WHERE tenant_id=$1
 				ORDER BY created_at DESC`, tenantID)
 		}
@@ -168,15 +176,18 @@ func (r *AddonRepository) ListByTenant(ctx context.Context, tenantID uuid.UUID, 
 	return out, err
 }
 
-// ListExpired returns active addons whose expires_at is on or before `before`.
+// ListExpired returns active addons whose expires_at is on or before `before`,
+// oldest due first (ENT-D8 §8.8).
 func (r *AddonRepository) ListExpired(ctx context.Context, before time.Time) ([]domain.QuotaAddon, error) {
 	var out []domain.QuotaAddon
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id, tenant_id, limit_key, total_tokens, remaining_tokens, granted_by,
-			       reason, status, expires_at, record_version, created_at, updated_at
+			       reason, status, expires_at, record_version, created_at, updated_at,
+			       expiry_deferred_since, expiry_attempts
 			FROM quota_addons
-			WHERE status='active' AND expires_at IS NOT NULL AND expires_at <= $1`, before)
+			WHERE status='active' AND expires_at IS NOT NULL AND expires_at <= $1
+			ORDER BY expires_at ASC, created_at ASC`, before)
 		if err != nil {
 			return err
 		}
@@ -187,6 +198,54 @@ func (r *AddonRepository) ListExpired(ctx context.Context, before time.Time) ([]
 	return out, err
 }
 
+// RecordExpiryDeferral records one failed settlement for a due, still active
+// pack (ENT-D8): expiry_attempts + 1, and expiry_deferred_since = at when it
+// was not yet deferred. first reports that this was the first deferral. A pack
+// that is no longer active (expired or changed meanwhile) is left alone and
+// reported as ErrAddonNotFound.
+//
+// Intentional CONC-1 exception: no record_version check. The UPDATE touches
+// only the two deferral columns, guarded by status='active', and touch_row()
+// still bumps record_version, so a drawdown, refund, revoke or forfeit that
+// read the row earlier fails its own version check and retries; nothing it
+// wrote can be lost. A concurrent ENT-I3 drawdown may therefore get one
+// ErrOptimisticLockConflict per deferred run; Usage & Metering retries it
+// with the same request_id (ENT-INV-3).
+func (r *AddonRepository) RecordExpiryDeferral(ctx context.Context, id, tenantID uuid.UUID, at time.Time) (first bool, attempts int, err error) {
+	err = withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		return tx.QueryRow(ctx, `
+			UPDATE quota_addons
+			SET expiry_attempts = expiry_attempts + 1,
+			    expiry_deferred_since = COALESCE(expiry_deferred_since, $3)
+			WHERE id=$1 AND tenant_id=$2 AND status='active'
+			RETURNING expiry_attempts = 1, expiry_attempts`, id, tenantID, at).
+			Scan(&first, &attempts)
+	})
+	if errors.Is(err, pgcommon.ErrNoRows) {
+		return false, 0, domain.ErrAddonNotFound
+	}
+	if err != nil {
+		return false, 0, wrapConnErr(err)
+	}
+	return first, attempts, nil
+}
+
+// DeferredExpiryStats returns how many active packs have a deferred expiry and
+// when the oldest deferral started (nil when none). Feeds the ENT-D8 gauges.
+func (r *AddonRepository) DeferredExpiryStats(ctx context.Context) (packs int, oldest *time.Time, err error) {
+	err = withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*), min(expiry_deferred_since)
+			FROM quota_addons
+			WHERE status='active' AND expiry_deferred_since IS NOT NULL`).
+			Scan(&packs, &oldest)
+	})
+	if err != nil {
+		return 0, nil, wrapConnErr(err)
+	}
+	return packs, oldest, nil
+}
+
 // ListActiveByTenantAndKey returns active addons for a tenant+key, ordered by
 // soonest-expiring first (FIFO drawdown order).
 func (r *AddonRepository) ListActiveByTenantAndKey(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddon, error) {
@@ -194,7 +253,8 @@ func (r *AddonRepository) ListActiveByTenantAndKey(ctx context.Context, tenantID
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id, tenant_id, limit_key, total_tokens, remaining_tokens, granted_by,
-			       reason, status, expires_at, record_version, created_at, updated_at
+			       reason, status, expires_at, record_version, created_at, updated_at,
+			       expiry_deferred_since, expiry_attempts
 			FROM quota_addons
 			WHERE tenant_id=$1 AND limit_key=$2 AND status='active' AND remaining_tokens > 0
 			ORDER BY expires_at ASC NULLS LAST, created_at ASC`,
@@ -232,6 +292,7 @@ func collectAddons(rows pgcommon.Rows) ([]domain.QuotaAddon, error) {
 			&a.ID, &a.TenantID, &lk, &a.TotalTokens, &a.RemainingTokens,
 			&a.GrantedBy, &a.Reason, &status, &a.ExpiresAt,
 			&a.RecordVersion, &a.CreatedAt, &a.UpdatedAt,
+			&a.ExpiryDeferredSince, &a.ExpiryAttempts,
 		); err != nil {
 			return nil, err
 		}

@@ -52,9 +52,11 @@ type Context struct {
 	Addons     port.AddonRepository
 	Shortfalls port.ShortfallRepository
 	EffectSvc  port.EffectiveSetService
-	TrialSvc   port.TrialService
-	Cache      port.Cache
-	Snapshots  SnapshotLister
+	// AddonExpirer runs addon-expiry (ENT-D8); service.AddonService.
+	AddonExpirer AddonExpirer
+	TrialSvc     port.TrialService
+	Cache        port.Cache
+	Snapshots    SnapshotLister
 	// Ceiling supplies the ENT-D13a add-back for quota-reset's ceiling rewrite.
 	// Nil means V alone (no add-back).
 	Ceiling CeilingComputer

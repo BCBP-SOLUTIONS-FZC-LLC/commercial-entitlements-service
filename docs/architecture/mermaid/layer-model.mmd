@@ -25,6 +25,7 @@ graph TD
         valkey["valkey/\nValkeyCache\neff-set: ent:tenant:{id}\nplan-def: ent:plans:{code}\nquota-ceil: quota:tenant:{id}:{key}\nusage-ctr: quota:usage:{id}:{key}:{period}"]
         eventbus["eventbus/\nPublisher (port.EventPublisher)\nEnqueueOrdered → outbox_events\nGlueCodec (commercial-entitlements-events)"]
         iamclient["iamclient/\nIAMCatalogClient\ncalls IAM_CATALOG_BASE_URL\nplan catalog fetch"]
+        usagemetering["usagemetering/\nUM-I2 settlement client\ncalls USAGE_METERING_BASE_URL"]
         metricsadapter["metrics/\nbusiness.go — Register, helpers, prewarm\nregistry.go — Tier 3 commercial_entitlements_* collectors\nauditrecorder/"]
     end
 
@@ -37,6 +38,7 @@ graph TD
     port --> valkey
     port --> eventbus
     port --> iamclient
+    port --> usagemetering
     service --> metricsadapter
     postgres -.->|platform-pgcommon| db[(PostgreSQL 16)]
     valkey -.->|rueidis| vk[(Valkey 7)]

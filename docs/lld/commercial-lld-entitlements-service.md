@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.32 |
+| Version | 1.33 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.33 | 2026-11-30 | **ENT-D8 built: settle before pack expiry (UM-OQ-5).** (1) The `addon-expiry` job now runs `AddonService.ExpireDueAddons` (the reconciler wires the add-on service and the AL-5 audit outbox for this job; before this the job expired packs without an audit entry). Due packs are taken oldest first. With `FEATURE_ADDON_EXPIRY_SETTLEMENT` (default `false`) each pack is first settled through Usage & Metering UM-I2 (`POST /api/v1/internal/tenants/:id/usage/addon-settlements`, `Idempotency-Key: settle:<addon_id>:<expires_at>:<attempt_at>` (new per hourly attempt: Usage & Metering replays a repeated key for 24 h), body `{"reason":"pack_expiry","addon_id"}`; new outbound adapter `usagemetering`, `USAGE_METERING_BASE_URL`, `USAGE_METERING_TIMEOUT`). `200`, or `404 TENANT_NOT_METERED` (nothing used), lets the pack expire; every other outcome defers it. After a successful settlement the pack is **re-read**, because UM-I2's ENT-I3 drawdown changed its balance and `record_version`. (2) **Deferral:** migration **000009** adds `quota_addons.expiry_deferred_since` and `expiry_attempts` (cleared on expiry); new `AddonRepository.RecordExpiryDeferral` and `DeferredExpiryStats`. (3) **Audit:** Audit Log has no `billing.token_addon.expiry_deferred` type (AL-5 answers `422 unknown_entry_type`), so no entry is written on the first deferral; `billing.token_addon.expired` carries `expiry_deferred_since`, `expiry_attempts` and `tokens_settled` instead. Hand-off to Audit Log to add the type. (4) **Metrics and alert:** `commercial_entitlements_addon_expiry_deferrals_total`, gauges `…_addon_expiry_deferred_packs` and `…_addon_expiry_deferred_max_age_seconds` (set every run from the database), alert `CommercialEntitlementsAddonExpiryDeferred` (renamed from the design's `EntitlementsAddonExpiryDeferred` to the repo's `CommercialEntitlements*` convention) with thresholds in Helm `addonExpiryDeferAlert` (§11, §12, §13). Deferred and no-longer-active packs count as the job's `Skipped`, not `Failed`. After three consecutive UM-I2 failures the rest of the run's packs are deferred without calling it; deferral writes and the gauges run detached from the run's deadline; a version conflict after settlement re-reads and retries (up to 3). `cmd/worker` wires the settler under the same flag for the Temporal `ExpiryFanoutWorkflow`. (5) The flag stays off until Usage & Metering serves UM-I2 and admits the reconciler pods (§8.8) |
 | 1.32 | 2026-11-30 | **UM-OQ-6 and UM-OQ-3 (Usage & Metering hand-off).** Follows 1.31 (ENT-D13a–e). (1) **UM-OQ-6:** `quota-reset` clears usage counters of month **M−2**, not M−1, so last month's `quota:usage:*:{YYYY-MM}` keys stay readable for Usage & Metering's final sample (00:00:05 UTC on the 1st, while the job runs at 00:00) and late re-closes. Entitlements sets no TTL on these keys; the "end of period + 60 s" in §6.1/§6.3 was wrong, as was the rollover `SET key 0 EX ttl` reset (no caller), and both are corrected. ENT-I3 routing uses the raw path (`UseRawPath`) so an encoded slash cannot slip past the DENY suffix match. The Rate Limit Service writes the counters and owns their TTL (Usage & Metering asks for ≥ 7 days). (2) **UM-OQ-3:** ENT-I3 is admitted only for principal `cluster.local/ns/commercial/sa/commercial-usage-metering` where Istio is enforced: a DENY `AuthorizationPolicy` (`*-ent-i3-caller`) refuses `POST */entitlements/drawdown` from any other principal, and the app's `drawdownCallerRequired` (`USAGE_METERING_CALLER_PRINCIPAL`) answers `403` to any other caller even with `x-service-token`. `internalServiceRequired` also admits that principal, so Usage & Metering no longer needs `x-service-token`. New Helm values `usageMeteringCaller`; §1, §10.1, §10.2, §12, §13 updated. The ENT-I3 path in §5 is still the LLD's, not the code's (UM-OQ-2, separate change) |
 | 1.30 | 2026-11-30 | **UM-OQ-1 closed: ENT-D13 is the authoritative token-limit model** (Commercial TL + AI team, 30 Nov 2026; Commercial HLD v0.73; Usage & Metering LLD 0.2). Entitlements is the **sole writer** of the Gateway token ceiling `quota:tenant:{id}:llm_token_quota_monthly`. The Rate Limit Service is the sole writer of the consumption counter (`INCR`) and enforces `usage ≤ ceiling`. Usage & Metering only reads the ceiling back and alerts on mismatch, and never writes it. HLD CD-58 configuration rewrite no longer covers the token limit. The ceiling is no longer advisory, so new requirements follow, **required, not yet built**: **ENT-D13a**, ceiling = `V + S` (§6.1); **ENT-D13b**, rewrite triggers and rollover reset; **ENT-D13c**, explicit unlimited sentinel instead of `DEL`; **ENT-D13d**, ceiling write retried and measured, not best-effort; **ENT-D13e**, conversion counter reset owned here, gated on Product E-7 / P-6. **ENT-RISK-1** re-rated: a missing ceiling is now **fail-closed** at the Rate Limit Service (`ENTITLEMENT_UNAVAILABLE`), so a lost key refuses tenants instead of over-serving them. Changed: §2.1, §2.2, §3.4 (new ENT-INV-8), §6.1, §6.3, §7.1, §9.5, §11.2, §11.3, §14.1, §16.1 (new Commercial + AI team group: UM-OQ-14, UM-OQ-15, UM-OQ-16), §16.2 (ENT-D13 row), §16.4 |
 | 1.31 | 2026-11-30 | **ENT-D13a–e built.** Ceiling = `V + Sc` (`DrawdownRepository.SumCoveredInWindow`; the write is skipped if `Sc` cannot be read); `quota-reset` SETs every ceiling with the new month's `Sc`; unlimited written as `unlimited` (`domain.QuotaCeilingUnlimited`), `DEL` only in `ForgetTenant`; writes retried 3× in the Valkey adapter (25 ms / 50 ms) and counted in `commercial_entitlements_quota_ceiling_writes_total`; alert renamed to the repo convention `CommercialEntitlementsQuotaCeilingWriteFailing`. ENT-D13e behind `FEATURE_CONVERSION_RESET` (default `false`): `TenantConverted` records the reset at the envelope time in `quota_counter_resets` (**migration 000008**), deletes the month's token counter and rewrites the ceiling; `Sc` then counts drawdowns with `period_start ≥ reset_at` (`domain.CeilingSegment`). Corrected: Usage & Metering's expected ceiling uses covered tokens too (its LLD 0.2 `Sc`), so a shortfall is not a mismatch. Changed: §6.1, §6.3, §11.2, §11.3, §13.1, §16.1, §16.4 |
@@ -153,7 +154,7 @@ commercial-entitlements/
 │   │   ├── main.go               #   cmd/reconciler --job=<name> (values.yaml §13.1)
 │   │   └── jobs/
 │   │       ├── override_expiry.go    # --job=override-expiry  (0 * * * *)  starts OverrideExpiryFanoutWorkflow (§8.7)
-│   │       ├── addon_expiry.go       # --job=addon-expiry     (30 * * * *) expires due add-on packs (ENT-D8, §8.8)
+│   │       ├── addon_expiry.go       # --job=addon-expiry     (30 * * * *) expires due add-on packs; settles each through UM-I2 first (ENT-D8, §8.8)
 │   │       ├── outbox_prune.go       # --job=outbox-prune     (0 2 * * *)  prunes delivered outbox_events rows
 │   │       ├── processed_events_prune.go # --job=processed-events-prune (30 2 * * *) prunes processed_events
 │   │       ├── quota_reset.go        # --job=quota-reset      (0 0 1 * *)  deletes month M−2 usage counters (UM-OQ-6); rewrites ENT-D13 ceilings with this month's Sc (ENT-D13b; renews the TTL, R-1)
@@ -254,6 +255,8 @@ commercial-entitlements/
 │           │   └── cache.go                # go-redis/v9 — ent:tenant:{id} snapshot cache; ent:plans catalog cache;
 │           │                               #   quota:tenant:{id}:llm_token_quota_monthly (ENT-D13 enforcement ceiling);
 │           │                               #   quota:usage:{id}:llm_token_quota_monthly:{period} month M−2 SCAN+DEL by quota-reset (ENT-D13, UM-OQ-6)
+│           ├── usagemetering/
+│           │   └── client.go               # SettleBeforeExpiry → {USAGE_METERING_BASE_URL}/api/v1/internal/tenants/:id/usage/addon-settlements (UM-I2, ENT-D8)
 │           ├── iamclient/
 │           │   └── client.go               # FetchPlan + FetchAllPlans → {IAM_CATALOG_BASE_URL}/api/v1/internal/plans (iam-catalog-admin, CAT-I2)
 │           │                               #   FetchTenantSubscription → {IAM_ORG_BASE_URL}/api/v1/internal/tenants/:id/plan-context (iam-org-membership, I-17)
@@ -820,6 +823,8 @@ CREATE TABLE quota_addons (
   billing_ref      text,                                               -- NULL for operator grants; Billing purchase ID
   granted_by       uuid               NOT NULL,                       -- operator UUID or uuid.Nil for billing purchases
   expires_at       timestamptz,                                        -- NULL for no-expiry grants; purchased_at + 12 months for billing purchases (AddDate(1,0,0))
+  expiry_deferred_since timestamptz,                                   -- migration 000009 (ENT-D8): first failed pre-expiry settlement; NULL when not deferred
+  expiry_attempts  integer            NOT NULL DEFAULT 0 CHECK (expiry_attempts >= 0),  -- 000009: failed settlements since then; both cleared on expiry
   record_version   bigint             NOT NULL DEFAULT 1 CHECK (record_version > 0),
   created_at       timestamptz        NOT NULL DEFAULT now(),
   updated_at       timestamptz        NOT NULL DEFAULT now()
@@ -833,6 +838,11 @@ CREATE INDEX idx_quota_addons_tenant_active
 CREATE INDEX idx_quota_addons_expiry
   ON quota_addons (expires_at)
   WHERE status = 'active';
+
+-- Migration 000009 (ENT-D8): deferred-expiry gauges scan only deferred rows.
+CREATE INDEX idx_quota_addons_expiry_deferred
+  ON quota_addons (expiry_deferred_since)
+  WHERE expiry_deferred_since IS NOT NULL;
 
 -- Migration 000002 (E-1/BL-OQ-4): billing_ref idempotency column.
 -- billing_ref is already present from migration 000001; migration 000002 adds the unique index.
@@ -848,7 +858,7 @@ CREATE POLICY tenant_isolation ON quota_addons
 **Notes:**
 
 - Packs are drawn down FIFO ordered by `expires_at ASC NULLS LAST, created_at ASC` (soonest-expiring first to minimise waste). `idx_quota_addons_tenant_active` partial index (on `status = 'active'`) keeps FIFO scans efficient.
-- Pack expiry (12 months via `AddDate(1,0,0)` from `PurchasedAt` in the event) is enforced by the `addon-expiry` reconciler job (`cmd/reconciler --job=addon-expiry`, schedule `30 * * * *`). On expiry the pack is marked `expired`, remaining tokens forfeited, and `TenantEntitlementsChanged` emitted.
+- Pack expiry (12 months via `AddDate(1,0,0)` from `PurchasedAt` in the event) is enforced by the `addon-expiry` reconciler job (`cmd/reconciler --job=addon-expiry`, schedule `30 * * * *`). With `FEATURE_ADDON_EXPIRY_SETTLEMENT` on, Usage & Metering first settles the pack through UM-I2 (deferred on failure, ENT-D8 §8.8); then the pack is marked `expired`, remaining tokens forfeited, and `TenantEntitlementsChanged` emitted.
 - Add-on balance survives `cancelled` and `suspended` subscription states (including an expired trial) and survives `TenantConverted` (HLD v0.69 P-5); forfeited on `TenantMembershipsPurged` (E-9).
 - **Quantities (ENT-D16).** `total_tokens` is the original purchased or granted quantity and never changes. `remaining_tokens` is the effective, still-usable balance — drawdowns and Billing refunds both reduce it. Refunded amounts live only in `quota_addon_refunds` (the system of record); consumed (drawn) = `total_tokens − remaining_tokens − Σ tokens_removed`. `AddonRepository.Update` never writes `total_tokens`.
 
@@ -859,7 +869,7 @@ CREATE POLICY tenant_isolation ON quota_addons
 | QA-1 | FIFO ordering by `expires_at ASC NULLS LAST, created_at ASC` — soonest-expiring active pack is drawn down first to minimise forfeiture. `idx_quota_addons_tenant_active` partial index enforces scan efficiency. |
 | QA-2 | `remaining_tokens` is monotonically decreasing after creation — only the drawdown, Billing refund and expiry/forfeiture/revocation paths write to it; no path increases it after the initial insert. `total_tokens` is immutable (ENT-D16). |
 | QA-3 | Pack balance survives `cancelled`/`suspended` states (an expired, unconverted trial is `suspended`) and survives conversion (P-5). On `TenantMembershipsPurged`, in the inbox transaction, every `active` pack moves to `status = 'forfeited'` with `remaining_tokens = 0` and one AL-5 `billing.token_addon.revoked` entry (actor `commercial-entitlements`, reason `tenant_purged`, `forfeited_tokens`). This is the forfeiture without refund of CD-55 (offboarding) and HLD v0.69 P-5a (trial expired without converting). Rows are not deleted: the drawdown and refund ledgers reference them `ON DELETE RESTRICT` and are 7-year financial records (E-9). |
-| QA-4 | Expiry (12 calendar months via `AddDate(1,0,0)` from the event's `purchased_at`) is enforced by the `addon-expiry` reconciler job (`cmd/reconciler --job=addon-expiry`). On expiry the pack is marked `expired`, remaining tokens forfeited, effective set recomputed, and `TenantEntitlementsChanged` emitted. |
+| QA-4 | Expiry (12 calendar months via `AddDate(1,0,0)` from the event's `purchased_at`) is enforced by the `addon-expiry` reconciler job (`cmd/reconciler --job=addon-expiry`). With `FEATURE_ADDON_EXPIRY_SETTLEMENT` on, Usage & Metering first settles the pack through UM-I2 (deferred on failure, ENT-D8 §8.8); then the pack is marked `expired`, remaining tokens forfeited, effective set recomputed, and `TenantEntitlementsChanged` emitted. |
 | QA-5 | `billing_ref` is the Billing purchase ID for packs created from `TenantQuotaAddOnChanged {reason: "purchase"}`; `NULL` for operator-granted packs. Idempotency is enforced at two layers: (1) `processed_events` inbox (primary); (2) `uq_quota_addons_billing_ref` unique partial index (secondary — added in migration 000002, BL-OQ-4). A `billing_ref` already held by a different tenant's pack is detected by `INSERT … ON CONFLICT (billing_ref) WHERE billing_ref IS NOT NULL DO NOTHING` (0 rows → `ErrBillingRefAlreadyClaimed`, so the inbox transaction stays usable); the consumer logs at ERROR, increments `commercial_entitlements_billing_ref_conflict_total`, fires `CommercialEntitlementsBillingRefConflict`, and acks (B-8). |
 | QA-6 | `status = 'consumed'` when `remaining_tokens` reaches 0 through any combination of drawdowns and refunds in which the refunded quantity is less than `total_tokens`; `status = 'refunded'` only when cumulative refunds equal the original `total_tokens` (`Σ quota_addon_refunds.tokens_removed = total_tokens`, ENT-D16). The status reflects the disposition of the purchased quantity, not which operation removed the last tokens; `status = 'revoked'` when an operator removes an active pack from which nothing was drawn. None of these states is reversible, and none counts toward the effective set (only `active` packs do). |
 | QA-7 | **Removability (ENT-O5 `remove_unused`, ENT-D16).** A pack is removable only when `status = 'active'` and nothing was drawn: `remaining_tokens + Σ refunds = total_tokens`. Refunded tokens are not use, so an undrawn, partly refunded pack is removable. A non-active pack (including `refunded`) → `400 invalid_action`; a drawn pack → `409 pack_partially_used`. Listings (`GET …/entitlements/addons`) return `refunded_tokens`, `consumed_tokens` and `removable` alongside `total_tokens` and `remaining_tokens`. |
@@ -2169,7 +2179,7 @@ A tenant whose activity exhausts its retries is counted as `failed`; the workflo
 | Workflow type | `OverrideExpiryFanoutWorkflow` |
 | Workflow ID | `ent-expiry-fanout:{window_end}` — `window_end` is the CronJob's scheduled time truncated to the hour (UTC). Reuse policy: **reject duplicate**, so a retried or manual CronJob run for the same hour never starts a second workflow |
 | Input | `{window_end}` — every override with `expires_at <= window_end` is due |
-| Scope | Subscription-scoped `entitlement_overrides` and trial-scoped `trial_entitlement_overrides` with a due `expires_at`. Token add-on pack expiry is **not** in this workflow; it stays on the `cmd/expiry` path with its ENT-I3-first ordering and deferral (ENT-D8, §8.8en) |
+| Scope | Subscription-scoped `entitlement_overrides` and trial-scoped `trial_entitlement_overrides` with a due `expires_at`. Token add-on pack expiry is **not** in this workflow; it stays on the `addon-expiry` reconciler job, with settlement through Usage & Metering first and deferral (ENT-D8, §8.8) |
 | Activities | `ListTenantsWithDueOverrides` (page of tenant IDs), `ExpireTenantOverrides` (one tenant), `RecordFanoutAudit` (one AL-5 `platform_tenant` entry per run, CD-21) |
 
 ```mermaid
@@ -2210,15 +2220,30 @@ sequenceDiagram
 
 ### 8.8 Add-on pack expiry with deferral (ENT-D8)
 
-**Decision (ENT-D8, approved 18 Nov 2026).** An add-on pack is expired only after its final usage reconciliation succeeds. If Usage & Metering is unavailable, the pack stays `active` past `expires_at`; `cmd/expiry` retries on every run. Deferred expiries are measured, audited and alerted above operational thresholds. Reconciliation correctness takes precedence over strict expiry-time enforcement.
+**Decision (ENT-D8, approved 18 Nov 2026).** An add-on pack is expired only after its final usage reconciliation succeeds. If Usage & Metering is unavailable, the pack stays `active` past `expires_at`; the `addon-expiry` reconciler job retries on every run. Deferred expiries are measured, audited and alerted above operational thresholds. Reconciliation correctness takes precedence over strict expiry-time enforcement.
 
-On every hourly `cmd/expiry` run, for each `active` pack with `expires_at <= now()`, oldest first:
+On every hourly `addon-expiry` reconciler run (`30 * * * *`), for each `active` pack with `expires_at <= now()`, oldest first:
 
 1. **Reconcile.** Obtain the tenant's add-on consumption so far in the current period from Usage & Metering and record it through the ENT-I3 drawdown path (HLD §8.6.2), so the pack's final remaining balance is correct.
 2. **On success:** in one transaction mark the pack `expired`, forfeit `remaining_tokens`, clear `expiry_deferred_since` and `expiry_attempts`, write `billing.token_addon.expired` to `pending_audit_entries`, recompute the effective set and enqueue `TenantEntitlementsChanged`.
-3. **On failure** (Usage & Metering unreachable, timeout, `5xx`): leave the pack `active`; set `expiry_deferred_since = now()` if it was `NULL` (and write `billing.token_addon.expiry_deferred` once, on that first deferral), increment `expiry_attempts`, increment `commercial_entitlements_addon_expiry_deferrals_total`. The next run retries.
+3. **On failure** (Usage & Metering unreachable, timeout, `5xx`): leave the pack `active`; set `expiry_deferred_since = now()` if it was `NULL` (and write `billing.token_addon.expiry_deferred` once, on that first deferral — not built: Audit Log has no such type, see *As built* below), increment `expiry_attempts`, increment `commercial_entitlements_addon_expiry_deferrals_total`. The next run retries.
 4. **While deferred** the tenant can still use the pack's remaining tokens; the effective limit is unchanged until the expiry completes. The extra time is bounded by the Usage & Metering outage plus one run.
-5. **Alerts:** `EntitlementsAddonExpiryDeferred` when any pack has been deferred longer than `ADDON_EXPIRY_DEFER_ALERT_HOURS`, or more than `ADDON_EXPIRY_DEFER_ALERT_PACKS` packs are deferred at once.
+5. **Alerts:** `CommercialEntitlementsAddonExpiryDeferred` when any pack has been deferred longer than `ADDON_EXPIRY_DEFER_ALERT_HOURS`, or more than `ADDON_EXPIRY_DEFER_ALERT_PACKS` packs are deferred at once.
+
+**As built (rev 1.33, UM-OQ-5).**
+
+- **Where it runs.** The hourly `addon-expiry` reconciler job calls `AddonService.ExpireDueAddons`. The Temporal `ExpiryFanoutWorkflow` path (`cmd/expiry` → `cmd/worker` `ExpireAddonsActivity`) calls the same method through `ExpireAddons`; `cmd/worker` wires the settler under the same flag, but no AL-5 audit recorder (pre-existing), so prefer the reconciler job.
+- **Step 1 is UM-I2.** Usage & Metering computes the unsettled consumption, records it through ENT-I3 itself, and answers only after ENT-I3 has recorded it (Usage & Metering LLD §5.4, §8.7, UM-D6). Request: `POST {USAGE_METERING_BASE_URL}/api/v1/internal/tenants/:id/usage/addon-settlements`, `Idempotency-Key: settle:<addon_id>:<expires_at>:<attempt_at>` (both RFC 3339 UTC; `attempt_at` is the run's start), body `{"reason":"pack_expiry","addon_id":"…"}`. Auth is this service's mesh identity (`cluster.local/ns/commercial/sa/commercial-entitlements`; reconciler pods run as that ServiceAccount).
+  - `200` → settled (`tokens_settled` may be `0`).
+  - `404 TENANT_NOT_METERED` → the tenant has no period, so nothing was used: expire.
+  - Anything else (`503 INGEST_BEHIND`, `503 ENTITLEMENTS_UNAVAILABLE`, `403 CALLER_NOT_ADMITTED`, `409`, timeout, network error) → defer.
+- **Step 2 re-reads the pack** before expiring it: the ENT-I3 drawdown changed `remaining_tokens` and `record_version`, so the listed row would fail its optimistic lock. A pack that is no longer `active` on re-read is skipped.
+- **Step 3's audit entry** is not written: Audit Log's taxonomy has no `billing.token_addon.expiry_deferred` (AL-5 `422 unknown_entry_type`). The deferral is recorded on the pack and logged; `billing.token_addon.expired` carries `expiry_deferred_since` and `expiry_attempts` when the pack was deferred, and `tokens_settled` when settled. Add the first-deferral entry once Audit Log adds the type.
+- **Gauges** are set on every run that lists due packs successfully, from `AddonRepository.DeferredExpiryStats`, so they include packs deferred by earlier runs. They reach Prometheus only through the Pushgateway: `PROMETHEUS_PUSHGATEWAY_URL` is empty in every Helm values file today, so `CommercialEntitlementsAddonExpiryDeferred` (like every reconciler metric) cannot fire until it is set. A deferred pack, or one no longer active when reached, counts as the job's `Skipped`; an error in this service (deferral write, re-read, expiry update after 3 tries) counts as `Failed` and is retried next run.
+- **Breaker and deadline.** UM-I2 calls are sequential, each up to `USAGE_METERING_TIMEOUT` (30 s). After three consecutive failures the remaining packs are deferred without calling Usage & Metering, and once the run's context is done no more calls are made; deferral writes use a detached context (10 s), so packs are deferred, not lost as `Failed`.
+- **Idempotency key per attempt.** Usage & Metering replays the stored answer for a repeated key for 24 h (its LLD §5.1; reply 30 Nov 2026), so a key reused by the next hourly run would return the first `200` and leave tokens used since then unsettled. The key therefore ends with the run's start time (`attempt_at`): new for each hourly attempt, stable within one run. A new key is safe for Usage & Metering: it settles only what is still unsettled (`200 {tokens_settled: 0}` and no ENT-I3 call when nothing is new) and gives each settlement its own ENT-I3 `request_id` (`seq`).
+- **Usage & Metering readiness (reply 30 Nov 2026).** Address `http://commercial-usage-metering.commercial.svc:8080` (Helm `USAGE_METERING_BASE_URL`, all environments). Its AuthorizationPolicy matches our principal and its NetworkPolicy (LLD 0.3 §10.2) admits `commercial-entitlements-reconciler` pods. UM-I2 is not served yet (no code; needs its `FEATURE_ADDON_DRAWDOWN`, which needs EN-4 `addon_balance` on ENT-I1); Usage & Metering confirms per environment before the flag is turned on.
+- **Feature flag.** `FEATURE_ADDON_EXPIRY_SETTLEMENT` (default `false`) wires the settler. Off, packs expire directly as before ENT-D8. Turn it on only when Usage & Metering serves UM-I2 (its `FEATURE_ADDON_DRAWDOWN`), its NetworkPolicy admits the reconciler pods (`app.kubernetes.io/name: commercial-entitlements-reconciler`), and `USAGE_METERING_BASE_URL` is set; the job refuses to start with the flag on and no URL.
 
 ---
 
@@ -2396,7 +2421,7 @@ Log levels: `ERROR` for unexpected failures, `WARN` for handled degradation (Val
 | `EntitlementsHighErrorRate` | HTTP 5xx rate > 1% of requests for 3 min | P2 |
 | `EntitlementsAddonShortfall` | A shortfall above tolerance (> `SHORTFALL_TOLERANCE_TOKENS` or > `SHORTFALL_TOLERANCE_PCT` %), which needs operator review; or more than `SHORTFALL_ALERT_TENANTS` tenants with a shortfall in one period | P3 |
 | `EntitlementsAddonShortfallEscalated` | Any shortfall with `escalated = true` (high-value or repeated); always awaits operator review | P2 |
-| `EntitlementsAddonExpiryDeferred` | `addon_expiry_deferred_max_age_seconds` > `ADDON_EXPIRY_DEFER_ALERT_HOURS` × 3600, or `addon_expiry_deferred_packs` > `ADDON_EXPIRY_DEFER_ALERT_PACKS` (ENT-D8) | P3 |
+| `CommercialEntitlementsAddonExpiryDeferred` | `commercial_entitlements_addon_expiry_deferred_max_age_seconds` > Helm `addonExpiryDeferAlert.maxAgeHours` × 3600 (6 h), or `…_deferred_packs` > `addonExpiryDeferAlert.maxPacks` (50) (ENT-D8). Needs `PROMETHEUS_PUSHGATEWAY_URL` (the gauges come from the reconciler) | P3 |
 | `EntitlementsAddonShortfallsUnresolved` | Any shortfall `open` or `under_review` for more than `SHORTFALL_REVIEW_DAYS` days | P3 |
 | `EntitlementsCatalogFanoutFailed` | `catalog_fanout_tenants_total{result="failed"}` increase > 0 in 15 min | P2 |
 | `EntitlementsCatalogFanoutSlow` | `catalog_fanout_duration_seconds` p99 > 300 s | P3 |
@@ -2473,8 +2498,11 @@ All configuration is via environment variables. Loaded at startup; no runtime re
 | `SHORTFALL_HIGH_VALUE_TOKENS` | `250000` | Escalate any single shortfall at or above this size (QAS-7; approved, ENT-D12) |
 | `SHORTFALL_REPEAT_COUNT` | `2` | Escalate when a tenant reaches this many shortfalls… |
 | `SHORTFALL_REPEAT_WINDOW_MONTHS` | `3` | …within this many quota periods (approved, ENT-D12). All shortfall values are adjustable after production review without a code change |
-| `ADDON_EXPIRY_DEFER_ALERT_HOURS` | `6` | Alert when a pack's expiry has been deferred longer than this (ENT-D8) |
-| `ADDON_EXPIRY_DEFER_ALERT_PACKS` | `50` | Alert when more packs than this are deferred at once |
+| `ADDON_EXPIRY_DEFER_ALERT_HOURS` | `6` | Alert when a pack's expiry has been deferred longer than this (ENT-D8). As built: Helm `addonExpiryDeferAlert.maxAgeHours`, rendered into the alert rule, not an env var |
+| `ADDON_EXPIRY_DEFER_ALERT_PACKS` | `50` | Alert when more packs than this are deferred at once. As built: Helm `addonExpiryDeferAlert.maxPacks` |
+| `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: settle each due pack through Usage & Metering UM-I2 before expiring it, deferring on failure (reconciler `addon-expiry`). Requires `USAGE_METERING_BASE_URL` |
+| `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL for UM-I2 (reconciler only). Required when `FEATURE_ADDON_EXPIRY_SETTLEMENT=true` |
+| `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout (Usage & Metering answers after its own ENT-I3 call) |
 | `SHORTFALL_ALERT_TENANTS` | `5` | Tenants with a shortfall in one period that raises the alert |
 | `SHORTFALL_REVIEW_DAYS` | `7` | Days a shortfall may stay unresolved before `EntitlementsAddonShortfallsUnresolved` |
 
@@ -2491,7 +2519,7 @@ All configuration is via environment variables. Loaded at startup; no runtime re
 | `HorizontalPodAutoscaler` | CPU 70% → scale up; scale down stabilisation 300 s |
 | `PodDisruptionBudget` | `minAvailable: 1` |
 | `CronJob` — override-expiry | `0 * * * *` (hourly); `cmd/reconciler --job=override-expiry`; `restartPolicy: OnFailure`; starts `OverrideExpiryFanoutWorkflow` (§8.7) |
-| `CronJob` — addon-expiry | `30 * * * *` (hourly, offset); `cmd/reconciler --job=addon-expiry`; expires due add-on packs (ENT-D8, §8.8) |
+| `CronJob` — addon-expiry | `30 * * * *` (hourly, offset); `cmd/reconciler --job=addon-expiry`; expires due add-on packs, oldest first, after settling each through Usage & Metering UM-I2 when `FEATURE_ADDON_EXPIRY_SETTLEMENT` is on, deferring on failure (ENT-D8, §8.8) |
 | `CronJob` — outbox-prune | `0 2 * * *` (daily 02:00 UTC); `cmd/reconciler --job=outbox-prune`; prunes delivered `outbox_events` rows |
 | `CronJob` — processed-events-prune | `30 2 * * *` (daily 02:30 UTC); `cmd/reconciler --job=processed-events-prune`; prunes old `processed_events` rows |
 | `CronJob` — quota-reset | `0 0 1 * *` (monthly); `cmd/reconciler --job=quota-reset`; deletes the usage counters of month M−2 (UM-OQ-6), then rewrites (`SET`) every snapshot tenant's ENT-D13 ceiling as `V + Sc` for the new month (ENT-D13b; also renews the TTL, R-1) |
@@ -2558,7 +2586,7 @@ resources:
 | High-value and repeated shortfalls escalated and never auto-accepted, even within tolerance | Postgres | QAS-7, ENT-D12 |
 | ENT-O5 with `shortfall_id` for another tenant or a resolved shortfall is rejected | Postgres | ENT-O5 |
 | Shortfall alert thresholds | Unit (rule test) | §11.3 |
-| Usage & Metering down at pack expiry: pack stays active, deferral recorded and audited once, retried next run | Integration | ENT-D8, QA-4, QA-6 |
+| Usage & Metering down at pack expiry: pack stays active, deferral recorded (no AL-5 entry until Audit Log adds `expiry_deferred`), retried next run; expiry after settlement uses the re-read row (`test/unit/addon_expiry_settlement_test.go`, `test/postgres/addon_expiry_deferral_test.go`) | Unit + Postgres | ENT-D8, QA-4, QA-6 |
 | Deferred pack expired after a successful drawdown; deferral fields cleared | Postgres | §8.8 step 2 |
 | Continue-as-new over > `FANOUT_PAGE_SIZE × FANOUT_PAGES_PER_RUN` tenants | Unit (Temporal test suite) | §8.6 step 5 |
 | Temporal down → message not acked, refresh CronJob recovers | Integration | §9.7 |
@@ -2724,6 +2752,7 @@ UM-OQ-1 (one writer of the Gateway token limit) is closed with ENT-D13 (§16.2, 
 |---|---|---|---|
 | UM-OQ-14 | **Entitlements side built (rev 1.31).** Write the explicit unlimited sentinel instead of `DEL` (ENT-D13c). The Rate Limit Service treats the sentinel as no limit and an absent key as `ENTITLEMENT_UNAVAILABLE` | **Entitlements** (sentinel) + AI team (reader) | Rate Limit Service fail-closed go-live |
 | UM-OQ-15 | **Built (rev 1.31).** Publish `V + Sc`, rewrite on every ENT-D13b trigger, reset at rollover, and stop treating the ceiling write as best-effort (ENT-D13a, b, d) | **Entitlements** | Mid-period settlements (UM-I2) with `FEATURE_ADDON_DRAWDOWN` |
+| UM-OQ-5 | **Built (rev 1.33), off by default.** Settle through UM-I2 before expiring a pack (ENT-D8); `FEATURE_ADDON_EXPIRY_SETTLEMENT` turns it on once Usage & Metering serves UM-I2 and admits the reconciler pods | **Usage & Metering** (serve UM-I2), then Entitlements (flag) | Correct mid-month expiry |
 | UM-OQ-16 | Rate Limit Service fail-closed contract: one refresh and re-read, then deny `ENTITLEMENT_UNAVAILABLE` (retryable), metric, alert at more than 5 min or more than 10 tenants; distinct from CD-57 fail-open | **AI team** | Usage & Metering token restores |
 
 ---
@@ -2802,7 +2831,7 @@ Tender Service namespace, ServiceAccount, and pod label are needed to admit Tend
 | ENT-D9 | Drawdown shortfalls are recorded, not silently absorbed: drain all balances, persist the uncovered amount as a reconciliation record, emit an audit event, increment metrics and alert above configurable thresholds; silent absorption rejected. Resolution policy → ENT-D11 | Commercial + Product | 2026-11-18 |
 | ENT-D11 | Every shortfall gets a formal disposition: at or below tolerance auto-accepted as commercial loss; above it operator review resolving as accepted loss, entitlement correction, metering correction or billing escalation; all audited and linked to the shortfall; Commercial owns loss acceptance and billing escalation, Entitlements balance corrections, Usage & Metering usage corrections; repeated or high-value shortfalls escalated regardless (QAS-5 to QAS-7) | Commercial + Product | 2026-11-18 |
 | ENT-D12 | Shortfall defaults approved: tolerance 10,000 tokens and 1 %, high-value 250,000 tokens, repetition 2 within 3 periods; configuration-driven, adjustable after production review; high-value or repeated shortfalls always go to operator review and Commercial escalation | Commercial | 2026-11-18 |
-| ENT-D8 | Add-on packs stay active past expiry when final usage reconciliation cannot complete because Usage & Metering is unavailable; retried on every `cmd/expiry` run and expired only after a successful drawdown; deferrals measured, audited and alerted; reconciliation correctness over strict expiry timing (§8.8, QA-4, QA-6) | Commercial + Usage & Metering | 2026-11-18 |
+| ENT-D8 | Add-on packs stay active past expiry when final usage reconciliation cannot complete because Usage & Metering is unavailable; retried on every `addon-expiry` reconciler run and expired only after a successful drawdown; deferrals measured and alerted (first-deferral audit entry pending Audit Log's `expiry_deferred` type, rev 1.33); reconciliation correctness over strict expiry timing (§8.8, QA-4, QA-6) | Commercial + Usage & Metering | 2026-11-18 |
 | B-2 | `entitlement_override_history` is retained when `TenantMembershipsPurged` is processed: active state and operational overrides are deleted, history stays as an immutable audit record under the platform's standard audit-retention policy and may be archived; erasure only if Legal identifies a regulatory requirement (EOH-3, §15.2) | Commercial + Finance/Legal | 2026-11-18 |
 | ENT-D13 | **Atomic INCR token enforcement via Valkey (replaces existing Gateway enforcement; Amazon Bedrock).** Existing approach (Gateway → network hop → Rate Limit Service → decision) replaced with atomic counter enforcement: request arrives at Gateway → Gateway atomically increments `quota:usage:{tenant_id}:llm_token_quota_monthly:{period}` in Valkey by the request token size → result exceeds `quota:tenant:{tenant_id}:llm_token_quota_monthly`? YES → reject `429` before Bedrock is called; NO → allow → call Amazon Bedrock. Eliminates race conditions (TOCTOU) and fail-open (CD-57). Two implementation responsibilities: **(1) Entitlements (this service)** — write `quota:tenant:{tenant_id}:llm_token_quota_monthly` to Valkey on every recompute (effective base + add-on balance, refreshed on every `TenantEntitlementsChanged`); reset `quota:usage:{tenant_id}:llm_token_quota_monthly:{period}` to `0` at period rollover via drawdown recompute; Valkey already in stack (`go-redis/v9`, `VALKEY_URL`, `adapter/outbound/valkey/cache.go`). **(2) AI Team (Rate Limit Service)** — implement atomic INCR against usage counter; read quota ceiling from Valkey key written by Entitlements; no fail-open — enforce from local Valkey cache when upstream unreachable. **Confirmed authoritative 30 Nov 2026 (UM-OQ-1, Commercial TL + AI team; HLD v0.73):** Entitlements is the sole writer of the ceiling; the Rate Limit Service is the sole writer of the counter's increments and enforces; Usage & Metering only reads back and alerts and never writes. HLD CD-58 configuration rewrite no longer covers tokens. Where this row says "Gateway increments", read Rate Limit Service. The ceiling value becomes `V + S` (ENT-D13a), with an explicit unlimited sentinel (ENT-D13c), and a missing key is fail-closed (ENT-RISK-1) | Commercial Team + AI Team | 2026-11-18; confirmed 2026-11-30 |
 | ENT-D14 | **Add-on balance after a conversion reversal (Billing E-4, BL-OQ-27 b): kept.** When a trial→paid conversion is reversed the tenant returns to a trial snapshot, and `computeEffectiveSet` step 5 still adds the remaining balance of active `quota_addons` packs to `llm_token_quota_monthly` / `api_request_budget_monthly` (`effective_set.go`). Rationale: a token add-on is a separate purchase; Billing refunds the conversion payment but not the add-on, which is refunded only if an operator refunds it — the customer keeps what they paid for. An operator refund arrives as `TenantQuotaAddOnChanged{reason: refund}` and reduces the pack as usual. No code change; Billing needs no change | Entitlements (Commercial Team) | 2026-11-27 |
@@ -3007,8 +3036,8 @@ If `entitlement_snapshots` becomes inconsistent (e.g. after a data migration), t
 
 ### 20.7 Runbook — deferred add-on pack expiry (ENT-D8)
 
-1. Trigger: `EntitlementsAddonExpiryDeferred`.
-2. Check Usage & Metering health and `EntitlementsUpstreamErrors`; deferral means the reconciliation call to Usage & Metering is failing.
+1. Trigger: `CommercialEntitlementsAddonExpiryDeferred`.
+2. Check the `addon-expiry` job logs for `addon expiry deferred: Usage & Metering could not settle the pack` (its `error` field carries the UM-I2 status and `errorCode`: `INGEST_BEHIND`, `ENTITLEMENTS_UNAVAILABLE`, `CALLER_NOT_ADMITTED`), then Usage & Metering health. A run that logs `usage & metering not called` stopped calling after three consecutive failures.
 3. Nothing needs to be done to the packs: they stay `active` and expire on the first run after Usage & Metering recovers. Do not expire them by hand, since that would skip the final reconciliation.
 4. If the outage is long, tell Commercial: tenants keep using deferred packs until then, which is the approved trade-off.
 

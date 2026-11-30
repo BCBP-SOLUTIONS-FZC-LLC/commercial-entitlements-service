@@ -122,8 +122,8 @@ func principalFromXFCC(h string) string {
 }
 
 // tenantIDGate validates that :id in the path is a valid UUID and stores it
-// in context. For JWT-authenticated routes it also verifies the token's
-// tenant claim matches the path parameter (prevents cross-tenant access).
+// in context. It does not check the caller: on ENT-T1, x-tenant-id == :id and
+// the role are checked by tenantAccessRequired (D-015); no JWT is verified.
 func tenantIDGate() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		idStr := c.Param("id")

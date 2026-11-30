@@ -56,13 +56,14 @@ CREATE TYPE trial_profile AS ENUM (
 | `tenant_trial_assignments` | PK `tenant_id`. One trial assignment per tenant at a time. `plan_code TEXT`, `profile trial_profile`, `starts_at`, `ends_at`, `set_by`. `record_version`. Upserted on conflict. |
 | `trial_entitlement_overrides` | Trial-scoped per-key limit overrides. PK `(tenant_id, limit_key)`. `value BIGINT`, `set_by TEXT`. Only applied when `state = trial` (ENT-INV-5). |
 | `plan_catalog_cache` | Local cache of plan definitions fetched from IAM catalog. PK `plan_code TEXT`. `display_name`, `definition JSONB`, `record_version`, `cached_at`. Invalidated by `PlanCatalogChanged` events and `catalog-refresh` job. |
+| `quota_counter_resets` | ENT-D13e conversion counter resets (migration 000008). PK `(tenant_id, limit_key, month_start)`; `month_start TIMESTAMPTZ` (00:00 UTC on the 1st), `reset_at TIMESTAMPTZ` (CHECK: within that month), `recorded_at`. RLS forced (`tenant_isolation_quota_counter_resets`); app role SELECT, INSERT, UPDATE. Read by the ENT-D13a ceiling add-back; written only when `FEATURE_CONVERSION_RESET=true`. |
 | `processed_events` | Consumer-idempotency ledger. PK `(event_id UUID, consumer TEXT)`. 8-day retention. No RLS, no FK. Only written via `inbox.Store.Process`. |
 
 **Library-owned tables (not counted above):** `outbox_events`/`outbox_dead_letters` (`outbox.ApplySchema`) and `pending_audit_entries` (`auditoutbox.ApplySchema`). Their schema is the library's; this service only adds grants.
 
 ## Row-Level Security
 
-Every tenant-scoped table (`entitlement_snapshots`, `entitlement_overrides`, `quota_addons`, `quota_addon_drawdowns`, `quota_addon_refunds`, `addon_shortfalls`, `tenant_trial_assignments`, `trial_entitlement_overrides`) has:
+Every tenant-scoped table (`entitlement_snapshots`, `entitlement_overrides`, `quota_addons`, `quota_addon_drawdowns`, `quota_addon_refunds`, `addon_shortfalls`, `tenant_trial_assignments`, `trial_entitlement_overrides`, `quota_counter_resets`) has:
 
 ```sql
 ENABLE ROW LEVEL SECURITY;

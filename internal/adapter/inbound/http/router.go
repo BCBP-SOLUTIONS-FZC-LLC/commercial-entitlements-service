@@ -92,11 +92,12 @@ func maxBodySize() gin.HandlerFunc {
 
 // NewRouter wires up all routes with gincommon middleware:
 //   - ObservabilityMiddlewares (Prometheus, OTel tracing, request logging)
-//   - ProtectedMiddlewares (JWT auth, x-tenant-id gate)
+//   - ProtectedMiddlewares (gateway identity headers: x-user-id and x-tenant-id
+//     required, x-tenant-roles read; no JWT is verified, LLD §5.1)
 //
 // Route groups:
 //   - GET  /api/v1/internal/tenants/:id/entitlements  (ENT-I1)
-//   - GET  /api/v1/tenants/:id/entitlements            (ENT-T1 — tenant-scoped JWT)
+//   - GET  /api/v1/tenants/:id/entitlements            (ENT-T1 — tenant-scoped, gateway headers)
 //   - /api/v1/operator/**                              (operator endpoints)
 func NewRouter(cfg RouterConfig) *Router {
 	engine := gin.New()
@@ -188,7 +189,8 @@ func NewRouter(cfg RouterConfig) *Router {
 		internalTenant.POST("/entitlements/drawdown", drawdownCallerRequired(cfg.UsageMeteringPrincipal), cfg.AddonHandler.RecordDrawdownInternal) // ENT-I3
 	}
 
-	// Tenant-scoped JWT routes (ENT-T1).
+	// Tenant-scoped routes (ENT-T1): identity from the gateway headers
+	// (x-user-id, x-tenant-id, x-tenant-roles; LLD §5.1/§5.2); no JWT is verified.
 	tenantRoutes := api.Group("/tenants/:id")
 	tenantRoutes.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
 	tenantRoutes.Use(tenantIDGate())

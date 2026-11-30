@@ -69,7 +69,7 @@ If no snapshot exists: `domain.ErrSnapshotNotFound` → caller may trigger a `Re
 
 ## Quota Addon Drawdown (ENT-INV-3 Idempotency)
 
-Called by the quota enforcer per-request to deduct from the addon pool.
+Called by Usage & Metering through ENT-I3 (`POST /api/v1/internal/tenants/:id/entitlements/drawdown`): mid-month settlement (UM-I2), month close, late re-close — several per tenant and period (UM-OQ-2), each with its own `request_id`.
 
 ```
 caller → AddonService.RecordDrawdown(ctx, {tenantID, limitKey, tokensConsumed, requestID, periodStart})
@@ -83,12 +83,13 @@ caller → AddonService.RecordDrawdown(ctx, {tenantID, limitKey, tokensConsumed,
        addon.RemainingTokens -= portion; addon.RecordVersion checked (CONC-2)
        if remaining_tokens == 0: addon.Status = consumed
   4. if total_drawn < tokensConsumed: raise shortfall
-       ShortfallRepository.Insert({tenantID, limitKey, requested, available, deficit})
+       ShortfallRepository.Insert({tenantID, limitKey, requested, available, deficit}) — drawdown_id = the request's id
          status = auto_accepted  (if deficit ≤ auto-approval threshold)
                OR pending_approval  (if large deficit requiring operator)
   5. TxRunner.RunInTx:
        for each modified addon: AddonRepository.Update (WHERE id=$1 AND record_version=$2 → CONC-2)
-       DrawdownRepository.Insert (unique on (tenant_id, request_id))
+       DrawdownRepository.Insert: one quota_addon_drawdown_requests row (unique on (tenant_id, request_id))
+         + one quota_addon_drawdowns ledger row per pack drawn (none if all shortfall)
        ShortfallRepository.Insert [if shortfall]
        COMMIT
   6. EffectiveSetService.Recompute(ctx, tenantID, AddonChange)  [update quota ceiling]

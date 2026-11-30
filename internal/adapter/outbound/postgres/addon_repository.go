@@ -315,31 +315,99 @@ func NewDrawdownRepository(pool *pgcommon.Pool) *DrawdownRepository {
 
 var _ port.DrawdownRepository = (*DrawdownRepository)(nil)
 
-// Insert creates a new drawdown record.
+// Insert records a drawdown request and its per-pack ledger rows in one
+// transaction (the caller's, when there is one): a
+// quota_addon_drawdown_requests row, then one quota_addon_drawdowns row per
+// pack drawn (addon_id, tokens > 0). A request fully in shortfall has no
+// ledger rows. A second request with the same (tenant, request_id) — a
+// concurrent replay that passed the service's read check — returns
+// ErrDrawdownAlreadyRecorded.
 func (r *DrawdownRepository) Insert(ctx context.Context, d *domain.QuotaAddonDrawdown) error {
-	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
-		_, err := tx.Exec(ctx, `
-			INSERT INTO quota_addon_drawdowns
-				(id, addon_id, tenant_id, limit_key, tokens_consumed, period_start, request_id, recorded_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			d.ID, d.AddonID, d.TenantID, string(d.LimitKey),
-			d.TokensConsumed, d.PeriodStart, d.RequestID, d.RecordedAt,
-		)
-		return err
+	requested := d.TokensRequested
+	if requested == 0 {
+		requested = d.TokensConsumed + d.ShortfallTokens
+	}
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO quota_addon_drawdown_requests
+				(id, tenant_id, limit_key, period_start, request_id,
+				 tokens_requested, tokens_covered, shortfall_tokens, recorded_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			d.ID, d.TenantID, string(d.LimitKey), d.PeriodStart, d.RequestID,
+			requested, d.TokensConsumed, d.ShortfallTokens, d.RecordedAt,
+		); err != nil {
+			return err
+		}
+		seq := 0
+		for _, p := range d.Packs {
+			if p.Drawn <= 0 {
+				continue
+			}
+			seq++
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO quota_addon_drawdowns
+					(addon_id, tenant_id, limit_key, tokens_consumed, period_start,
+					 request_id, recorded_at, drawdown_request_id, seq)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+				p.AddonID, d.TenantID, string(d.LimitKey), p.Drawn, d.PeriodStart,
+				d.RequestID, d.RecordedAt, d.ID, seq,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+	if pgcommon.IsUniqueViolation(err) && pgcommon.ConstraintName(err) == "uniq_quota_drawdown_requests_request" {
+		return domain.NewError(domain.ErrDrawdownAlreadyRecorded, "request_id already recorded")
+	}
+	return err
 }
 
-// GetByRequestID looks up a drawdown by its idempotency request ID.
+// drawdownRequestColumns is the column list scanned by scanDrawdownRequest.
+const drawdownRequestColumns = `id, tenant_id, limit_key, period_start, request_id,
+	tokens_requested, tokens_covered, shortfall_tokens, recorded_at`
+
+func scanDrawdownRequest(row pgcommon.Row, d *domain.QuotaAddonDrawdown) error {
+	var lk string
+	if err := row.Scan(&d.ID, &d.TenantID, &lk, &d.PeriodStart, &d.RequestID,
+		&d.TokensRequested, &d.TokensConsumed, &d.ShortfallTokens, &d.RecordedAt); err != nil {
+		return err
+	}
+	d.LimitKey = domain.LimitKey(lk)
+	return nil
+}
+
+// loadPacks fills d.Packs from the request's ledger rows.
+func loadPacks(ctx context.Context, tx pgcommon.Tx, d *domain.QuotaAddonDrawdown) error {
+	rows, err := tx.Query(ctx, `
+		SELECT addon_id, tokens_consumed FROM quota_addon_drawdowns
+		WHERE drawdown_request_id = $1 ORDER BY seq`, d.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p domain.PackDraw
+		if err := rows.Scan(&p.AddonID, &p.Drawn); err != nil {
+			return err
+		}
+		d.Packs = append(d.Packs, p)
+	}
+	return rows.Err()
+}
+
+// GetByRequestID returns the drawdown request recorded under requestID, with
+// its packs, or nil when there is none (ENT-INV-3 replay check).
 func (r *DrawdownRepository) GetByRequestID(ctx context.Context, tenantID uuid.UUID, requestID uuid.UUID) (*domain.QuotaAddonDrawdown, error) {
 	var d domain.QuotaAddonDrawdown
-	var lk string
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
-		return tx.QueryRow(ctx, `
-			SELECT id, addon_id, tenant_id, limit_key, tokens_consumed, period_start, request_id, recorded_at
-			FROM quota_addon_drawdowns
-			WHERE tenant_id=$1 AND request_id=$2`, tenantID, requestID).
-			Scan(&d.ID, &d.AddonID, &d.TenantID, &lk,
-				&d.TokensConsumed, &d.PeriodStart, &d.RequestID, &d.RecordedAt)
+		if err := scanDrawdownRequest(tx.QueryRow(ctx, `
+			SELECT `+drawdownRequestColumns+`
+			FROM quota_addon_drawdown_requests
+			WHERE tenant_id=$1 AND request_id=$2`, tenantID, requestID), &d); err != nil {
+			return err
+		}
+		return loadPacks(ctx, tx, &d)
 	})
 	if err != nil {
 		if errors.Is(err, pgcommon.ErrNoRows) {
@@ -347,32 +415,32 @@ func (r *DrawdownRepository) GetByRequestID(ctx context.Context, tenantID uuid.U
 		}
 		return nil, wrapConnErr(err)
 	}
-	d.LimitKey = domain.LimitKey(lk)
 	return &d, nil
 }
 
-// ListByTenantAndKey returns drawdowns for a tenant+key, newest first.
-// SumCoveredInWindow returns Σ tokens_consumed (covered tokens) of the
-// tenant's drawdowns for limitKey with period_start in [from, to): the Sc of
-// the ENT-D13a ceiling.
+// SumCoveredInWindow returns Σ tokens_covered of the tenant's drawdown
+// requests for limitKey with period_start in [from, to): the Sc of the
+// ENT-D13a ceiling.
 func (r *DrawdownRepository) SumCoveredInWindow(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey, from, to time.Time) (int64, error) {
 	var sum int64
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT COALESCE(SUM(tokens_consumed), 0)::bigint
-			FROM quota_addon_drawdowns
+			SELECT COALESCE(SUM(tokens_covered), 0)::bigint
+			FROM quota_addon_drawdown_requests
 			WHERE tenant_id=$1 AND limit_key=$2 AND period_start >= $3 AND period_start < $4`,
 			tenantID, string(limitKey), from.UTC(), to.UTC()).Scan(&sum)
 	})
 	return sum, err
 }
 
+// ListByTenantAndKey returns the tenant's drawdown requests for limitKey,
+// newest first, without their packs.
 func (r *DrawdownRepository) ListByTenantAndKey(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddonDrawdown, error) {
 	var out []domain.QuotaAddonDrawdown
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id, addon_id, tenant_id, limit_key, tokens_consumed, period_start, request_id, recorded_at
-			FROM quota_addon_drawdowns
+			SELECT `+drawdownRequestColumns+`
+			FROM quota_addon_drawdown_requests
 			WHERE tenant_id=$1 AND limit_key=$2
 			ORDER BY recorded_at DESC`, tenantID, string(limitKey))
 		if err != nil {
@@ -381,12 +449,9 @@ func (r *DrawdownRepository) ListByTenantAndKey(ctx context.Context, tenantID uu
 		defer rows.Close()
 		for rows.Next() {
 			var d domain.QuotaAddonDrawdown
-			var lk string
-			if err := rows.Scan(&d.ID, &d.AddonID, &d.TenantID, &lk,
-				&d.TokensConsumed, &d.PeriodStart, &d.RequestID, &d.RecordedAt); err != nil {
+			if err := scanDrawdownRequest(rows, &d); err != nil {
 				return err
 			}
-			d.LimitKey = domain.LimitKey(lk)
 			out = append(out, d)
 		}
 		return rows.Err()

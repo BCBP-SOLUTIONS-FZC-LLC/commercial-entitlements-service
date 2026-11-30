@@ -162,9 +162,6 @@ func (c *stubCache) DeleteQuotaCeiling(_ context.Context, tenantID uuid.UUID, _ 
 func (c *stubCache) DeleteUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil
 }
-func (c *stubCache) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
-	return nil
-}
 func (c *stubCache) DeleteUsageCounters(_ context.Context, _ domain.LimitKey, _ string) (int64, error) {
 	return c.deleteN, c.deleteErr
 }

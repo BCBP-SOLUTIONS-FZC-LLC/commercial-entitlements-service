@@ -51,7 +51,8 @@ CREATE TYPE trial_profile AS ENUM (
 | `override_history` | Append-only audit of every override lifecycle event. `tenant_id`, `limit_key`, `action override_action`, `old_value`/`new_value`, `actor TEXT`, `occurred_at`. No RLS (audit-only). |
 | `quota_addons` | Quota addon packs. `id`, `tenant_id`, `limit_key TEXT`, `total_tokens BIGINT`, `remaining_tokens BIGINT`, `status quota_addon_status` (`active|consumed|expired|revoked|refunded|forfeited`). `total_tokens` is the original purchased quantity and is **immutable** — refunds reduce `remaining_tokens` and are recorded in `quota_addon_refunds` (ENT-D16); consumed = total − remaining − Σ refunds; removable only when active and nothing drawn. `expires_at TIMESTAMPTZ` (nullable). `expiry_deferred_since TIMESTAMPTZ` (nullable) and `expiry_attempts INTEGER >= 0` record a deferred expiry (ENT-D8, 000009), cleared on expiry. `granted_by TEXT`, `reason TEXT`. `record_version`. Optimistic locking on `remaining_tokens` decrements. |
 | `quota_addon_refunds` | Append-only ledger of applied Billing add-on refunds (F-3). `billing_ref UUID PK` (Billing `refund_id`), `tenant_id`, `addon_id` FK, `purchase_ref UUID`, `tokens_removed BIGINT >= 0` (0 when nothing was unused), `applied_at`. RLS forced; app role SELECT, INSERT. Claimed with `ON CONFLICT DO NOTHING` in the refund's transaction → refunds idempotent on `refund_id` beyond the `processed_events` TTL. |
-| `quota_addon_drawdowns` | Per-request drawdown records. `id`, `addon_id`, `tenant_id`, `limit_key`, `tokens_consumed BIGINT`, `period_start TEXT (YYYY-MM)`, `request_id UUID` (idempotency key), `recorded_at`. Unique on `(tenant_id, request_id)` (ENT-INV-3). |
+| `quota_addon_drawdown_requests` | One row per ENT-I3 request (000010). `id`, `tenant_id`, `limit_key`, `period_start TIMESTAMPTZ`, `request_id UUID` (idempotency key), `tokens_requested > 0`, `tokens_covered`, `shortfall_tokens` (CHECK covered + shortfall = requested), `recorded_at`. Unique on `(tenant_id, request_id)` (ENT-INV-3, QAD-1); several per tenant and period (UM-OQ-2). App role: SELECT, INSERT only. Shortfalls reference it (`drawdown_id`). |
+| `quota_addon_drawdowns` | Per-pack ledger: one row per pack a request drew from. `id`, `addon_id` (FK `quota_addons`, RESTRICT), `drawdown_request_id` (FK, 000010), `tenant_id`, `limit_key`, `tokens_consumed > 0`, `period_start TIMESTAMPTZ`, `request_id` (copied, not unique), `recorded_at`. A shortfall-only request has none. |
 | `addon_shortfalls` | Shortfall lifecycle. `id`, `tenant_id`, `limit_key`, `requested BIGINT`, `available BIGINT`, `deficit BIGINT`. `status shortfall_status`. `auto_threshold TEXT`, `disposition shortfall_disposition`. `created_at`, `updated_at`. `record_version`. |
 | `tenant_trial_assignments` | PK `tenant_id`. One trial assignment per tenant at a time. `plan_code TEXT`, `profile trial_profile`, `starts_at`, `ends_at`, `set_by`. `record_version`. Upserted on conflict. |
 | `trial_entitlement_overrides` | Trial-scoped per-key limit overrides. PK `(tenant_id, limit_key)`. `value BIGINT`, `set_by TEXT`. Only applied when `state = trial` (ENT-INV-5). |
@@ -62,7 +63,7 @@ CREATE TYPE trial_profile AS ENUM (
 
 ## Row-Level Security
 
-Every tenant-scoped table (`entitlement_snapshots`, `entitlement_overrides`, `quota_addons`, `quota_addon_drawdowns`, `quota_addon_refunds`, `addon_shortfalls`, `tenant_trial_assignments`, `trial_entitlement_overrides`) has:
+Every tenant-scoped table (`entitlement_snapshots`, `entitlement_overrides`, `quota_addons`, `quota_addon_drawdown_requests`, `quota_addon_drawdowns`, `quota_addon_refunds`, `addon_shortfalls`, `tenant_trial_assignments`, `trial_entitlement_overrides`) has:
 
 ```sql
 ENABLE ROW LEVEL SECURITY;
@@ -114,6 +115,7 @@ Current migrations in `internal/adapter/outbound/postgres/migrations/`:
 - **`000007_quota_addon_status_forfeited`** — adds `forfeited` to `quota_addon_status` (E-9): active packs are forfeited, not deleted, on `TenantMembershipsPurged` (drawdown/refund ledgers reference them `ON DELETE RESTRICT`).
 - **`000008_quota_counter_resets`** — `quota_counter_resets` (ENT-D13e conversion counter reset).
 - **`000009_quota_addon_expiry_deferral`** — `quota_addons.expiry_deferred_since`, `expiry_attempts` (CHECK ≥ 0) and partial index `idx_quota_addons_expiry_deferred` (ENT-D8 deferred pack expiry, UM-OQ-5).
+- **`000010_quota_addon_drawdown_requests`** — `quota_addon_drawdown_requests` (one row per ENT-I3 request; unique `(tenant_id, request_id)`; RLS; SELECT/INSERT grant) and `quota_addon_drawdowns.drawdown_request_id` + `seq` (FIFO order; `NOT VALID` CHECK requires both on new rows); the `request_id` unique index moves from the ledger to the request table. Fixes ENT-I3, which failed the ledger's `addon_id` FK and `tokens_consumed > 0` CHECK on every call.
 
 `postgres.MigrateSchema` runs `outbox.ApplySchema` then `auditoutbox.ApplySchema` **then** domain migrations (MIG-2). Runs once per release via the Helm pre-install/pre-upgrade hook Job (`cmd/migrate`); server runs at startup only when `RUN_MIGRATIONS` is unset or true.
 

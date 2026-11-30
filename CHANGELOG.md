@@ -6,6 +6,18 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — ENT-I3 drawdowns failed against Postgres; ENT-I3 documented as built (UM-OQ-2); EN-B tidy-ups
+
+- **Every ENT-I3 drawdown failed in the database.** `RecordDrawdown` wrote one `quota_addon_drawdowns` row per request without an `addon_id`, but the table is a per-pack ledger (`addon_id NOT NULL REFERENCES quota_addons`, `tokens_consumed > 0`): every drawdown hit the foreign key, and a shortfall-only request hit the CHECK. Unit tests use in-memory fakes, so nothing caught it.
+  - **Migration 000010** adds `quota_addon_drawdown_requests` (one row per request: requested / covered / shortfall tokens, unique `(tenant_id, request_id)`, RLS, `SELECT, INSERT` only) and `quota_addon_drawdowns.drawdown_request_id`. The `request_id` unique index moves from the ledger to the request table.
+  - ENT-I3 writes the request row and one ledger row per pack drawn (FIFO); a shortfall references the request. The API (path, body, `201` response) is unchanged.
+  - New Postgres tests drive ENT-I3 end to end: pack drawdown, a request spanning packs, several requests per period, replay, shortfall-only.
+- **UM-OQ-2:** the LLD described ENT-I3 as `POST …/quota-addons/drawdowns` with one drawdown per tenant and period. It now matches the code: `POST /api/v1/internal/tenants/:id/entitlements/drawdown`, body `{limit_key, tokens_consumed, period_start, request_id?}`, idempotent on `request_id`, several per period. No per-period unique constraint.
+- **EN-B:** removed the unused `Cache.ResetUsageCounter` (counters are month-keyed; Entitlements only deletes old months). The ENT-D13 decision row now says the Rate Limit Service increments the counter; the LLD's base HLD is v0.73. The e2e harness creates the `entitlements_app` and `commercial_entitlements_app` roles before migrating, so `make test-e2e` runs again.
+- **CI runs the e2e suite:** new `e2e` job in `validate-test.yml` (`make test-e2e`), in parallel with `test`; `ci.yml` and `release.yml` wait for it.
+- **Wrong method on a known route now answers `405`** (RFC 9457 problem, with `Allow`) instead of `404`. Unknown paths still answer `404`. The e2e test P7-ERR-003 expected this; it had been hidden while the e2e harness could not start.
+- LLD rev 1.35.
+
 ### Added — `addon_balance` on ENT-I1 (EN-4 / UM-5)
 
 - **Usage & Metering could not split the plan quota from the add-on balance.** ENT-I1 (and ENT-T1) now return `limits.llm_token_quota_monthly.addon_balance`: the remaining balance of the tenant's active packs, already included in `value`, omitted when 0, absent when `value` is `null` and on every other key. Shape agreed with Usage & Metering (their LLD §18.1.1); they compute `base = value − addon_balance`. This unblocks their `FEATURE_ADDON_DRAWDOWN`, and so UM-I2 (ENT-D8).

@@ -27,8 +27,14 @@ func TestE9_Purge_ForfeitsPacks_KeepsDrawdowns(t *testing.T) {
 	drawn, _ := e.grantPack(t, ctx, tenantID, 30_000) // 20,000 of 50,000 drawn
 	untouched, _ := e.grantPack(t, ctx, tenantID, 50_000)
 	require.NoError(t, e.seed.Exec(context.Background(), `
-		INSERT INTO quota_addon_drawdowns (addon_id, tenant_id, limit_key, tokens_consumed, period_start)
-		VALUES ($1, $2, 'llm_token_quota_monthly', 20000, $3)`,
+		WITH r AS (
+			INSERT INTO quota_addon_drawdown_requests
+				(tenant_id, limit_key, period_start, tokens_requested, tokens_covered, shortfall_tokens)
+			VALUES ($2, 'llm_token_quota_monthly', $3, 20000, 20000, 0)
+			RETURNING id)
+		INSERT INTO quota_addon_drawdowns
+			(addon_id, tenant_id, limit_key, tokens_consumed, period_start, drawdown_request_id, seq)
+		SELECT $1, $2, 'llm_token_quota_monthly', 20000, $3, r.id, 1 FROM r`,
 		drawn, tenantID, time.Now().UTC().AddDate(0, -1, 0)))
 
 	purge := func(eventID string) (int, error) {

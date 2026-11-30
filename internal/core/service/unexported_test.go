@@ -579,9 +579,6 @@ func (c *trackingCache) DeleteQuotaCeiling(_ context.Context, _ uuid.UUID, _ dom
 func (c *trackingCache) DeleteUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil
 }
-func (c *trackingCache) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
-	return nil
-}
 func (c *trackingCache) DeleteUsageCounters(_ context.Context, _ domain.LimitKey, _ string) (int64, error) {
 	return 0, nil
 }

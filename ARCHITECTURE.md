@@ -4,7 +4,7 @@ This document describes the internal structure, dependency rules, and runtime da
 
 `commercial-entitlements` is a **private Go service** (`github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements`, Go 1.26.11) deployed as a containerised microservice (HPA 2–8 replicas). It owns the **entitlement layer** of the XpertPMS commercial domain — per-tenant entitlement snapshots, quota addon packs, manual overrides, trial assignments, drawdown requests, and shortfall workflows. It is the source of truth for plan-based limits, quota ceilings, and usage counters consumed by Billing and other commercial services. It ships as **six binaries from one image**: `cmd/server` (the full HTTP surface — internal/tenant/operator — plus four inbound SQS consumers, the transactional outbox runner, the platform-audit outbox runner, and an optional Temporal workflow starter), `cmd/reconciler` (a single binary dispatched by `--job=<name>`, covering 5 CronJobs), `cmd/worker` (Temporal workflow worker for catalog fan-out), `cmd/migrate` (applies the schema once per release as a Helm pre-install/pre-upgrade hook Job), `cmd/expiry` (standalone addon/override expiry sweep), and `cmd/catalog-refresh` (pulls the IAM plan catalog into Postgres + Valkey).
 
-**Owns:** entitlement snapshots (`entitlement_snapshots`), overrides (`entitlement_overrides`, `entitlement_override_history`), quota addons (`quota_addons`, `quota_addon_drawdowns`, `quota_addon_shortfalls`), trial assignments (`tenant_trial_assignments`, `trial_entitlement_overrides`), plan catalog cache (`plan_catalog_cache`), inbox dedup (`processed_events`), transactional outbox (`outbox_events`), audit outbox (`pending_audit_entries`).
+**Owns:** entitlement snapshots (`entitlement_snapshots`), overrides (`entitlement_overrides`, `entitlement_override_history`), quota addons (`quota_addons`, `quota_addon_drawdown_requests`, `quota_addon_drawdowns`, `quota_addon_shortfalls`), trial assignments (`tenant_trial_assignments`, `trial_entitlement_overrides`), plan catalog cache (`plan_catalog_cache`), inbox dedup (`processed_events`), transactional outbox (`outbox_events`), audit outbox (`pending_audit_entries`).
 
 **Does not own:** billing subscription lifecycle, payment processing, Keycloak/IAM user management, department/membership data (IAM Org Membership), raw plan definitions (IAM Catalog Admin — this service reads them via `IAM_CATALOG_BASE_URL`), audit records (Audit Log).
 
@@ -158,7 +158,8 @@ Ten tables in `commercial_entitlements`:
 | `entitlement_overrides` | ✓ | Manual limit overrides (ENT-INV-4/5) |
 | `entitlement_override_history` | — | Immutable override audit trail |
 | `quota_addons` | ✓ | Quota addon packs |
-| `quota_addon_drawdowns` | — | Idempotent usage deductions (ENT-INV-3) |
+| `quota_addon_drawdown_requests` | — | One row per ENT-I3 request; idempotent on `request_id` (ENT-INV-3); several per period |
+| `quota_addon_drawdowns` | — | Per-pack ledger rows of each request |
 | `quota_addon_shortfalls` | ✓ | Shortfall resolution state |
 | `tenant_trial_assignments` | ✓ | Trial profile assignment |
 | `trial_entitlement_overrides` | — | Per-limit trial overrides |

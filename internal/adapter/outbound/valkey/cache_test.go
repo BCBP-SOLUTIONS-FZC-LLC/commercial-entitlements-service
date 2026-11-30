@@ -464,24 +464,11 @@ func TestWriteCeiling_StopsOnCancelledContext(t *testing.T) {
 	assert.Equal(t, 1, calls)
 }
 
-// ── ResetUsageCounter ─────────────────────────────────────────────────────────
-
-func TestResetUsageCounter_Success(t *testing.T) {
-	c := newTestCache(t)
-	ctx := context.Background()
-	tenantID := uuid.New()
-	period := "2026-11"
-
-	require.NoError(t, c.ResetUsageCounter(ctx, tenantID, domain.LimitKeyLLMTokenQuotaMonthly, period))
-
-	key := usageCounterKey(tenantID, domain.LimitKeyLLMTokenQuotaMonthly, period)
-	val, err := c.rdb.Get(ctx, key).Int64()
-	require.NoError(t, err)
-	assert.Equal(t, int64(0), val)
-
-	ttl, err := c.rdb.TTL(ctx, key).Result()
-	require.NoError(t, err)
-	assert.Greater(t, ttl, time.Duration(0), "usage counter should have a TTL")
+// seedUsageCounter writes a usage counter key as the Rate Limit Service
+// would (Entitlements never writes these; it only deletes old months).
+func seedUsageCounter(t *testing.T, c *Cache, tenantID uuid.UUID, limitKey domain.LimitKey, period string) {
+	t.Helper()
+	require.NoError(t, c.rdb.Set(context.Background(), usageCounterKey(tenantID, limitKey, period), 1, 0).Err())
 }
 
 // ── DeleteUsageCounters ───────────────────────────────────────────────────────
@@ -495,7 +482,7 @@ func TestDeleteUsageCounters_Success(t *testing.T) {
 	// Seed 3 tenants.
 	for i := 0; i < 3; i++ {
 		tenantID := uuid.New()
-		require.NoError(t, c.ResetUsageCounter(ctx, tenantID, limitKey, period))
+		seedUsageCounter(t, c, tenantID, limitKey, period)
 	}
 
 	deleted, err := c.DeleteUsageCounters(ctx, limitKey, period)
@@ -520,7 +507,7 @@ func TestDeleteUsageCounters_PaginatedScan_DeletesAll(t *testing.T) {
 	limitKey := domain.LimitKeyAPIRequestBudgetMonthly
 
 	for i := 0; i < 150; i++ {
-		require.NoError(t, c.ResetUsageCounter(ctx, uuid.New(), limitKey, period))
+		seedUsageCounter(t, c, uuid.New(), limitKey, period)
 	}
 
 	deleted, err := c.DeleteUsageCounters(ctx, limitKey, period)

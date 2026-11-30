@@ -66,7 +66,7 @@ var ceilingNow = time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 func addDrawdown(t *testing.T, repo *fakeDrawdownRepo, tenantID uuid.UUID, covered int64, periodStart time.Time) {
 	t.Helper()
 	require.NoError(t, repo.Insert(context.Background(), &domain.QuotaAddonDrawdown{
-		ID: uuid.New(), AddonID: uuid.New(), TenantID: tenantID,
+		ID: uuid.New(), TenantID: tenantID,
 		LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: covered,
 		PeriodStart: periodStart, RecordedAt: ceilingNow,
 	}))

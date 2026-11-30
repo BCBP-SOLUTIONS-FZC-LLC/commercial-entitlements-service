@@ -485,6 +485,9 @@ type fakeDrawdownRepo struct {
 	insertErr error
 	getErr    error
 	sumErr    error
+	// raceWinner simulates a concurrent request with the same request_id
+	// committing first: Insert stores it and fails with the unique-index error.
+	raceWinner *domain.QuotaAddonDrawdown
 }
 
 func newDrawdownRepo() *fakeDrawdownRepo {
@@ -497,6 +500,12 @@ func newDrawdownRepo() *fakeDrawdownRepo {
 func (r *fakeDrawdownRepo) Insert(_ context.Context, d *domain.QuotaAddonDrawdown) error {
 	if r.insertErr != nil {
 		return r.insertErr
+	}
+	if w := r.raceWinner; w != nil {
+		r.mu.Lock()
+		r.byReqID[*w.RequestID] = w
+		r.mu.Unlock()
+		return domain.NewError(domain.ErrDrawdownAlreadyRecorded, "request_id already recorded")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -921,10 +930,6 @@ func (c *fakeCache) DeleteUsageCounter(_ context.Context, tenantID uuid.UUID, li
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.counterDeletes = append(c.counterDeletes, tenantID.String()+":"+string(limitKey)+":"+period)
-	return nil
-}
-
-func (c *fakeCache) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil
 }
 

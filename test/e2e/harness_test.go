@@ -35,6 +35,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/test/dbseed"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	pgdomain "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
@@ -74,6 +75,18 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 
 	superDSN, err := ctr.ConnectionString(ctx, "sslmode=disable")
 	require.NoError(t, err)
+
+	// Create both roles BEFORE migrations, as the integration and Postgres
+	// harnesses do (mirrors scripts/init-db.sql). Migration 000002 (immutable,
+	// MIG-1) grants to the old name entitlements_app, and 000003/000004 grant
+	// to commercial_entitlements_app; without them MigrateSchema aborts on a
+	// fresh database (EN-B 4).
+	seed, err := dbseed.New(ctx, superDSN)
+	require.NoError(t, err)
+	require.NoError(t, seed.Exec(ctx, "CREATE ROLE commercial_entitlements_app NOLOGIN"))
+	require.NoError(t, seed.Exec(ctx, "CREATE ROLE entitlements_app NOLOGIN"))
+	seed.Close()
+
 	require.NoError(t, pgadapter.MigrateSchema(ctx, superDSN, nil))
 
 	tenantID := uuid.New()
@@ -277,9 +290,6 @@ func (c *e2eFakeCache) DeleteQuotaCeiling(_ context.Context, _ uuid.UUID, _ doma
 	return nil
 }
 func (c *e2eFakeCache) DeleteUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
-	return nil
-}
-func (c *e2eFakeCache) ResetUsageCounter(_ context.Context, _ uuid.UUID, _ domain.LimitKey, _ string) error {
 	return nil
 }
 func (c *e2eFakeCache) DeleteUsageCounters(_ context.Context, _ domain.LimitKey, _ string) (int64, error) {

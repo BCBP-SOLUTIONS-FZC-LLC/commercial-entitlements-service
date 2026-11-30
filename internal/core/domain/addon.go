@@ -93,20 +93,31 @@ type QuotaAddonRefund struct {
 	AppliedAt     time.Time
 }
 
-// QuotaAddonDrawdown records a single usage deduction from a QuotaAddon.
+// QuotaAddonDrawdown is one ENT-I3 drawdown request
+// (quota_addon_drawdown_requests) with the packs it drew from
+// (quota_addon_drawdowns, one ledger row per pack). Usage & Metering sends
+// several per tenant and period (UM-OQ-2), each idempotent on RequestID.
 type QuotaAddonDrawdown struct {
-	ID             uuid.UUID
-	AddonID        uuid.UUID
-	TenantID       uuid.UUID
-	LimitKey       LimitKey
+	// ID is the request's id; shortfalls reference it.
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	LimitKey LimitKey
+	// TokensRequested is what Usage & Metering reported. When zero on Insert
+	// it is taken as TokensConsumed + ShortfallTokens.
+	TokensRequested int64
+	// TokensConsumed is the covered part, drawn from Packs.
 	TokensConsumed int64
-	PeriodStart    time.Time
-	RequestID      *uuid.UUID // idempotency key
-	RecordedAt     time.Time
+	// ShortfallTokens is the part no pack covered (ENT-D9).
+	ShortfallTokens int64
+	PeriodStart     time.Time
+	RequestID       *uuid.UUID // idempotency key
+	RecordedAt      time.Time
+	// Packs are the per-pack ledger rows; their Drawn sums to TokensConsumed.
+	Packs []PackDraw
 }
 
-// PackDraw summarises how much was drawn from each addon pack for a drawdown
-// request (ENT-D11 auto-accept uses this to determine if shortfall occurred).
+// PackDraw is how much one drawdown request drew from one add-on pack: one
+// quota_addon_drawdowns ledger row.
 type PackDraw struct {
 	AddonID uuid.UUID
 	Drawn   int64

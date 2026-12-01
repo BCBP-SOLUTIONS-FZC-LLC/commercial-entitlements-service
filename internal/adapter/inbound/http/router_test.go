@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -162,3 +163,16 @@ type routerTestErr struct{}
 func (routerTestErr) Error() string { return "unhealthy" }
 
 var errReadyz error = routerTestErr{}
+
+// ENT-O6 and ENT-O7 are on the HLD §11.4 routes (ENT-D11, UM S-1, S-5); the
+// old POST …/shortfalls/:id/resolve is gone.
+func TestRouter_ShortfallRoutes(t *testing.T) {
+	routes := map[string]bool{}
+	for _, r := range buildTestRouter(DocsConfig{}).Handler().(interface{ Routes() gin.RoutesInfo }).Routes() {
+		routes[r.Method+" "+r.Path] = true
+	}
+	assert.True(t, routes["PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id"])
+	assert.True(t, routes["GET /api/v1/operator/quota-addon-shortfalls"])
+	assert.True(t, routes["GET /api/v1/operator/tenants/:id/entitlements/addons/shortfalls"])
+	assert.False(t, routes["POST /api/v1/operator/tenants/:id/entitlements/addons/shortfalls/:shortfallId/resolve"])
+}

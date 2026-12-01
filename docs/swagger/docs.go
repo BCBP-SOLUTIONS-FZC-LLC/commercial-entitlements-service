@@ -254,6 +254,52 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/operator/quota-addon-shortfalls": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shortfalls"
+                ],
+                "summary": "List quota shortfalls across tenants (ENT-O6)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "open (default), under_review or resolved",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1..200 (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor from the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.ShortfallPageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/operator/tenants/{id}/entitlements/addons": {
             "get": {
                 "produces": [
@@ -396,7 +442,7 @@ const docTemplate = `{
                 "tags": [
                     "shortfalls"
                 ],
-                "summary": "List quota shortfalls",
+                "summary": "List one tenant's quota shortfalls",
                 "parameters": [
                     {
                         "type": "string",
@@ -407,7 +453,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by status (pending_approval, auto_accepted, approved, rejected, expired)",
+                        "description": "Filter by status (open, under_review, resolved)",
                         "name": "status",
                         "in": "query"
                     }
@@ -424,67 +470,6 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/addons/shortfalls/{shortfallId}/resolve": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "shortfalls"
-                ],
-                "summary": "Approve or reject a pending shortfall",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Shortfall UUID",
-                        "name": "shortfallId",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Resolution (approve or reject)",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/http.ResolveShortfallBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.ShortfallResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -987,6 +972,81 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/operator/tenants/{id}/quota-addon-shortfalls/{shortfall_id}": {
+            "patch": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shortfalls"
+                ],
+                "summary": "Review or resolve a quota shortfall (ENT-O7)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Shortfall UUID",
+                        "name": "shortfall_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "record_version the operator read",
+                        "name": "If-Match",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "under_review, or resolved with a resolution",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.ResolveShortfallBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.ShortfallResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/tenants/{id}/entitlements": {
             "get": {
                 "produces": [
@@ -1349,17 +1409,34 @@ const docTemplate = `{
         "http.ResolveShortfallBody": {
             "type": "object",
             "required": [
-                "disposition"
+                "reason",
+                "status"
             ],
             "properties": {
-                "disposition": {
-                    "type": "string"
-                },
                 "disposition_ref": {
+                    "description": "DispositionRef is required for every resolution but accepted_loss: the\nENT-O5 correction, Usage \u0026 Metering's correction_id (a UUID), or the\nBilling case.",
                     "type": "string"
                 },
-                "note": {
+                "reason": {
                     "type": "string"
+                },
+                "resolution": {
+                    "description": "Resolution is required when status is resolved.",
+                    "type": "string",
+                    "enum": [
+                        "accepted_loss",
+                        "entitlement_correction",
+                        "metering_correction",
+                        "billing_escalation"
+                    ]
+                },
+                "status": {
+                    "description": "Status is under_review or resolved.",
+                    "type": "string",
+                    "enum": [
+                        "under_review",
+                        "resolved"
+                    ]
                 }
             }
         },
@@ -1395,23 +1472,42 @@ const docTemplate = `{
                 }
             }
         },
+        "http.ShortfallPageResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.ShortfallResponse"
+                    }
+                },
+                "next_cursor": {
+                    "type": "string"
+                }
+            }
+        },
         "http.ShortfallResponse": {
             "type": "object",
             "properties": {
+                "auto_accepted": {
+                    "type": "boolean"
+                },
                 "available": {
                     "type": "integer"
                 },
                 "created_at": {
                     "type": "string"
                 },
-                "disposition": {
-                    "type": "string"
-                },
                 "disposition_by": {
                     "type": "string"
                 },
-                "disposition_note": {
-                    "type": "string"
+                "disposition_owner": {
+                    "type": "string",
+                    "enum": [
+                        "commercial",
+                        "entitlements",
+                        "usage_metering"
+                    ]
                 },
                 "disposition_ref": {
                     "type": "string"
@@ -1419,14 +1515,32 @@ const docTemplate = `{
                 "drawdown_id": {
                     "type": "string"
                 },
+                "escalated": {
+                    "type": "boolean"
+                },
                 "id": {
                     "type": "string"
                 },
                 "limit_key": {
                     "type": "string"
                 },
+                "reason": {
+                    "type": "string"
+                },
+                "record_version": {
+                    "type": "integer"
+                },
                 "requested": {
                     "type": "integer"
+                },
+                "resolution": {
+                    "type": "string",
+                    "enum": [
+                        "accepted_loss",
+                        "entitlement_correction",
+                        "metering_correction",
+                        "billing_escalation"
+                    ]
                 },
                 "resolved_at": {
                     "type": "string"
@@ -1435,7 +1549,12 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "status": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "under_review",
+                        "resolved"
+                    ]
                 },
                 "tenant_id": {
                     "type": "string"

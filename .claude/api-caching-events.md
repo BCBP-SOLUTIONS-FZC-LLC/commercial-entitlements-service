@@ -68,8 +68,10 @@ Operator tooling (in-mesh mTLS). All mutations are recorded in `override_history
 | `POST /entitlements/addons` | ENT-O5 | Grant a new quota addon pack | `AddonHandler.Add` |
 | `DELETE /entitlements/addons/:addonId` | ENT-O5 | Revoke an addon pack | `AddonHandler.Remove` |
 | `GET /entitlements/addons/drawdowns` | ENT-O5 | List drawdown records | `AddonHandler.ListDrawdowns` |
-| `GET /entitlements/addons/shortfalls` | ENT-O6 | List shortfalls (optionally by `status`) | `ShortfallHandler.List` |
-| `POST /entitlements/addons/shortfalls/:shortfallId/resolve` | ENT-O7 | Approve or reject a pending shortfall | `ShortfallHandler.Resolve` |
+| `GET /entitlements/addons/shortfalls` | ENT-O6 | One tenant's shortfalls (optionally by `status`) | `ShortfallHandler.List` |
+| `PATCH /quota-addon-shortfalls/:shortfall_id` | ENT-O7 | `under_review`, or resolve with an ENT-D11 `resolution`; `If-Match` | `ShortfallHandler.Resolve` |
+
+| `GET /api/v1/operator/quota-addon-shortfalls` | ENT-O6 | Shortfalls across tenants (`status`, `limit`, `cursor`) | `ShortfallHandler.ListAllTenants` (`list_shortfalls_all_tenants`, SECURITY DEFINER) |
 
 **Plans (`/api/v1/operator/plans`)**
 

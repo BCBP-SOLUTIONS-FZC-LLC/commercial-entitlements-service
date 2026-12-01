@@ -84,8 +84,9 @@ caller → AddonService.RecordDrawdown(ctx, {tenantID, limitKey, tokensConsumed,
        if remaining_tokens == 0: addon.Status = consumed
   4. if total_drawn < tokensConsumed: raise shortfall
        ShortfallRepository.Insert({tenantID, limitKey, requested, available, deficit}) — drawdown_id = the request's id
-         status = auto_accepted  (if deficit ≤ auto-approval threshold)
-               OR pending_approval  (if large deficit requiring operator)
+         within tolerance and not escalated → status resolved, resolution accepted_loss,
+               auto_accepted, owner commercial (AL-5 shortfall_resolved behind flag)
+         otherwise → status open (operator, ENT-O7)
   5. TxRunner.RunInTx:
        for each modified addon: AddonRepository.Update (WHERE id=$1 AND record_version=$2 → CONC-2)
        DrawdownRepository.Insert: one quota_addon_drawdown_requests row (unique on (tenant_id, request_id))
@@ -217,16 +218,20 @@ func processOnce(ctx context.Context, inbox port.Inbox, consumer string, env eve
 ## Shortfall Lifecycle
 
 ```
-shortfall raised by RecordDrawdown → status = auto_accepted or pending_approval
-  if pending_approval:
-    operator POSTS /shortfalls/:id/resolve {disposition: approve|reject}
-      → ShortfallService.ResolveShortfall(ctx, {shortfallID, disposition, actor})
+shortfall raised by RecordDrawdown → resolved (auto_accepted, accepted_loss) or open
+  operator lists: GET /operator/quota-addon-shortfalls?status=open (all tenants,
+    list_shortfalls_all_tenants SECURITY DEFINER) or …/tenants/:id/entitlements/addons/shortfalls
+  operator PATCH /operator/tenants/:id/quota-addon-shortfalls/:shortfall_id  (If-Match: record_version)
+    {status: under_review | resolved, resolution?, disposition_ref?, reason}
+      → AddonService.ResolveShortfall
+          validate: reason; resolution ⇔ resolved; owner derived; ref for all but accepted_loss
+          not found / other tenant → 404; resolved → 409 already_resolved; stale If-Match → 409
           TxRunner.RunInTx:
-            ShortfallRepository.UpdateStatus (record_version checked, CONC-2)
-            EventPublisher.Enqueue(TenantEntitlementsChanged) [if approved]
+            ShortfallRepository.Update (WHERE record_version = If-Match → +1, CONC-1)
+            AL-5 billing.token_addon.shortfall_resolved [if resolved, FEATURE_AUDIT_SHORTFALL_RESOLVED]
             COMMIT
-          if approved: EffectiveSetService.Recompute(ctx, tenantID, ShortfallResolution)
-  status terminal: once approved/rejected, record is immutable
+          if entitlement_correction: EffectiveSetService.Recompute(ctx, tenantID, ShortfallResolution)
+  resolved is terminal: never reopened
 ```
 
 ## Concurrency: Optimistic Locking

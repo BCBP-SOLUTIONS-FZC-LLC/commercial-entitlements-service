@@ -317,3 +317,80 @@ func auditAddonSvcWith(t *testing.T, rec port.AuditRecorder, addons *fakeAddonRe
 	effectSvc := buildEffectSvcForAddon(newSnapshotRepo(), newOverrideRepo(), addons, newTrialRepo(), tx)
 	return service.NewAddonService(addons, newDrawdownRepo(), newShortfallRepo(), effectSvc, tx).WithLogger(port.NopLogger{})
 }
+
+// ── billing.token_addon.shortfall_resolved (FEATURE_AUDIT_SHORTFALL_RESOLVED) ──
+
+// An operator's resolution (ENT-O7): actor the operator, metadata names the
+// resolution, its owner and the linked correction. Flag off: no entry.
+func TestAuditEntries_ShortfallResolved_Operator(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		rec := &capturingAuditRecorder{}
+		f := newResolveFixture(t, rec)
+		f.svc.WithShortfallAudit(on)
+		operator := uuid.New()
+		res, ref := domain.ResolutionMeteringCorrection, uuid.NewString()
+		_, err := f.svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
+			TenantID: f.tenantID, ShortfallID: f.sfID, Status: domain.ShortfallStatusResolved,
+			Resolution: &res, DispositionRef: &ref, Reason: "UM corrected the period",
+			ResolvedBy: operator, IfMatch: 1,
+		})
+		require.NoError(t, err)
+		if !on {
+			assert.Empty(t, rec.entries, "flag off until Audit Log registers the type")
+			continue
+		}
+		require.Len(t, rec.entries, 1)
+		e := rec.entries[0]
+		assert.Equal(t, "billing.token_addon.shortfall_resolved", e.EntryType)
+		assert.Equal(t, "shortfall_resolved", e.Action)
+		assert.Equal(t, "TokenAddonShortfallResolved", e.SourceEventType)
+		assert.Equal(t, port.AuditActorUser, e.Actor.Type)
+		assert.Equal(t, operator.String(), e.Actor.ID)
+		assert.Equal(t, &port.AuditTarget{Type: "quota_addon_shortfall", ID: f.sfID.String()}, e.Target)
+		assert.Equal(t, "metering_correction", e.Metadata["resolution"])
+		assert.Equal(t, "usage_metering", e.Metadata["disposition_owner"])
+		assert.Equal(t, ref, e.Metadata["disposition_ref"])
+		assert.Equal(t, int64(600), e.Metadata["shortfall_tokens"])
+		assert.NoError(t, auditrecorder.ValidateEntry(e, sourceService))
+	}
+}
+
+// Moving to under_review is not a disposition: no entry.
+func TestAuditEntries_ShortfallUnderReview_NoEntry(t *testing.T) {
+	rec := &capturingAuditRecorder{}
+	f := newResolveFixture(t, rec)
+	f.svc.WithShortfallAudit(true)
+	_, err := f.svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
+		TenantID: f.tenantID, ShortfallID: f.sfID, Status: domain.ShortfallStatusUnderReview,
+		Reason: "looking", ResolvedBy: uuid.New(), IfMatch: 1,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, rec.entries)
+}
+
+// The auto-acceptance at ENT-I3 is a disposition too (QAS-5): actor the
+// commercial system, in the drawdown's transaction.
+func TestAuditEntries_ShortfallAutoAccepted(t *testing.T) {
+	rec := &capturingAuditRecorder{}
+	addons := newAddonRepo()
+	svc := auditAddonSvcWith(t, rec, addons).WithShortfallAudit(true)
+	tenantID := uuid.New()
+	now := time.Now().UTC()
+	require.NoError(t, addons.Insert(context.Background(), &domain.QuotaAddon{
+		ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TotalTokens: 10_000, RemainingTokens: 9_950, Status: domain.AddonStatusActive,
+		RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}))
+	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TokensConsumed: 10_000, PeriodStart: now,
+	})
+	require.NoError(t, err)
+	require.Len(t, rec.entries, 1)
+	e := rec.entries[0]
+	assert.Equal(t, "billing.token_addon.shortfall_resolved", e.EntryType)
+	assert.Equal(t, port.CommercialSystemActor, e.Actor)
+	assert.Equal(t, "accepted_loss", e.Metadata["resolution"])
+	assert.Equal(t, true, e.Metadata["auto_accepted"])
+	assert.NoError(t, auditrecorder.ValidateEntry(e, sourceService))
+}

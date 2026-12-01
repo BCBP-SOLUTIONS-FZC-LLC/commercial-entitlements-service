@@ -111,18 +111,29 @@ func IncDrawdown(key domain.LimitKey, hadShortfall bool) {
 	}
 }
 
-// IncShortfallRaised increments the shortfall-raised counter.
-func IncShortfallRaised(key domain.LimitKey, status domain.ShortfallStatus) {
+// IncShortfallRaised increments the shortfall-raised counter: status is
+// auto_accepted for a shortfall resolved at ENT-I3, open otherwise.
+func IncShortfallRaised(key domain.LimitKey, autoAccepted bool) {
 	if ShortfallRaisedTotal != nil {
-		ShortfallRaisedTotal.WithLabelValues(string(key), string(status)).Inc()
+		status := "open"
+		if autoAccepted {
+			status = "auto_accepted"
+		}
+		ShortfallRaisedTotal.WithLabelValues(string(key), status).Inc()
 	}
 }
 
-// IncShortfallResolve increments the shortfall-resolved counter.
-func IncShortfallResolve(disposition domain.ShortfallDisposition) {
-	if ShortfallResolveTotal != nil {
-		ShortfallResolveTotal.WithLabelValues(string(disposition)).Inc()
+// IncShortfallResolve counts an operator's ENT-O7 change: disposition is the
+// resolution, or under_review.
+func IncShortfallResolve(sf *domain.QuotaAddonShortfall) {
+	if ShortfallResolveTotal == nil || sf == nil {
+		return
 	}
+	disposition := string(domain.ShortfallStatusUnderReview)
+	if sf.Resolution != nil {
+		disposition = string(*sf.Resolution)
+	}
+	ShortfallResolveTotal.WithLabelValues(disposition).Inc()
 }
 
 // IncCacheHit increments the cache-hit counter for a named resource kind.

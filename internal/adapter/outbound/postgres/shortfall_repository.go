@@ -29,33 +29,41 @@ var _ port.ShortfallRepository = (*ShortfallRepository)(nil)
 // Insert creates a new shortfall record.
 func (r *ShortfallRepository) Insert(ctx context.Context, s *domain.QuotaAddonShortfall) error {
 	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		if s.RecordVersion == 0 {
+			s.RecordVersion = 1
+		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO quota_addon_shortfalls
 				(id, tenant_id, drawdown_id, limit_key, requested, available,
-				 shortfall, status, disposition, disposition_by, disposition_ref,
-				 disposition_note, created_at, updated_at, resolved_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+				 shortfall, status, resolution, disposition_owner, disposition_by,
+				 disposition_ref, reason, auto_accepted, escalated, record_version,
+				 created_at, updated_at, resolved_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
 			s.ID, s.TenantID, s.DrawdownID, string(s.LimitKey),
 			s.Requested, s.Available, s.Shortfall, string(s.Status),
-			s.Disposition, s.DispositionBy, s.DispositionRef,
-			s.DispositionNote, s.CreatedAt, s.UpdatedAt, s.ResolvedAt,
+			enumText(s.Resolution), enumText(s.DispositionOwner), s.DispositionBy,
+			s.DispositionRef, s.Reason, s.AutoAccepted, s.Escalated, s.RecordVersion,
+			s.CreatedAt, s.UpdatedAt, s.ResolvedAt,
 		)
 		return err
 	})
 }
 
-// Update applies mutations to an existing shortfall.
+// Update applies an operator's change to a shortfall (ENT-O7). s.RecordVersion
+// is the version read; the row must still have it (CONC-1). On success
+// s.RecordVersion is the new version.
 func (r *ShortfallRepository) Update(ctx context.Context, s *domain.QuotaAddonShortfall) error {
 	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE quota_addon_shortfalls
-			SET status          = $3, disposition = $4,
-			    disposition_by  = $5, disposition_ref = $6,
-			    disposition_note= $7, updated_at = $8, resolved_at = $9
-			WHERE id=$1 AND tenant_id=$2`,
-			s.ID, s.TenantID,
-			string(s.Status), s.Disposition, s.DispositionBy,
-			s.DispositionRef, s.DispositionNote, s.UpdatedAt, s.ResolvedAt,
+			SET status            = $4, resolution = $5, disposition_owner = $6,
+			    disposition_by    = $7, disposition_ref = $8, reason = $9,
+			    updated_at        = $10, resolved_at = $11,
+			    record_version    = record_version + 1
+			WHERE id=$1 AND tenant_id=$2 AND record_version=$3`,
+			s.ID, s.TenantID, s.RecordVersion,
+			string(s.Status), enumText(s.Resolution), enumText(s.DispositionOwner), s.DispositionBy,
+			s.DispositionRef, s.Reason, s.UpdatedAt, s.ResolvedAt,
 		)
 		if err != nil {
 			return err
@@ -63,6 +71,7 @@ func (r *ShortfallRepository) Update(ctx context.Context, s *domain.QuotaAddonSh
 		if tag.RowsAffected() == 0 {
 			return domain.ErrOptimisticLockConflict
 		}
+		s.RecordVersion++
 		return nil
 	})
 }
@@ -107,10 +116,26 @@ func (r *ShortfallRepository) ListByTenant(ctx context.Context, tenantID uuid.UU
 		sb.WriteString(`)`)
 	}
 	sb.WriteString(` ORDER BY created_at DESC`)
+	return r.list(ctx, sb.String(), args...)
+}
 
+// ListAllTenants lists shortfalls across tenants, newest first (ENT-O6),
+// through list_shortfalls_all_tenants (migration 000011): a SECURITY DEFINER
+// function owned by the migration role, the app role's only cross-tenant
+// read. f.Limit is clamped to 1..200 by the function.
+func (r *ShortfallRepository) ListAllTenants(ctx context.Context, f port.ShortfallListFilter) ([]domain.QuotaAddonShortfall, error) {
+	var statuses []string
+	for _, st := range f.Statuses {
+		statuses = append(statuses, string(st))
+	}
+	return r.list(ctx, shortfallColumns+` FROM list_shortfalls_all_tenants($1, $2, $3, $4)`,
+		statuses, f.BeforeAt, f.BeforeID, f.Limit)
+}
+
+func (r *ShortfallRepository) list(ctx context.Context, query string, args ...any) ([]domain.QuotaAddonShortfall, error) {
 	var out []domain.QuotaAddonShortfall
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
-		rows, err := tx.Query(ctx, sb.String(), args...)
+		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -136,18 +161,20 @@ func (r *ShortfallRepository) CountRecentForTenant(ctx context.Context, tenantID
 			SELECT COUNT(*)
 			FROM quota_addon_shortfalls
 			WHERE tenant_id=$1
-			  AND status NOT IN ('auto_accepted')
+			  AND NOT auto_accepted
 			  AND created_at >= now() - ($2::int * INTERVAL '1 day')`,
 			tenantID, windowDays).Scan(&count)
 	})
 	return count, err
 }
 
-const shortfallSelect = `
+const shortfallColumns = `
 	SELECT id, tenant_id, drawdown_id, limit_key, requested, available,
-	       shortfall, status, disposition, disposition_by, disposition_ref,
-	       disposition_note, created_at, updated_at, resolved_at
-	FROM quota_addon_shortfalls`
+	       shortfall, status, resolution, disposition_owner, disposition_by,
+	       disposition_ref, reason, auto_accepted, escalated, record_version,
+	       created_at, updated_at, resolved_at`
+
+const shortfallSelect = shortfallColumns + ` FROM quota_addon_shortfalls`
 
 type shortfallScanner interface {
 	Scan(dest ...any) error
@@ -155,12 +182,13 @@ type shortfallScanner interface {
 
 func scanShortfallRow(row shortfallScanner, s *domain.QuotaAddonShortfall) error {
 	var lk, status string
-	var disp *string
+	var resolution, owner *string
 	err := row.Scan(
 		&s.ID, &s.TenantID, &s.DrawdownID, &lk,
 		&s.Requested, &s.Available, &s.Shortfall, &status,
-		&disp, &s.DispositionBy, &s.DispositionRef,
-		&s.DispositionNote, &s.CreatedAt, &s.UpdatedAt, &s.ResolvedAt,
+		&resolution, &owner, &s.DispositionBy,
+		&s.DispositionRef, &s.Reason, &s.AutoAccepted, &s.Escalated, &s.RecordVersion,
+		&s.CreatedAt, &s.UpdatedAt, &s.ResolvedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgcommon.ErrNoRows) {
@@ -170,9 +198,22 @@ func scanShortfallRow(row shortfallScanner, s *domain.QuotaAddonShortfall) error
 	}
 	s.LimitKey = domain.LimitKey(lk)
 	s.Status = domain.ShortfallStatus(status)
-	if disp != nil {
-		d := domain.ShortfallDisposition(*disp)
-		s.Disposition = &d
+	if resolution != nil {
+		v := domain.ShortfallResolution(*resolution)
+		s.Resolution = &v
+	}
+	if owner != nil {
+		v := domain.ShortfallDispositionOwner(*owner)
+		s.DispositionOwner = &v
 	}
 	return nil
+}
+
+// enumText passes an optional enum value as text (NULL when nil).
+func enumText[T ~string](v *T) *string {
+	if v == nil {
+		return nil
+	}
+	t := string(*v)
+	return &t
 }

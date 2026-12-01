@@ -1,6 +1,6 @@
 graph TD
     subgraph cmd["Composition Roots — cmd/ (six binaries, one image)"]
-        server["server/main.go\nwire all dependencies\npgcommon.NewPool with GUCProvider = GUCSetFromContext (RLS-6) + BYPASSRLS sysPool\nRUN_MIGRATIONS false (Helm hook owns it)\nrouter registration + gincommon.ObservabilityMiddlewares\n/metrics = gincommon.MetricsHandler() on METRICS_PORT (9090)\n4 SQS consumers via sqspipeline:\n  billing-entitlements-q · tenant-entitlements-q\n  catalog-entitlements-q · membership-entitlements-q\nRoutingPublisher (1 SNS topic: entitlement-events, GlueCodec)\noutbox runner + auditoutbox runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (parallel, ≤30s) → outbox (30s) → pools\nterminationGracePeriodSeconds=75"]
+        server["server/main.go\nwire all dependencies\npgcommon.NewPool with GUCProvider = TenantGUCProvider (RLS-1, RLS-6)\nRUN_MIGRATIONS false (Helm hook owns it)\nrouter registration + gincommon.ObservabilityMiddlewares\n/metrics = gincommon.MetricsHandler() on METRICS_PORT (9090)\n4 SQS consumers via sqspipeline:\n  billing-entitlements-q · tenant-entitlements-q\n  catalog-entitlements-q · membership-entitlements-q\nRoutingPublisher (1 SNS topic: entitlement-events, GlueCodec)\noutbox runner + auditoutbox runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (parallel, ≤30s) → outbox (30s) → pools\nterminationGracePeriodSeconds=75"]
         reconciler["reconciler/main.go\nsingle binary, --job=<name> dispatch\nselects one of 5 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune\n  quota-reset\nRECONCILER_STATEMENT_TIMEOUT (2m) on both pools\nmetrics pushed to PROMETHEUS_PUSHGATEWAY_URL"]
         worker["worker/main.go\nTemporal workflow worker\ncatalog fan-out workflow"]
         migrate["migrate/main.go\npgmigrate.Run() against MIGRATION_DATABASE_URL\nHelm pre-install/pre-upgrade hook"]
@@ -9,7 +9,7 @@ graph TD
     end
 
     subgraph inbound["Inbound Adapters — internal/adapter/inbound/"]
-        http["http/\nGin router + handlers\ngincommon.ObservabilityMiddlewares\nRLS tenant binding (BindPathTenant)\nrequest/response DTOs"]
+        http["http/\nGin router + handlers\ngincommon.ObservabilityMiddlewares\nRLS tenant binding (tenantIDGate → port.WithTenantID)\nrequest/response DTOs"]
         sqspipeline["sqspipeline/\nplatform-events GlueDecodeCodec\nDLQ router (EVT-14/15 guards)\nconsumer span injection\nconsumed-schema validation\ninbox.ProcessOnce claim"]
         consumers["consumer/\nbilling_consumer.go\ntenant_consumer.go\ncatalog_consumer.go\nmembership_consumer.go\ndedup.go"]
     end

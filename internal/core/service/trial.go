@@ -48,6 +48,7 @@ func (s *TrialService) logger() port.Logger {
 
 // AssignTrialProfile sets or replaces a tenant's trial profile (ENT-O3).
 func (s *TrialService) AssignTrialProfile(ctx context.Context, req port.AssignTrialProfileRequest) (*domain.TenantTrialAssignment, error) {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if !domain.ValidTrialProfiles[req.Profile] {
 		return nil, domain.NewError(domain.ErrInvalidProfile, fmt.Sprintf("unknown trial profile %q", req.Profile))
 	}
@@ -126,6 +127,7 @@ func (s *TrialService) AssignTrialProfile(ctx context.Context, req port.AssignTr
 
 // GetTrialAssignment returns the current trial assignment for a tenant.
 func (s *TrialService) GetTrialAssignment(ctx context.Context, tenantID uuid.UUID) (*domain.TenantTrialAssignment, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	ta, err := s.trials.GetAssignment(ctx, tenantID)
 	if err != nil {
 		if errors.Is(err, domain.ErrTrialAssignmentNotFound) {
@@ -138,6 +140,7 @@ func (s *TrialService) GetTrialAssignment(ctx context.Context, tenantID uuid.UUI
 
 // SetTrialOverride creates or replaces a trial-scoped limit override (ENT-O4).
 func (s *TrialService) SetTrialOverride(ctx context.Context, req port.SetTrialOverrideRequest) (*domain.TrialEntitlementOverride, error) {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return nil, err
 	}
@@ -182,6 +185,7 @@ func (s *TrialService) SetTrialOverride(ctx context.Context, req port.SetTrialOv
 
 // RemoveTrialOverride deletes a trial-scoped limit override.
 func (s *TrialService) RemoveTrialOverride(ctx context.Context, req port.RemoveTrialOverrideRequest) error {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return err
 	}
@@ -211,11 +215,13 @@ func (s *TrialService) RemoveTrialOverride(ctx context.Context, req port.RemoveT
 
 // ListTrialOverrides returns all trial overrides for a tenant.
 func (s *TrialService) ListTrialOverrides(ctx context.Context, tenantID uuid.UUID) ([]domain.TrialEntitlementOverride, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	return s.trials.ListOverrides(ctx, tenantID)
 }
 
 // PurgeTrialForTenant removes all trial data (called on TenantConverted / TenantOffboarded).
 func (s *TrialService) PurgeTrialForTenant(ctx context.Context, tenantID uuid.UUID) error {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.trials.DeleteAllOverrides(txCtx, tenantID); err != nil {
 			return fmt.Errorf("delete trial overrides: %w", err)

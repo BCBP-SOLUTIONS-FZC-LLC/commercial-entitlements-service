@@ -10,11 +10,17 @@ import (
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 )
 
 const (
 	// RoleOperator is the Keycloak role that grants access to operator endpoints.
-	RoleOperator       = "platform_operator"
+	RoleOperator = "platform_operator"
+	// RoleTenantOwner and RoleTenantAdmin may read their own tenant's
+	// entitlements on ENT-T1.
+	RoleTenantOwner    = "tenant_owner"
+	RoleTenantAdmin    = "tenant_admin"
 	headerServiceToken = "x-service-token"
 	headerServiceName  = "x-service-name"
 	headerXFCC         = "X-Forwarded-Client-Cert"
@@ -28,6 +34,26 @@ func operatorRequired() gin.HandlerFunc {
 		rc, ok := gincommon.RequestContext(c)
 		if !ok || !hasRole(rc.Roles, RoleOperator) {
 			gincommon.AbortWithProblem(c, problem.NewForbiddenError("This endpoint requires the platform_operator role."))
+			return
+		}
+		c.Next()
+	}
+}
+
+// tenantAdminRequired gates ENT-T1 (LLD §5.4): the caller's x-tenant-id must
+// equal the path tenant, and x-tenant-roles must hold tenant_owner or
+// tenant_admin; 403 otherwise. Runs after tenantIDGate, which has bound the
+// path tenant for RLS, so a caller from another tenant is refused before any
+// read.
+func tenantAdminRequired() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		rc, ok := gincommon.RequestContext(c)
+		if !ok || !strings.EqualFold(rc.TenantID, tenantIDFromContext(c).String()) {
+			gincommon.AbortWithProblem(c, problem.NewForbiddenError("x-tenant-id must match the tenant in the path."))
+			return
+		}
+		if !hasRole(rc.Roles, RoleTenantOwner) && !hasRole(rc.Roles, RoleTenantAdmin) {
+			gincommon.AbortWithProblem(c, problem.NewForbiddenError("This endpoint requires the tenant_owner or tenant_admin role."))
 			return
 		}
 		c.Next()
@@ -113,9 +139,11 @@ func principalFromXFCC(h string) string {
 	return ""
 }
 
-// tenantIDGate validates that :id in the path is a valid UUID and stores it
-// in context. For JWT-authenticated routes it also verifies the token's
-// tenant claim matches the path parameter (prevents cross-tenant access).
+// tenantIDGate validates that :id in the path is a valid UUID, stores it in
+// the gin context, and binds it to the request context with port.WithTenantID
+// so every transaction the request opens sets app.tenant_id to it and RLS
+// admits that tenant's rows (RLS-1). The route's own middleware decides who
+// may act for the tenant; this gate only binds it.
 func tenantIDGate() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		idStr := c.Param("id")
@@ -125,6 +153,7 @@ func tenantIDGate() gin.HandlerFunc {
 			return
 		}
 		c.Set(contextKeyTenantID, tenantID)
+		c.Request = c.Request.WithContext(port.WithTenantID(c.Request.Context(), tenantID))
 		c.Next()
 	}
 }

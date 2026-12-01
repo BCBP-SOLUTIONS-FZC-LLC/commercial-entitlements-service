@@ -159,6 +159,7 @@ func (s *AddonService) logger() port.Logger {
 
 // AddAddon grants a new quota addon pack to a tenant.
 func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (*domain.QuotaAddon, error) {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.TotalTokens <= 0 {
 		return nil, domain.NewError(domain.ErrTokensRequired, "total_tokens must be positive")
 	}
@@ -229,6 +230,7 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 // from draws; without it the pack is treated as drawn wherever
 // remaining < total (fail closed).
 func (s *AddonService) RemoveAddon(ctx context.Context, req port.RemoveAddonRequest) error {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.Reason == "" {
 		return domain.NewError(domain.ErrReasonRequired, "reason is required")
 	}
@@ -294,6 +296,7 @@ func (s *AddonService) RemoveAddon(ctx context.Context, req port.RemoveAddonRequ
 // Each pack carries RefundedTokens from the refund ledger, so callers can
 // show consumed vs refunded quantities and removability (ENT-D16).
 func (s *AddonService) ListAddons(ctx context.Context, tenantID uuid.UUID) ([]domain.QuotaAddon, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	list, err := s.addons.ListByTenant(ctx, tenantID, nil)
 	if err != nil {
 		return nil, err
@@ -332,6 +335,7 @@ func (s *AddonService) fillRefunded(ctx context.Context, tenantID uuid.UUID, pac
 // When a shortfall occurs it auto-accepts within tolerance or raises for operator
 // review based on ShortfallAutoAcceptPolicy.
 func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdownRequest) (*domain.QuotaAddonDrawdown, error) {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.PeriodStart.IsZero() {
 		return nil, domain.NewError(domain.ErrInvalidPeriodStart, "period_start is required")
 	}
@@ -516,6 +520,7 @@ func (s *AddonService) buildShortfall(ctx context.Context, drawdownID, tenantID 
 
 // ListDrawdowns returns drawdown records for a tenant+key.
 func (s *AddonService) ListDrawdowns(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddonDrawdown, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	return s.drawdowns.ListByTenantAndKey(ctx, tenantID, limitKey)
 }
 
@@ -571,6 +576,7 @@ func (s *AddonService) ResolveShortfall(ctx context.Context, req port.ResolveSho
 
 // ListShortfalls returns shortfalls for a tenant, optionally filtered by status.
 func (s *AddonService) ListShortfalls(ctx context.Context, tenantID uuid.UUID, statusFilter []domain.ShortfallStatus) ([]domain.QuotaAddonShortfall, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	return s.shortfalls.ListByTenant(ctx, tenantID, statusFilter)
 }
 
@@ -808,6 +814,7 @@ func (s *AddonService) deferExpiry(ctx context.Context, a *domain.QuotaAddon, no
 // forfeited, remaining 0) because the drawdown and refund ledgers reference
 // them. Runs in the caller's transaction when one is in ctx (inbox claim).
 func (s *AddonService) ForfeitAddonsAtPurge(ctx context.Context, tenantID uuid.UUID) (int, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	now := time.Now().UTC()
 	count := 0
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
@@ -869,6 +876,7 @@ func (s *AddonService) forfeitPack(txCtx context.Context, a *domain.QuotaAddon, 
 // purchase event (E-1 / BL-OQ-4). Idempotent on BillingRef; expiry is
 // PurchasedAt + 12 months.
 func (s *AddonService) ApplyBillingPurchase(ctx context.Context, req port.ApplyBillingPurchaseRequest) error {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.Delta <= 0 {
 		return domain.NewError(domain.ErrInvalidValue, "delta must be positive for a purchase")
 	}
@@ -995,6 +1003,7 @@ func (s *AddonService) forfeitPurchasedPack(ctx context.Context, tenantID uuid.U
 // A refund that arrives before its purchase returns ErrAddonNotFound and
 // writes no row, so it is retried.
 func (s *AddonService) ApplyBillingRefund(ctx context.Context, req port.ApplyBillingRefundRequest) error {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.Delta >= 0 {
 		return domain.NewError(domain.ErrInvalidValue, "delta must be negative for a refund")
 	}

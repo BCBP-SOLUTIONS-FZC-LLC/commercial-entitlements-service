@@ -28,7 +28,7 @@ JWT-scoped — tenant sees only its own entitlements.
 
 | Method & Full Path | Ref | Purpose | Handler |
 |---|---|---|---|
-| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (tenant-scoped JWT) | `EntitlementHandler.GetEffectiveSetTenant` |
+| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (tenant-scoped JWT; `tenantAdminRequired`: `x-tenant-id` = `:id`, role `tenant_owner` or `tenant_admin`) | `EntitlementHandler.GetEffectiveSetTenant` |
 
 ### Operator routes — `/api/v1/operator/tenants/:id/`
 

@@ -158,7 +158,7 @@ JWT-scoped — tenant sees only its own entitlements.
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
-| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (tenant-scoped JWT) |
+| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (tenant-scoped JWT; `x-tenant-id` must equal `:id` and `x-tenant-roles` hold `tenant_owner` or `tenant_admin`, else `403`) |
 
 ### Operator routes — `/api/v1/operator/tenants/:id/`
 
@@ -396,7 +396,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 |---|---|
 | **Three-layer isolation** | Kubernetes NetworkPolicy (the commercial namespace, plus Billing and the enabled `readCallers` by namespace and pod labels, confined to GET ENT-I1); PostgreSQL RLS (`FORCE ROW LEVEL SECURITY` + `tenant_isolation` policy on `app.tenant_id` GUC); audit-tagged writes via platform-audit outbox |
 | **RLS-6** | `app.tenant_id` is `SET LOCAL` (transaction-scoped) on every pool checkout — a pooled PgBouncer connection can never leak a GUC value to the next caller; CI greps for any non-`LOCAL` `SET` as a forbidden pattern |
-| **Cross-tenant admin** | Requires the `BYPASSRLS` role (`SYSTEM_DATABASE_URL`) — used only by reconciler jobs' cross-tenant sweeps; never the app role |
+| **Cross-tenant admin** | Requires the `BYPASSRLS` role (`SYSTEM_DATABASE_URL`) — used only by `cmd/reconciler` and `cmd/worker` for cross-tenant listings and sweeps; never the app role |
 | **No JWT parsing** | This service trusts gateway/mesh-injected headers and NetworkPolicy; callers are authenticated by the mesh, not by this service |
 | **Input boundary** | `limit_key` validated against `domain.KnownLimitKeys`; `tenant_id` validated as UUID; body-supplied values never trusted for authorization |
 
@@ -440,7 +440,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 |---|---|---|
 | `DATABASE_URL` | — | App pool DSN (PgBouncer); required |
 | `MIGRATION_DATABASE_URL` | — | Direct Postgres DSN for schema migrations (bypasses PgBouncer) |
-| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for reconciler sweeps; required in non-dev |
+| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for the reconciler and the Temporal worker; required in non-dev (both refuse to start without it) |
 | `PG_MAX_CONNS` / `PG_MIN_CONNS` | `20` / `0` | Pool sizing |
 | `PG_STATEMENT_TIMEOUT` / `PG_LOCK_TIMEOUT` | `5s` / `2s` | Per-transaction Postgres timeouts |
 | `RUN_MIGRATIONS` | `true` | Set `false` in Kubernetes replicas (the Helm migrate Job owns the schema) |

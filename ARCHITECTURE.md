@@ -19,7 +19,7 @@ The service is organised in concentric Clean Architecture layers. Inner layers h
 ```mermaid
 graph TD
     subgraph cmd["Composition Roots — cmd/ (six binaries, one image)"]
-        server["cmd/server\nwire all deps: pgcommon.NewPool + GUCProvider (RLS-6) + BYPASSRLS sysPool\nRUN_MIGRATIONS false (Helm hook owns it)\n4 SQS consumers (billing/tenant/catalog/membership-entitlements-q)\noutbox runner + auditoutbox runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (≤30s) → outbox (30s) → pools\nterminationGracePeriodSeconds=75"]
+        server["cmd/server\nwire all deps: pgcommon.NewPool + GUCProvider = TenantGUCProvider (RLS-1, RLS-6)\nRUN_MIGRATIONS false (Helm hook owns it)\n4 SQS consumers (billing/tenant/catalog/membership-entitlements-q)\noutbox runner + auditoutbox runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (≤30s) → outbox (30s) → pools\nterminationGracePeriodSeconds=75"]
         reconciler["cmd/reconciler\n--job=<name> dispatch, 6 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset · catalog-refresh\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
         worker["cmd/worker\nTemporal workflow worker\ncatalog fan-out workflow"]
         migrate_bin["cmd/migrate\nMIGRATION_DATABASE_URL direct, MIGRATE_TIMEOUT=10m\nHelm pre-install/pre-upgrade hook Job"]
@@ -28,7 +28,7 @@ graph TD
     end
 
     subgraph adapters_in["Inbound Adapters — internal/adapter/inbound/"]
-        http_h["http/\nrouter.go · middleware.go · handlers\nENT-I1/I2/I3 (internal), ENT-T1 (tenant), ENT-O1..O7 (operator)\nBindPathTenant · HandleError · NormalizeAuthErrors\nserves /asyncapi.yaml from api/embed.go"]
+        http_h["http/\nrouter.go · middleware.go · handlers\nENT-I1/I2/I3 (internal), ENT-T1 (tenant), ENT-O1..O7 (operator)\ntenantIDGate (port.WithTenantID) · tenantAdminRequired (ENT-T1) · HandleError · NormalizeAuthErrors\nserves /asyncapi.yaml from api/embed.go"]
         sqspipeline["sqspipeline/\nplatform-events GlueDecodeCodec + DLQ router\nconsumed-schema validation · inbox.ProcessOnce claim\nRequireDLQ fatal at startup"]
         consumer["consumer/\nbilling_consumer.go  ← billing-entitlements-q\ntenant_consumer.go   ← tenant-entitlements-q\ncatalog_consumer.go  ← catalog-entitlements-q\nmembership_consumer.go ← membership-entitlements-q\ndedup.go processOnce/ackUnknown over port.Inbox"]
     end
@@ -131,7 +131,7 @@ graph LR
 > Source: [`docs/architecture/mermaid/request-flow.mmd`](docs/architecture/mermaid/request-flow.mmd)
 
 `POST /api/v1/internal/tenants/:id/entitlements/recompute` (ENT-I1b):
-1. `BindPathTenant` middleware injects `tenantID` into request context; sets `app.tenant_id` GUC via `pgcommon.GUCSetFromContext` for the tx.
+1. `tenantIDGate` validates `:id` and binds it with `port.WithTenantID`; the pool's `GUCProvider` (`postgres.TenantGUCProvider`) sets `app.tenant_id` for every tx the request opens.
 2. `EntitlementHandler.Recompute` → `EntitlementsService.RecomputeEntitlements(ctx, tenantID, cause)`.
 3. Inside `RunInTx`: read `entitlement_snapshots` (with `record_version` for CONC-1), load plan from `plan_catalog_cache` (fall back to `IAMCatalogClient` on miss), apply active overrides + addons + trial profile.
 4. If computed set differs from stored (ENT-INV-6): `UpsertSnapshot` (WHERE `record_version = current`, ENT-INV-1) + `Publisher.EnqueueOrdered(tx, TenantEntitlementsChanged, orderingKey=tenantID)` (EVT-10, advisory lock).
@@ -212,7 +212,7 @@ Optimistic locking (`record_version` in `WHERE`, `ErrOptimisticLockConflict` on 
 
 > Source: [`docs/architecture/mermaid/rls-guc-flow.mmd`](docs/architecture/mermaid/rls-guc-flow.mmd)
 
-Every tenant-scoped table has `ROW SECURITY ENABLED + FORCE ROW SECURITY`. The `tenant_isolation` RLS policy checks `current_setting('app.tenant_id')` against `tenant_id`. The GUC is set as `SET LOCAL app.tenant_id = …` (transaction-local only) via `pgcommon.GUCSetFromContext` → never session-scoped, never leaks across PgBouncer pooled backends (**RLS-6**).
+Every tenant-scoped table has `ROW SECURITY ENABLED + FORCE ROW SECURITY`. The `tenant_isolation` RLS policy checks `current_setting('app.tenant_id')` against `tenant_id`. The GUC is set as `SET LOCAL app.tenant_id = …` (transaction-local only) via `postgres.TenantGUCProvider` from the tenant recorded by `port.WithTenantID` (the HTTP path tenant, or the tenant a service method acts for; a joined inbox tx is bound with `set_config(…, true)`) → never session-scoped, never leaks across PgBouncer pooled backends (**RLS-6**).
 
 ---
 

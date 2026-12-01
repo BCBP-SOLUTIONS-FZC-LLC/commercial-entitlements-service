@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.41 |
+| Version | 1.42 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.42 | 2026-12-01 | **Usage & Metering contract-test findings (EC-1 to EC-4).** (1) **EC-1 — the tenant is bound for RLS.** Nothing put a tenant into the context `GUCSetFromContext` reads, so every server transaction ran as `entitlements_app` with no `app.tenant_id`: RLS hid every row, ENT-I1 answered `404` on a Valkey miss, ENT-I3 answered `500`, and consumer writes failed the policy. Now `port.WithTenantID` records the tenant; `postgres.TenantGUCProvider` (the server pool's `GUCProvider`) binds it when a transaction opens; `tenantIDGate` binds the path tenant on every `/tenants/:id` route; every service method that takes a tenant binds it (the consumers); and `RunInTx` and the repositories bind a transaction they join that opened before the tenant was known (the inbox), with `set_config('app.tenant_id', $1, true)`. The worker, which lists tenants across tenants, runs on the BYPASSRLS system pool, as the reconciler does, and refuses to start without `SYSTEM_DATABASE_URL` outside dev. A joined transaction refuses to be bound to a second tenant. (2) **ENT-T1 checks the caller's tenant**, as §5.4 says: `x-tenant-id` must equal `:id` and `x-tenant-roles` must hold `tenant_owner` or `tenant_admin`, else `403`. It was not enforced. (3) **EC-4 — `state` values.** The as-built set is the contract: `active`, `trial`, `grace_period`, `suspended`, `offboarded`, `provisioning`; `read_only` is never emitted. §4 enum, §5.4, §7.2 and §8.5 corrected (`past_due` and `cancelled` → `grace_period`, full access, CD-42/CD-53). (4) **EC-2 — Glue schema name** is `tenant_entitlements_changed` (the event type, which `GlueCodec` resolves) in `init-floci.sh`, `make schema-register`/`schema-verify`/`schema-prune`, `schema-prune.yml` (which would have pruned the live schema as an orphan) and the runbook. (5) **EC-3 —** `VALKEY_URL=redis:6379` dialled localhost (read as a `redis:` URL with no host); a URL is now parsed only when it has a host, and compose uses `redis://redis:6379` |
 | 1.41 | 2026-11-30 | **Workflow admitted to ENT-I1.** Numbered after 1.40 (PR #26). Workflow confirmed the identities (reply of 2026-11-30, CD-29): Definition (`workflow-app/workflow-definition-service`, pod label `app.kubernetes.io/name: workflow-definition-service`) and the Execution API process (`workflow-app/workflow-execution-service-api`, `app.kubernetes.io/name: workflow-execution-service` + `app.kubernetes.io/component: api`); the Execution worker and connector worker don't call ENT-I1. Their `readCallers` entries are now on: GET ENT-I1 only, staging and prod (no mesh in dev). Workflow sets `ENTITLEMENTS_BASE_URL` per environment once we confirm the deployment. On ENT-I1 `404`, Definition keeps failing closed with `503` (CD-30); Execution falls back to its registry |
 | 1.40 | 2026-11-30 | **One name for the topic and Usage & Metering's queue (UM-OQ-4).** The repository named the SNS topic four ways: `entitlement-events` (this LLD, the HLD), `iam-entitlements-events` (AsyncAPI), `commercial-entitlements-events` (local dev, `.env-example`, IAM README) and `commercial.entitlements.events` (README). All now use the HLD's **`entitlement-events`**, and §7.1.2 names Usage & Metering's queue **`entitlement-usage-q`** (was `entitlements-usage-q`), as Usage & Metering's LLD and the HLD do, per Usage & Metering's proposal to the Commercial TL. The topic ARN is configuration (`SNS_TOPIC_ENTITLEMENTS_ARN`), so no code changes; the IAM policy takes the ARN as a variable. The Glue registry keeps its name, `commercial-entitlements-events` |
 | 1.39 | 2026-11-30 | **ENT-I1 read callers admitted (AI team C-1; Workflow W-3/W-4).** Numbered after 1.38 (PR #24). (1) **Generalised Billing's read-only admission.** Helm `readCallers` lists the other callers that read ENT-I1 only; for each enabled entry the NetworkPolicy admits its pods (namespace **and** pod labels), the Istio ALLOW policy admits its principal to `GET /api/v1/internal/tenants/*`, and the server receives the principal in `ENT_I1_READ_PRINCIPALS`. `internalServiceRequired` admits those principals and `readOnlyCallers` (was `billingReadOnly`) confines them, with Billing, to GET ENT-I1 (`403` elsewhere). Rendered only where Istio is enforced (staging, prod): the confinement relies on the verified principal, so dev, which has no mesh, admits no read caller. `namespace`, `serviceAccountName` and a non-empty `podSelector` are required (an empty selector would admit the whole namespace). (2) **Enabled:** the AI team's Retrieval and Generation API (`tender-app/llm-retrieval-generation`, pod label `app.kubernetes.io/name: llm-retrieval-generation`), which reads `feature_flags` (`dedicated_workflow_queue`) at run start, sending `x-request-id` and `x-tenant-id` only. **Off until Workflow confirms the identities:** Workflow Execution API (`workflow-app/workflow-execution-service-api`) and Workflow Definition (`workflow-app/workflow-definition-service`). Until now no environment admitted Workflow, contrary to §10.2, which listed them with every internal route; §10.2 corrected. Tender is not admitted: its identity is unconfirmed. (3) **`feature_flags` is never `null`** in the ENT-I1/ENT-T1 response, as §5.2 states: the DTO sends `[]` for a set with no flags |
@@ -226,7 +227,8 @@ commercial-entitlements/
 │       │   │   │                           # POST /api/v1/operator/tenants/:id/quota-addons (ENT-O5)
 │       │   │   ├── middleware.go           # IdentityBridgeMiddleware, RequireSystemRole, RequireOperatorRole,
 │       │   │   │                           #   RequireTenantOwnerOrAdmin, HandleError, NormalizeAuthErrors,
-│       │   │   │                           #   RequireJSONContentType, TenantIDGate (x-tenant-id == :id)
+│       │   │   │                           #   RequireJSONContentType, tenantIDGate (validates :id, binds it with
+│       │   │   │                           #   port.WithTenantID), tenantAdminRequired (ENT-T1: x-tenant-id == :id)
 │       │   │   ├── dto.go                  # request/response DTOs — EffectiveSetResponse, OverridePutRequest, …
 │       │   │   └── errors.go               # newErrorResponse (gincommon.ErrorResponse shape)
 │       │   └── consumer/
@@ -331,7 +333,7 @@ Runs `gincommon.ObservabilityMiddlewares(cfg)` (panic recovery, request ID, trac
 
 #### 3.3.2 `platform-pgcommon/v2` v2.0.x
 
-`NewPool` + `ConfigFromEnv`, `PGBouncerMode` env-driven, `GUCProvider = GUCSetFromContext` (binds `app.tenant_id` **transaction-locally** — `set_config(…, is_local => true)` on every checkout, so it can never persist on a pooled backend connection). Writes in `RunInTx` (or `RunInTxWithRetryOpts` for the override mutation paths that may face `40P01`/`40001`). SQLSTATE helpers: `IsConnectionException`/`IsInsufficientResources`/`IsOperatorIntervention`/`IsSystemError`/`IsPoolClosed` → `503 db_unavailable`; `IsQueryCanceled`/`IsLockNotAvailable` → `503 request_timeout`; `IsDeadlock`/`IsSerializationFailure` → `409 concurrent_update`; `IsUniqueViolation`/`ConstraintName` for unique constraint violations. `Pool.Health` for `/readyz`. `Config.StatementTimeout` / `LockTimeout` (`PG_STATEMENT_TIMEOUT` default 5 s, `PG_LOCK_TIMEOUT` default 2 s). Migration runner: `migrate.Runner` over the direct DSN (bypasses PgBouncer). Slow-query warnings at `PG_SLOW_QUERY_THRESHOLD` (200 ms). The BYPASSRLS `sysPool` is used only by cross-tenant CronJob paths (override expiry scanner, catalog refresh, snapshot rebuild operator endpoint).
+`NewPool` + `ConfigFromEnv`, `PGBouncerMode` env-driven, `GUCProvider = postgres.TenantGUCProvider` (binds `app.tenant_id` **transaction-locally** — `set_config(…, is_local => true)` on every checkout, so it can never persist on a pooled backend connection). The tenant comes from `port.WithTenantID`: `tenantIDGate` binds the path tenant on every `/tenants/:id` route, and every service method that takes a tenant binds it, which covers the SQS consumers. A transaction opened before the tenant is known (the platform-events inbox claims the event first) is bound by `TxRunner.RunInTx` and the repositories when they join it (`SELECT set_config('app.tenant_id', $1, true)`). A call with no tenant gets no binding and no tenant-scoped row: an empty result, or a query error where the reused backend's GUC is `''` and the policy's `::uuid` cast fails; it fails closed either way. A joined transaction already bound to one tenant refuses another (EC-1, rev 1.42). Writes in `RunInTx` (or `RunInTxWithRetryOpts` for the override mutation paths that may face `40P01`/`40001`). SQLSTATE helpers: `IsConnectionException`/`IsInsufficientResources`/`IsOperatorIntervention`/`IsSystemError`/`IsPoolClosed` → `503 db_unavailable`; `IsQueryCanceled`/`IsLockNotAvailable` → `503 request_timeout`; `IsDeadlock`/`IsSerializationFailure` → `409 concurrent_update`; `IsUniqueViolation`/`ConstraintName` for unique constraint violations. `Pool.Health` for `/readyz`. `Config.StatementTimeout` / `LockTimeout` (`PG_STATEMENT_TIMEOUT` default 5 s, `PG_LOCK_TIMEOUT` default 2 s). Migration runner: `migrate.Runner` over the direct DSN (bypasses PgBouncer). Slow-query warnings at `PG_SLOW_QUERY_THRESHOLD` (200 ms). Binding is transaction-local in PgBouncer mode (`PG_BOUNCER_MODE=true`, as deployed); in direct mode pgcommon sets it per session on acquire and clears it on the next acquire without an identity. The BYPASSRLS `sysPool` (`SYSTEM_DATABASE_URL`) is used only by `cmd/reconciler` and `cmd/worker` for cross-tenant listings and sweeps; `cmd/server` and `cmd/catalog-refresh` have none.
 
 #### 3.3.3 `platform-events/v2` v2.1.0
 
@@ -409,7 +411,7 @@ erDiagram
     ENTITLEMENT_SNAPSHOTS {
         uuid tenant_id PK
         text plan "current plan code: starter|pro|enterprise"
-        entitlement_state state "ENUM: active|read_only|suspended; derived from tenants.status via I-17"
+        entitlement_state state "ENUM: active|trial|grace_period|suspended|offboarded|provisioning; derived from the I-17 status (§8.5)"
         text feature_flags "text[]; merged effective set: planDefaults(plan) ∪ tenants.feature_flags"
         text model_tier "basic|standard|premium; from plan_catalog_cache"
         jsonb limits "five-key object (§4.6); value+source per key; addon_balance on llm key when packs active"
@@ -555,7 +557,7 @@ CREATE TYPE entitlement_limit_key AS ENUM (
   'concurrent_tender_limit'
 );
 
-CREATE TYPE entitlement_state AS ENUM ('active', 'read_only', 'suspended');
+CREATE TYPE entitlement_state AS ENUM ('active', 'trial', 'grace_period', 'suspended', 'offboarded', 'provisioning');
 
 CREATE TYPE override_action AS ENUM ('set', 'removed', 'expired');
 
@@ -1146,7 +1148,7 @@ CREATE TABLE processed_events (
 
 ### 4.3 Row-Level Security
 
-RLS is applied to every tenant-scoped table (`entitlement_overrides`, `entitlement_override_history`, `entitlement_snapshots`) using `current_setting('app.tenant_id')::uuid`, bound by `platform-pgcommon`'s `GUCProvider` per request. The app role (`entitlements_app`) has no `BYPASSRLS` grant — CI verifies this. Cross-tenant jobs (expiry scanner, catalog refresh, snapshot rebuild) run under a separate `sysPool` role that does hold `BYPASSRLS`, matching Core's `sysPool` pattern.
+RLS is applied to every tenant-scoped table (`entitlement_overrides`, `entitlement_override_history`, `entitlement_snapshots`) using `current_setting('app.tenant_id')::uuid`, bound by `platform-pgcommon`'s `GUCProvider` (`postgres.TenantGUCProvider`) from the tenant the request or service call acts for (§3.3, `port.WithTenantID`). The app role (`entitlements_app`) has no `BYPASSRLS` grant — CI verifies this. Cross-tenant work (the reconciler jobs, the Temporal worker) runs under a separate `sysPool` role that does hold `BYPASSRLS`, matching Core's `sysPool` pattern.
 
 `plan_catalog_cache` and `pending_audit_entries` have no RLS (global / platform-owned data, §4.2).
 
@@ -1315,7 +1317,7 @@ Reachable mesh-internally only. `x-tenant-roles` must contain `platform_operator
 | `version` | `integer` | Yes | Monotonically increasing version counter. Increments on every material change to `state`, any limit value, `feature_flags`, or `model_tier`. Callers may store this to detect staleness: a newer version on a subsequent call means the entry changed |
 | `plan_code` | `string` | Yes | Current plan code: `starter`, `pro`, or `enterprise` |
 | `cause` | `string` | Yes | Why the set was last recomputed (`EffectiveSetCause`, e.g. `billing_event`, `trial_change`) |
-| `state` | `string` | Yes | Derived from `tenants.status` (§8.2). Values: `active`, `read_only`, `suspended` |
+| `state` | `string` | Yes | Derived from the I-17 status (§8.5). Values: `active`, `trial`, `grace_period`, `suspended`, `offboarded`, `provisioning`; any other value is a contract breach. `read_only` is never emitted. Information only: Entitlements changes no limit by state. `active`, `trial`, `grace_period` and `provisioning` keep full access (`grace_period` covers `past_due` and `cancelled`, CD-42, CD-53); `suspended` blocks operations; `offboarded` is served only until IAM purges the tenant, after which the snapshot is deleted and ENT-I1 answers `404` (EC-4, rev 1.42) |
 | `feature_flags` | `string[]` | Yes (may be empty `[]`) | Effective boolean feature flags: `planDefaults(plan).feature_set ∪ tenants.feature_flags`. Never `null`. Always an array. Callers check membership: `"dedicated_workflow_queue" in feature_flags` |
 | `model_tier` | `string` | Yes | Plan's `model_tier` from the Catalog: `basic`, `standard`, or `premium` |
 | `limits` | `object` | Yes | An object with exactly five keys (below) |
@@ -1681,9 +1683,9 @@ Post-mutation: recompute effective set, upsert snapshot, enqueue `TenantEntitlem
 
 **AL-5 `entry_type`:** `config.quota_addon.corrected`.
 
-#### ENT-O6 — `GET /api/v1/operator/quota-addon-shortfalls` (ENT-D9)
+#### ENT-O6 — `GET /api/v1/operator/tenants/:id/entitlements/addons/shortfalls` (ENT-D9)
 
-Cross-tenant list of add-on drawdown shortfalls for operations review. Runs under the cross-tenant `entitlements_sys` role; `x-tenant-id` is the nil UUID (non-tenant operator route, HLD §11.4).
+Per-tenant list of add-on drawdown shortfalls for operations review. The path tenant is bound by `tenantIDGate`; runs as the app role, RLS-scoped (rev 1.42).
 
 **Auth:** `platform_operator`, re-checked in handler.
 
@@ -1818,7 +1820,7 @@ Schema governed by `platform-schemagov`; schema version resolved at startup by d
 
 #### 7.1.1 AWS Glue Schema Registry and `platform-schemagov`
 
-`TenantEntitlementsChanged` is registered in the **`commercial-entitlements-events`** AWS Glue Schema Registry (one registry, one schema). The service uses `events.WithCodec(ValidatingCodec(GlueCodec))` for all outbound publishes; the Glue schema version is resolved once at startup by definition (`glue:GetSchemaByDefinition`) — an unregistered definition fails startup immediately.
+`TenantEntitlementsChanged` is registered in the **`commercial-entitlements-events`** AWS Glue Schema Registry (one registry, one schema) under the schema name **`tenant_entitlements_changed`**, its event type, which `GlueCodec` resolves (EC-2, rev 1.42). The service uses `events.WithCodec(ValidatingCodec(GlueCodec))` for all outbound publishes; the Glue schema version is resolved once at startup by definition (`glue:GetSchemaByDefinition`) — an unregistered definition fails startup immediately.
 
 `platform-schemagov` is a Python 3.12 CLI (`schema-gov`), pinned by CI Docker image (`SCHEMA_GOV_IMAGE`). It is not a Go module and has no runtime dependency — it governs the schema pipeline only.
 
@@ -1862,7 +1864,7 @@ Each queue has a DLQ (`<queue>-dlq`, `maxReceiveCount: 5`). SNS filter policies 
 |---|---|---|
 | `billing-entitlements-q` | *(all four types)* | Messages may be Glue-framed (18-byte header + `dataschema`/`schema_id`); every consumer strips the header with `GlueDecodeCodec` (B-1), then validates the payload against the queue's consumed schema — a violation is dead-lettered on first delivery (B-4). The SNS subscription filter must admit all four types (B-6) |
 | `billing-entitlements-q` | `TenantPlanChanged` | Decode `{tenant_id, plan, previous_plan, direction?, effective_at, billing_ref, billing_subscription_id?}` (Billing `tenant_plan_changed.json`); re-read I-17, recompute (cause `billing_event`), emit `TenantEntitlementsChanged`. Core applies the same event on `billing-orgm-q`, unordered with this queue, so this read may see the old plan — Core's `TenantStateChanged` relay settles it (row below, B-3). A payload that does not decode is dead-lettered (B-5) |
-| `billing-entitlements-q` | `TenantSubscriptionCancelled` | Decode `{tenant_id, cancelled_at, reason}`; recompute; state → `read_only` or `suspended` per §8.2. Same ordering note as above |
+| `billing-entitlements-q` | `TenantSubscriptionCancelled` | Decode `{tenant_id, cancelled_at, reason}`; recompute; state → `grace_period` (or `suspended` once IAM suspends the tenant) per §8.5. Same ordering note as above |
 | `billing-entitlements-q` | `TenantReactivated` (source=billing) | Decode `{tenant_id, source, reactivated_at, previous_status?}`; recompute; state → `active`. Same ordering note as above |
 | `billing-entitlements-q` | `TenantQuotaAddOnChanged` | Dispatches on `reason` enum (`purchase` \| `refund`): **purchase** — inserts `quota_addons` row, idempotent on `billing_ref`, expiry = `purchased_at` + 12 months; a `billing_ref` already held by **another tenant's** pack grants nothing, is counted in `commercial_entitlements_billing_ref_conflict_total` (alert `CommercialEntitlementsBillingRefConflict`) and acked (B-8); **refund** — reduces unused tokens of `purchase_ref` pack only, never below zero; idempotent on `billing_ref` (Billing `refund_id`) via `quota_addon_refunds`, claimed in the same transaction as the pack update — a replay changes nothing; a `refund_id` recorded for another tenant (`reason="refund_ref_other_tenant"`) or for a different purchase of the same tenant (`reason="refund_ref_other_purchase"`) applies nothing, is counted in `commercial_entitlements_billing_ref_conflict_total` and acked (F-3); `processOnce` only dedups redeliveries within the `processed_events` TTL; both paths recompute `llm_token_quota_monthly` and emit `TenantEntitlementsChanged` if the effective set changes. **Purged tenant (T-1):** when the recompute finds the tenant gone (I-17 404 with `errorCode` `TENANT_NOT_FOUND` only), a purchase forfeits this event's pack in the same transaction (status `forfeited`, AL-5 `billing.token_addon.revoked`, reason `tenant_purged`, as at purge, E-9) and the event is acked with a warning; a refund is recorded in the ledger and acked; a refund whose purchase never arrived (no pack) is acked only when I-17 answers `TENANT_NOT_FOUND`, otherwise it keeps retrying (the purchase may be late). Any other recompute error still retries |
 | `tenant-entitlements-q` | `TenantIdentityProvisioned` | Recompute; provisions the initial entitlement snapshot after a new tenant realm is created |
@@ -2131,14 +2133,20 @@ sequenceDiagram
 
 ### 8.5 Entitlement state derivation from subscription status
 
-| `tenants.status` (Core) | Entitlement `state` | Behaviour |
+As built (`mapSubscriptionState`); this is the ENT-I1 `state` contract (§5.4, EC-4, rev 1.42). `read_only` is never emitted. The state is information for callers: Entitlements changes no limit by state.
+
+| I-17 status | Entitlement `state` | Behaviour |
 |---|---|---|
-| `trial` | `active` | Trial profile limits apply |
 | `active` | `active` | Plan + override limits apply |
-| `past_due` | `active` | Full access; dunning banner only; all operations continue unchanged (CD-42, CD-53) |
-| `cancelled` | `read_only` | Grace period; existing resources run |
+| `trial` | `trial` | Trial profile limits apply (ENT-INV-5) |
+| `provisioning` | `provisioning` | Full access; the tenant is being created |
+| `past_due` | `grace_period` | Full access; dunning banner only; all operations continue unchanged (CD-42, CD-53) |
+| `cancelled` | `grace_period` | Grace period; full access, existing resources run |
+| `grace_period` | `grace_period` | As above |
+| `trial_expired` | `suspended` | Awaiting conversion; all operations blocked |
 | `suspended` | `suspended` | All operations blocked |
-| `offboarded` | — | Snapshot deleted; no state served |
+| `offboarded` | `offboarded` | Served until IAM purges the tenant; then the snapshot is deleted and ENT-I1 answers `404` |
+| anything else | `suspended` | Fail-safe restriction |
 
 ### 8.6 Plan-catalog fan-out — Temporal workflow (ENT-D1)
 
@@ -2190,7 +2198,7 @@ sequenceDiagram
 1. **Start.** The consumer validates the event (`code`, not `plan_code`), refreshes `plan_catalog_cache` from CAT-I2, and starts the workflow. `WorkflowExecutionAlreadyStarted` is treated as success. The message is acknowledged only after the start succeeds (§9.7).
 2. **Select affected tenants.** `ListAffectedTenants` pages through `entitlement_snapshots` where `plan = plan_code`, keyset on `tenant_id`, `FANOUT_PAGE_SIZE` per page, on the cross-tenant `sysPool` role (HLD §7.2). Trial tenants on the plan are included (their trial profile values also come from the plan's catalog row). Tenants on other plans are never touched.
 3. **Recompute in parallel.** For each page the workflow runs `RecomputeTenant` activities with at most `FANOUT_MAX_PARALLEL` in flight (a bounded `workflow.Go` loop); the worker's `MaxConcurrentActivityExecutionSize` caps it per pod. The limit also bounds load on Core I-17 and Postgres.
-4. **Recompute one tenant.** `RecomputeTenant` runs the normal `effective_set_service.Recompute` path: re-read I-17 (ENT-INV-1), merge catalog + overrides + trial profile + add-on balance, derive the state. It binds `app.tenant_id` for the tenant. **If the computed set equals the stored snapshot, nothing is written and no event is emitted** (ENT-INV-6); otherwise it upserts the snapshot with `version + 1` and `cause = catalog_refresh` and enqueues `TenantEntitlementsChanged` in the same transaction, then invalidates `ent:tenant:{id}`.
+4. **Recompute one tenant.** `RecomputeTenant` runs the normal `effective_set_service.Recompute` path: re-read I-17 (ENT-INV-1), merge catalog + overrides + trial profile + add-on balance, derive the state. It runs on the worker's BYPASSRLS system pool (rev 1.42); every statement is keyed by `tenant_id`. **If the computed set equals the stored snapshot, nothing is written and no event is emitted** (ENT-INV-6); otherwise it upserts the snapshot with `version + 1` and `cause = catalog_refresh` and enqueues `TenantEntitlementsChanged` in the same transaction, then invalidates `ent:tenant:{id}`.
 5. **Bounded history.** After `FANOUT_PAGES_PER_RUN` pages the workflow continues-as-new with the last `tenant_id`, so history stays small for any tenant count.
 6. **Finish.** `RecordFanoutAudit` writes one AL-5 entry under `platform_tenant` with the plan code, tenants scanned, changed, unchanged and failed. Metrics are recorded (§11.2).
 
@@ -2250,7 +2258,7 @@ sequenceDiagram
 1. **Start.** The hourly CronJob computes `window_end` and starts the workflow; `AlreadyStarted` is success. If Temporal is unreachable the Job fails and Kubernetes retries it (`restartPolicy: OnFailure`); the next hourly run also catches anything missed, because it selects every override with `expires_at <= window_end`.
 2. **Select tenants.** `ListTenantsWithDueOverrides` pages through tenants that have at least one due override in either table, keyset on `tenant_id`, `FANOUT_PAGE_SIZE` per page, on the cross-tenant `entitlements_sys` role, using `idx_override_expiry`.
 3. **Expire per tenant, in parallel.** At most `FANOUT_MAX_PARALLEL` `ExpireTenantOverrides` activities run at once (same bounded `workflow.Go` loop and per-pod `WORKER_MAX_CONCURRENT_ACTIVITIES`).
-4. **Expire one tenant.** In one transaction, with `app.tenant_id` bound: delete each due override **only if its `expires_at` is still the value that made it due** (`DELETE … WHERE tenant_id = $1 AND limit_key = $2 AND expires_at = $3`), so an operator who extended or removed it in the meantime wins; write `entitlement_override_history` (`action = 'expired'`) and the `config.override.expired` AL-5 buffer row for each deleted override; then recompute the effective set **once for the tenant** (I-17 re-read) and, if it changed, upsert the snapshot (`cause = override_expired`) and enqueue `TenantEntitlementsChanged`. A retried activity finds nothing due and writes nothing (ENT-INV-6).
+4. **Expire one tenant.** In one transaction, on the BYPASSRLS system pool, every statement keyed by `tenant_id`: delete each due override **only if its `expires_at` is still the value that made it due** (`DELETE … WHERE tenant_id = $1 AND limit_key = $2 AND expires_at = $3`), so an operator who extended or removed it in the meantime wins; write `entitlement_override_history` (`action = 'expired'`) and the `config.override.expired` AL-5 buffer row for each deleted override; then recompute the effective set **once for the tenant** (I-17 re-read) and, if it changed, upsert the snapshot (`cause = override_expired`) and enqueue `TenantEntitlementsChanged`. A retried activity finds nothing due and writes nothing (ENT-INV-6).
 5. **Bounded history.** Continue-as-new after `FANOUT_PAGES_PER_RUN` pages, as in §8.6.
 6. **Finish.** `RecordFanoutAudit` writes one `platform_tenant` entry with tenants scanned, overrides expired, skipped (already changed) and failed.
 
@@ -2378,7 +2386,7 @@ Egress is allowed to: `iam-org-membership` (I-17), `iam-catalog-admin` (CAT-I2),
 
 RLS on all tenant-scoped tables (`entitlement_overrides`, `entitlement_override_history`, `entitlement_snapshots`, `tenant_trial_assignments`, `trial_entitlement_overrides`, `quota_addons`, `quota_addon_drawdowns`). The `entitlements_app` role has no `BYPASSRLS`. CI step `scripts/verify-rls.sh` connects as `entitlements_app` and asserts cross-tenant reads return zero rows.
 
-The `entitlements_sys` role holds `BYPASSRLS` and is used only by the reconciler jobs (`cmd/reconciler`) and by the worker's tenant-listing activities (`ListAffectedTenants`, `ListTenantsWithDueOverrides`), which must scan across tenants. Per-tenant activities bind `app.tenant_id` and run as `entitlements_app`.
+The `entitlements_sys` role holds `BYPASSRLS` and is used by the reconciler jobs (`cmd/reconciler`) and the Temporal worker (`cmd/worker`), which list tenants and sweep due overrides and packs across tenants (`SYSTEM_DATABASE_URL`, required outside dev by both; the app DSN when unset in dev). `cmd/catalog-refresh` touches only `plan_catalog_cache` and runs as the app role. The server (`cmd/server`) runs as `entitlements_app` and binds `app.tenant_id` per request and per event (rev 1.42).
 
 ### 10.4 Operator authorization re-check
 
@@ -2492,7 +2500,8 @@ All configuration is via environment variables. Loaded at startup; no runtime re
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_URL` | required | PgBouncer DSN for the app pool |
-| `DATABASE_DIRECT_URL` | required | Direct Postgres DSN for migrations and sysPool |
+| `MIGRATION_DATABASE_URL` | app DSN | Direct Postgres DSN for migrations (bypasses PgBouncer) |
+| `SYSTEM_DATABASE_URL` | app DSN | BYPASSRLS pool for `cmd/reconciler` and `cmd/worker`; required outside dev (unset, they would find no tenant rows) |
 | `VALKEY_URL` | required | Redis-protocol URL for Valkey |
 | `AUDIT_SOURCE_SERVICE` | `commercial-entitlements` | platform-audit: identifies this service in AL-5 entries |
 | `AUDIT_LOG_BASE_URL` | required | `http://iam-audit-log.iam.svc.cluster.local:8080` — platform-audit AL-5 endpoint |
@@ -2697,7 +2706,7 @@ On receipt of `TenantMembershipsPurged`:
 7. Do **not** delete `entitlement_override_history` (immutable audit record, platform audit retention, archivable after offboarding — B-2), `quota_addons`, `quota_addon_drawdowns`, `quota_addon_refunds` or `quota_addon_shortfalls` (financial records, 7 years).
 8. Do **not** emit `TenantEntitlementsChanged` after purge.
 
-All steps atomic in one transaction (`sysPool` with `BYPASSRLS`).
+All steps atomic in the consumer's inbox transaction, as the app role with `app.tenant_id` bound to the purged tenant (rev 1.42).
 
 ### 15.3 Data residency
 
@@ -2757,7 +2766,7 @@ The fan-out workflow needs, on the platform Temporal cluster: the `commercial-en
 
 **~~ENT-D5 — `TENANT_NOT_ACTIVE` for `past_due` tenants (CD-53)~~ — Closed Nov 2026**
 
-`past_due` = full access confirmed. Grace period granted as payment failure may be temporary. No code change required — Entitlements already maps `past_due` → `active` (CD-42).
+`past_due` = full access confirmed. Grace period granted as payment failure may be temporary. No code change required — Entitlements maps `past_due` → `grace_period`, which keeps full access (CD-42; state values in §8.5, rev 1.42).
 
 ---
 
@@ -2860,8 +2869,8 @@ Tender Service namespace, ServiceAccount, and pod label are needed to admit Tend
 | CD-30 | Fail-closed rule — callers must 503, never default to unlimited or Starter value | Architecture | 2026-10-15 |
 | CD-33 | Tender Service is a direct consumer of ENT-I1 (not via event bus) | Tender Team | 2026-10-30 |
 | CD-37 | Data residency not stored here; read from I-17 at compute time only | Platform | 2026-10-20 |
-| CD-42 | `past_due` → `active` state (full access during dunning); existing workflow/tender runs continue; banner-only signal | Commercial Team | 2026-11-02 |
-| CD-53 | `past_due` = full access confirmed (CD-42 re-confirmed); no code change required; Entitlements maps `past_due` → `active` | Commercial + Product | 2026-11-16 |
+| CD-42 | `past_due` → `active` state (full access during dunning); existing workflow/tender runs continue; banner-only signal (as built: `past_due` → `grace_period`, full access; §8.5, rev 1.42) | Commercial Team | 2026-11-02 |
+| CD-53 | `past_due` = full access confirmed (CD-42 re-confirmed); no code change required; Entitlements maps `past_due` → `active` (as built: `grace_period`, full access; §8.5, rev 1.42) | Commercial + Product | 2026-11-16 |
 | CD-44 | `entitlement_snapshots` is a rebuildable cache; not a source of truth; operator rebuild endpoint provided | Commercial Team | 2026-11-02 |
 | CD-45 | LLM rollout flags (e.g. `llm.refiner.*`) are LLM Team config; not plan grants; not served by Entitlements | LLM Team | 2026-10-25 |
 | CD-51 | 4 trial profiles built in Catalog LLD Nov 2026; `full_plan` owned by Catalog; `custom` owned by Entitlements | Catalog + Commercial | 2026-11-05 |
@@ -2918,7 +2927,7 @@ All errors follow `gincommon.ErrorResponse`: `{"code": "<snake_case>", "message"
 | 400 | `tokens_required` | ENT-O5 | `tokens` missing for `add`/`goodwill`/`migration_adjustment` |
 | 409 | `pack_partially_used` | ENT-O5 | `remove_unused` attempted on a pack from which tokens were drawn (refunded tokens do not count, ENT-D16) |
 | 400 | `invalid_period_start` | ENT-I3 | `period_start` is not the first day of a month |
-| 403 | `forbidden` | ENT-T1 | `x-tenant-id` does not match `:id` |
+| 403 | `forbidden` | ENT-T1 | `x-tenant-id` does not match `:id`, or `x-tenant-roles` holds neither `tenant_owner` nor `tenant_admin` |
 | 403 | `operator_role_required` | ENT-O1/O2/O3/O4/O5 | `platform_operator` role missing |
 | 404 | `snapshot_not_found` (wire: `NOT_FOUND`) | ENT-I1/T1 | No entitlement snapshot for the tenant. ENT-I1 reads cache → snapshot and never recomputes on read, so this means the tenant is unknown to this service or not yet computed |
 | 404 | `override_not_found` | ENT-O2/O4(DELETE) | No override exists for `(tenant_id, key)` |
@@ -2952,7 +2961,7 @@ Called by `iamclient/client.go` (`FetchTenantSubscription`) over Istio mTLS. Bas
 
 **Wire shape alignment:** `port.TenantSubscription` carries explicit JSON tags — `PlanCode:"plan"` and `State:"status"` — matching the I-17 field names exactly. The `feature_flags` array (O-4 per-tenant delta from operator PATCH) is merged with plan-baseline flags in `mergeFeatureFlags` before the effective set is computed. `TrialProfile` is **not** fetched from I-17 — commercial-entitlements is the system of record for trial profile assignments (`tenant_trial_assignments`).
 
-**State mapping (`mapSubscriptionState`):** `active`→`active`; `trial`→`trial`; `past_due`/`cancelled`→`grace_period`; `trial_expired`→`suspended`; `grace_period`→`grace_period`; `suspended`→`suspended`; unknown→`suspended` (fail-safe restriction).
+**State mapping (`mapSubscriptionState`):** `active`→`active`; `trial`→`trial`; `past_due`/`cancelled`→`grace_period`; `trial_expired`→`suspended`; `grace_period`→`grace_period`; `suspended`→`suspended`; `offboarded`→`offboarded`; `provisioning`→`provisioning`; unknown→`suspended` (fail-safe restriction).
 
 The `record_version` is compared against `entitlement_snapshots.source_record_version`. If the fetched version is lower, the result is discarded (ENT-INV-1). Timeout: `IAM_CATALOG_TIMEOUT` (default 10 s). GET is idempotent; retried up to 2 times with 100 ms backoff.
 

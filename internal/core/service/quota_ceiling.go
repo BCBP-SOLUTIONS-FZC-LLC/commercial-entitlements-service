@@ -158,6 +158,7 @@ func (s *EffectiveSetService) refreshQuotaCeiling(ctx context.Context, tenantID 
 // A reset for an earlier month than now is recorded but leaves the counter and
 // ceiling alone: that month's counter has already rolled over.
 func (s *EffectiveSetService) ResetConversionCounter(ctx context.Context, tenantID uuid.UUID, resetAt time.Time) error {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	if s.ceiling.Resets == nil {
 		return fmt.Errorf("conversion counter reset: no counter-reset repository wired")
 	}

@@ -83,12 +83,14 @@ func main() {
 		panic(fmt.Sprintf("init platform-pgcommon metrics: %v", err))
 	}
 
+	// The app role (NOBYPASSRLS): this binary touches only plan_catalog_cache
+	// (no RLS) and starts the Temporal fan-out; the worker lists the tenants.
 	pgCfg, pgCfgWarnings := pgcommon.ConfigFromEnv()
 	for _, w := range pgCfgWarnings {
 		rawLog.Warn("postgres config warning", map[string]any{"key": w.Key, "reason": w.Reason})
 	}
 	pgCfg.DSN = pgadapter.DSNFromEnv()
-	pgCfg.GUCProvider = pgcommon.GUCSetFromContext
+	pgCfg.GUCProvider = pgadapter.TenantGUCProvider
 	pgCfg.Logger = pgadapter.NewLoggerAdapter(rawLog)
 	pgCfg.Tracer = gincommon.NewSpanTracer(cfg.ServiceName)
 	pool, err := pgcommon.NewPool(context.Background(), pgCfg)

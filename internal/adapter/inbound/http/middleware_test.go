@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	gincommon "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 )
 
 // ── hasRole ───────────────────────────────────────────────────────────────
@@ -37,6 +39,61 @@ func TestTenantIDGate_ValidUUID_SetsContext(t *testing.T) {
 	got, exists := c.Get(contextKeyTenantID)
 	assert.True(t, exists)
 	assert.Equal(t, tenantID, got.(uuid.UUID))
+}
+
+// EC-1: the gate binds the path tenant to the request context, so every
+// transaction the request opens sets app.tenant_id to it (RLS-1).
+func TestTenantIDGate_BindsPathTenantForRLS(t *testing.T) {
+	tenantID := uuid.New()
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	c.Params = gin.Params{{Key: "id", Value: tenantID.String()}}
+
+	tenantIDGate()(c)
+
+	got, ok := port.TenantIDFromContext(c.Request.Context())
+	assert.True(t, ok)
+	assert.Equal(t, tenantID, got)
+}
+
+// ── tenantAdminRequired (ENT-T1) ──────────────────────────────────────────
+
+func tenantAdminCheck(t *testing.T, pathTenant uuid.UUID, rc *gincommon.RequestContextData) int {
+	t.Helper()
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	c.Set(contextKeyTenantID, pathTenant)
+	if rc != nil {
+		c.Set(gincommon.RequestContextKey, rc)
+	}
+	tenantAdminRequired()(c)
+	if c.IsAborted() {
+		return w.Code
+	}
+	return http.StatusOK
+}
+
+func TestTenantAdminRequired(t *testing.T) {
+	tenant := uuid.New()
+	cases := []struct {
+		name string
+		rc   *gincommon.RequestContextData
+		want int
+	}{
+		{"owner of the path tenant", &gincommon.RequestContextData{TenantID: tenant.String(), Roles: []string{RoleTenantOwner}}, http.StatusOK},
+		{"admin of the path tenant", &gincommon.RequestContextData{TenantID: tenant.String(), Roles: []string{"member", RoleTenantAdmin}}, http.StatusOK},
+		{"admin of another tenant", &gincommon.RequestContextData{TenantID: uuid.NewString(), Roles: []string{RoleTenantAdmin}}, http.StatusForbidden},
+		{"member of the path tenant", &gincommon.RequestContextData{TenantID: tenant.String(), Roles: []string{"member"}}, http.StatusForbidden},
+		{"no tenant header", &gincommon.RequestContextData{Roles: []string{RoleTenantOwner}}, http.StatusForbidden},
+		{"no request context", nil, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tenantAdminCheck(t, tenant, tc.rc))
+		})
+	}
 }
 
 func TestTenantIDGate_InvalidUUID_BadRequest(t *testing.T) {

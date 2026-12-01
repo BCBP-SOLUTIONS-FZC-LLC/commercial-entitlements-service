@@ -125,6 +125,16 @@ definitions:
       plan_code:
         type: string
       state:
+        description: |-
+          State is the tenant's entitlement state (LLD §5.4, EC-4). Information
+          only: no state changes a limit. read_only is never emitted.
+        enum:
+        - active
+        - trial
+        - grace_period
+        - suspended
+        - offboarded
+        - provisioning
         type: string
       tenant_id:
         type: string

@@ -52,6 +52,7 @@ func (s *OverrideService) logger() port.Logger {
 // SetOverride creates or replaces an operator override for a tenant+key.
 // Triggers a recomputation after the write.
 func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideRequest) (*domain.Override, error) {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return nil, err
 	}
@@ -129,6 +130,7 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 
 // RemoveOverride deletes an existing override and triggers a recomputation.
 func (s *OverrideService) RemoveOverride(ctx context.Context, req port.RemoveOverrideRequest) error {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return err
 	}
@@ -181,6 +183,7 @@ func (s *OverrideService) RemoveOverride(ctx context.Context, req port.RemoveOve
 
 // GetOverride returns a single override for a tenant+key.
 func (s *OverrideService) GetOverride(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) (*domain.Override, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	ov, err := s.overrides.Get(ctx, tenantID, key)
 	if err != nil {
 		if errors.Is(err, domain.ErrOverrideNotFound) {
@@ -193,11 +196,13 @@ func (s *OverrideService) GetOverride(ctx context.Context, tenantID uuid.UUID, k
 
 // ListOverrides returns all overrides for a tenant.
 func (s *OverrideService) ListOverrides(ctx context.Context, tenantID uuid.UUID) ([]domain.Override, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	return s.overrides.ListByTenant(ctx, tenantID)
 }
 
 // ListOverrideHistory returns the full audit trail for a tenant+key.
 func (s *OverrideService) ListOverrideHistory(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) ([]domain.OverrideHistory, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	return s.overrides.ListHistory(ctx, tenantID, key)
 }
 

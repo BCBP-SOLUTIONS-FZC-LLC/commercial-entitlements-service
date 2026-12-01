@@ -106,7 +106,7 @@ For full layout details see [`.claude/architecture.md`](.claude/architecture.md)
 1. Add the payload struct to `internal/core/domain/event.go`.
 2. Build the event in the relevant service method and pass to `port.EventPublisher.Enqueue` inside the same `RunInTx` as the business write (EVT-10).
 3. Add the message and payload schema to `api/asyncapi.yaml`, then run `make extract-schemas` to derive the JSON Schema file. Commit both. Schemas are CLOSED (`"additionalProperties": false`).
-4. Register the new event name in `cmd/server/main.go`'s `allSchemaNames` slice so `GlueCodec` resolves it at startup.
+4. Add the schema file → event type entry to `schemaFileNames` in `internal/adapter/outbound/eventbus/glue_codec.go`, and register the schema in Glue under its event type (snake_case) in `scripts/init-floci.sh`, `.github/scripts/stage-produced-event-schemas.sh`, the Makefile `schema-*` targets and `schema-prune.yml`; `GlueCodec` resolves it by that name at startup.
 5. Update the event catalogue in `README.md` and `.claude/api-caching-events.md`.
 
 ## PR checklist

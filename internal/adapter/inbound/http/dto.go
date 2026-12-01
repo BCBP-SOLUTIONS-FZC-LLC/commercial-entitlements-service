@@ -11,10 +11,12 @@ import (
 // ── Effective Set ─────────────────────────────────────────────────────────
 
 type EffectiveSetResponse struct {
-	TenantID     uuid.UUID                     `json:"tenant_id"`
-	Version      int64                         `json:"version"`
-	PlanCode     string                        `json:"plan_code"`
-	State        string                        `json:"state"`
+	TenantID uuid.UUID `json:"tenant_id"`
+	Version  int64     `json:"version"`
+	PlanCode string    `json:"plan_code"`
+	// State is the tenant's entitlement state (LLD §5.4, EC-4). Information
+	// only: no state changes a limit. read_only is never emitted.
+	State        string                        `json:"state" enums:"active,trial,grace_period,suspended,offboarded,provisioning"`
 	FeatureFlags []string                      `json:"feature_flags"`
 	ModelTier    string                        `json:"model_tier"`
 	Limits       map[string]LimitValueResponse `json:"limits"`

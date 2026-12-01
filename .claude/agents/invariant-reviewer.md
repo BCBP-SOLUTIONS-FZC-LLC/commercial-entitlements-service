@@ -86,7 +86,7 @@ Ground truth — read the relevant parts before judging:
 
 9. **RLS tenant scoping (RLS-1).**
    All Postgres queries on tenant-scoped tables must be executed on the
-   app pool (which requires `app.tenant_id` to be set via `pgcommon.GUCSetFromContext`
+   app pool (which requires `app.tenant_id` to be set via `postgres.TenantGUCProvider (tenant from port.WithTenantID)`
    in a `RunInTx`). The reconciler uses `BYPASSRLS` via the system pool for
    cross-tenant sweeps (`ListExpired`, `ListActive`). Flag any new query on a
    tenant-scoped table that uses a sysPool or omits the GUC injection.

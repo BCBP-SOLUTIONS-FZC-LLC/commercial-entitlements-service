@@ -35,8 +35,10 @@ func MigrationDSNFromEnv() string {
 	return pgcommon.MigrationDSNFromEnv()
 }
 
-// SystemDSNFromEnv returns the BYPASSRLS connection string used by the
-// reconciler and audit runner. Falls back to DSNFromEnv() for local dev.
+// SystemDSNFromEnv returns the BYPASSRLS connection string used by
+// cmd/reconciler and cmd/worker. Falls back to DSNFromEnv() when unset, which
+// is meant for local dev only: both binaries refuse to start without it
+// elsewhere, since the app role would find no tenant rows.
 func SystemDSNFromEnv() string {
 	if dsn := os.Getenv("SYSTEM_DATABASE_URL"); dsn != "" {
 		return dsn
@@ -105,9 +107,13 @@ var writeRetryOpts = pgcommon.RetryOptions{
 // (IDEMP-1..4, EVT-10). The retry logic is not applied in join mode — the
 // outer inbox transaction handles retries via SQS message redelivery.
 func (r *TxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context) error) error {
-	if _, ok := port.TxFromContext(ctx); ok {
+	if tx, ok := port.TxFromContext(ctx); ok {
 		// Already inside a transaction (inbox.Store.Process or nested call).
-		// Inject publishers fresh without opening a second connection.
+		// Inject publishers fresh without opening a second connection. The
+		// inbox opened it before the event's tenant was known, so bind it now.
+		if err := bindTenant(ctx, tx); err != nil {
+			return wrapConnErr(err)
+		}
 		txCtx := ctx
 		if r.events != nil {
 			txCtx = port.WithEventPublisher(txCtx, r.events)
@@ -118,7 +124,8 @@ func (r *TxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context) err
 		return wrapConnErr(fn(txCtx))
 	}
 	return wrapConnErr(pgcommon.RunInTxWithRetryOpts(ctx, r.pool, pgcommon.TxOptions{}, writeRetryOpts, func(ctx context.Context, tx pgcommon.Tx) error {
-		txCtx := port.WithTx(ctx, tx)
+		// The pool's GUCProvider bound ctx's tenant when the tx opened.
+		txCtx := withTxBinding(port.WithTx(ctx, tx))
 		if r.events != nil {
 			txCtx = port.WithEventPublisher(txCtx, r.events)
 		}
@@ -134,6 +141,9 @@ func (r *TxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context) err
 // the pool via pgcommon.RunInTx.
 func withPool(ctx context.Context, pool *pgcommon.Pool, fn func(pgcommon.Tx) error) error {
 	if tx, ok := port.TxFromContext(ctx); ok {
+		if err := bindTenant(ctx, tx); err != nil {
+			return wrapConnErr(err)
+		}
 		return wrapConnErr(fn(tx))
 	}
 	return wrapConnErr(pgcommon.RunInTx(ctx, pool, pgcommon.TxOptions{}, func(ctx context.Context, tx pgcommon.Tx) error {

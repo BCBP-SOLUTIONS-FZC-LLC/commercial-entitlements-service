@@ -66,8 +66,9 @@ jobs:
           fi
 
       # RLS-6 CI gate: reject any non-LOCAL SET app.tenant_id in Go/SQL source.
-      # The only legitimate way to bind the GUC is via pgcommon.WithGUCSet /
-      # GUCSetFromContext, which emits SET LOCAL inside a transaction. A
+      # The only legitimate way to bind the GUC is port.WithTenantID: the pool's
+      # GUCProvider (postgres.TenantGUCProvider) or bindTenant's
+      # set_config('app.tenant_id', $1, true) sets it inside the transaction. A
       # session-scoped SET would persist across pooled backends and leak across
       # tenants under PgBouncer — the exact breach RLS-6 exists to prevent.
       - name: Reject non-LOCAL SET app.tenant_id (RLS-6)
@@ -76,7 +77,7 @@ jobs:
                    --include='*.go' --include='*.sql' \
                    cmd/ internal/ | grep -v 'SET LOCAL' | grep -v 'set_config' || true)
           if [ -n "$hits" ]; then
-            echo "::error::Non-LOCAL SET app.tenant_id detected (RLS-6). Use pgcommon.WithGUCSet + RunInTx which emits SET LOCAL inside a tx."
+            echo "::error::Non-LOCAL SET app.tenant_id detected (RLS-6). Bind the tenant with port.WithTenantID; the pool binds it transaction-locally."
             echo "$hits"
             exit 1
           fi

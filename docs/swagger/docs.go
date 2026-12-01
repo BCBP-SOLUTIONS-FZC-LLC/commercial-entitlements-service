@@ -1193,7 +1193,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "state": {
-                    "type": "string"
+                    "description": "State is the tenant's entitlement state (LLD §5.4, EC-4). Information\nonly: no state changes a limit. read_only is never emitted.",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "trial",
+                        "grace_period",
+                        "suspended",
+                        "offboarded",
+                        "provisioning"
+                    ]
                 },
                 "tenant_id": {
                     "type": "string"

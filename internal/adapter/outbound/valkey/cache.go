@@ -67,9 +67,12 @@ func (c *Cache) logger() port.Logger {
 	return port.NopLogger{}
 }
 
-// newClient builds a redis.Client from an address or URL.
+// newClient builds a redis.Client from an address or URL. Only a URL with a
+// host ("redis://host:6379", "rediss://…") is parsed as one: "redis:6379" (a
+// host named redis) parses with scheme "redis" and no host, and
+// redis.ParseURL would then dial localhost.
 func newClient(address string) *redis.Client {
-	if u, err := url.Parse(address); err == nil && (u.Scheme == "redis" || u.Scheme == "rediss") {
+	if u, err := url.Parse(address); err == nil && (u.Scheme == "redis" || u.Scheme == "rediss") && u.Host != "" {
 		opts, err := redis.ParseURL(address)
 		if err == nil {
 			opts.DialTimeout = dialTimeout

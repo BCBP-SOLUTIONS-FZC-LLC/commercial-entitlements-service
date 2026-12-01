@@ -1,7 +1,7 @@
 # Database Schema
 
 Database `commercial_entitlements` on RDS PostgreSQL 16, fronted by PgBouncer transaction pooling.
-Pool: `pgcommon.NewPool(... GUCProvider: pgcommon.GUCSetFromContext)`.
+Pool: `pgcommon.NewPool(... GUCProvider: pgadapter.TenantGUCProvider)` — binds the tenant recorded by `port.WithTenantID`.
 Local dev uses `postgres:16-alpine` in `docker-compose.yml`.
 
 **Connection-error classification (`wrapConnErr`, `internal/adapter/outbound/postgres/db.go`).**
@@ -81,10 +81,10 @@ GRANT SELECT, INSERT, UPDATE ON <table> TO commercial_entitlements_app;
 
 **RLS invariants:**
 - **RLS-1** — Every tenant-scoped table runs `ENABLE + FORCE + policy + REVOKE ALL FROM PUBLIC`.
-- **RLS-2** — Missing/malformed GUC → 0 rows returned, no writes (NULL never matches any UUID).
+- **RLS-2** — Missing GUC → NULL → 0 rows; an empty GUC (reset on a reused backend) fails the `::uuid` cast → query error. Either way no row is returned and no write succeeds.
 - **RLS-3** — Cross-tenant INSERT/UPDATE rejected by the policy's implicit `WITH CHECK`.
 - **RLS-4** — Only `commercial_entitlements_migrator` holds BYPASSRLS. App role never bypasses RLS.
-- **RLS-5** — Internal/consumer writes set `app.tenant_id` to the target tenant ID via `pgcommon.GUCSetFromContext` inside `RunInTx`.
+- **RLS-5** — Every request and event binds its tenant with `port.WithTenantID` (`tenantIDGate` on `/tenants/:id` routes; every service method that takes a tenant). `TenantGUCProvider` sets `app.tenant_id` when a tx opens; `RunInTx` and repositories bind an already-open inbox tx with `set_config('app.tenant_id', $1, true)` when they join it. A call with no tenant sees no row.
 - **RLS-6** — GUC is **transaction-local** (`SET LOCAL`). Auto-resets at COMMIT/ROLLBACK. Never leaks across a PgBouncer pooled backend.
 
 ## Triggers — `touch_row()`

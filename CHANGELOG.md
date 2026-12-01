@@ -6,6 +6,12 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — mesh enrollment of the reconciler (Usage & Metering P8 E-1, E-2)
+
+- **Reconciler CronJob pods get a native Istio sidecar** where Istio is enforced (`callers.istio.enabled`: staging, prod): `sidecar.istio.io/inject: "true"`, `sidecar.istio.io/nativeSidecar: "true"`. UM-I2, CAT-I2 and I-17 read our principal from mTLS; without injection the calls were refused under STRICT PeerAuthentication, and a classic sidecar would keep the Job pod alive so `addon-expiry` never ran again (`concurrencyPolicy: Forbid`). Needs Kubernetes 1.29+ and Istio 1.24+.
+- **The migrate hook Job opts out** (`sidecar.istio.io/inject: "false"`): it only talks to Postgres, and a sidecar would hang the release.
+- **E-2:** UM-I2 settlement stays in the reconciler. The worker (not deployed) needs Usage & Metering to admit `commercial-entitlements-worker` before it runs with `FEATURE_ADDON_EXPIRY_SETTLEMENT` on.
+
 ### Changed — ENT-D11 shortfall dispositions (Usage & Metering S-1 to S-5)
 
 - **ENT-O7 is `PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id`** (HLD §11.4), with `If-Match: <record_version>`. The old `POST …/entitlements/addons/shortfalls/:shortfallId/resolve` (approve/reject) is removed.

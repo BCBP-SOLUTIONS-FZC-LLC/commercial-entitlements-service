@@ -269,8 +269,9 @@ func (f *e2eFakeIAMClient) FetchAllPlans(_ context.Context) ([]*domain.Plan, err
 }
 
 // e2eTenantUnknownToCore is the one tenant the fake I-17 does not know: it
-// answers Core's TENANT_NOT_FOUND, so ENT-I1's cold compute returns 404
-// tenant_not_found (LLD §5.4). Every other tenant is a Starter active tenant.
+// answers Core's TENANT_NOT_FOUND, so ENT-I1's cold compute returns 404 with
+// errorCode NOT_FOUND (LLD §5.4, §17 as built). Every other tenant is a
+// Starter active tenant.
 var e2eTenantUnknownToCore = uuid.MustParse("00000000-0000-4000-8000-00000000d011")
 
 func (f *e2eFakeIAMClient) FetchTenantSubscription(_ context.Context, tenantID uuid.UUID) (*port.TenantSubscription, error) {

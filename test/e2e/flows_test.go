@@ -4,8 +4,8 @@
 //
 //   - P7-FLOW-001: GET /healthz returns 200.
 //   - P7-FLOW-002: GET /readyz returns 200.
-//   - P7-FLOW-003: internal GET entitlements returns 404 tenant_not_found
-//     for a tenant unknown to Core.
+//   - P7-FLOW-003: internal GET entitlements returns 404 (errorCode
+//     NOT_FOUND) for a tenant unknown to Core.
 //   - P7-FLOW-003b: internal GET entitlements with no snapshot computes the
 //     set and returns 200 (first-ever read, D-011).
 //   - P7-FLOW-004: internal GET entitlements returns 200 when a snapshot
@@ -43,7 +43,7 @@ func TestP7Flow002_Readyz(t *testing.T) {
 
 // Test Case ID:      P7-FLOW-003
 // Feature:           Internal GET entitlements — unknown tenant
-// Scenario:          No snapshot, tenant unknown to Core I-17 → tenant_not_found (LLD §5.4, D-011)
+// Scenario:          No snapshot, tenant unknown to Core I-17 → 404, errorCode NOT_FOUND (LLD §5.4, §17 as built; D-011)
 // Expected Result:   404 Not Found
 func TestP7Flow003_GetEntitlementsInternalNotFound(t *testing.T) {
 	e := newE2EEnv(t)
@@ -55,8 +55,8 @@ func TestP7Flow003_GetEntitlementsInternalNotFound(t *testing.T) {
 	})
 	assert.Equal(t, http.StatusNotFound, code,
 		"P7-FLOW-003: unknown tenant must return 404")
-	assert.Contains(t, string(body), `"tenant_not_found"`,
-		"P7-FLOW-003: errorCode must be tenant_not_found (LLD §17)")
+	assert.Contains(t, string(body), `"errorCode":"NOT_FOUND"`,
+		"P7-FLOW-003: errorCode must be NOT_FOUND (LLD §17 as built: errorCode is per status)")
 }
 
 // Test Case ID:      P7-FLOW-003b

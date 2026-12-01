@@ -329,6 +329,7 @@ func main() {
 		WithLogger(log).
 		WithRefundRepository(pgadapter.NewRefundRepository(pool)). // F-3: refund idempotency on billing_ref
 		WithShortfallConfig(loadShortfallConfig()).
+		WithAsyncDrawdownRecompute(true). // UM U-3: ENT-I3's 201 does not wait on IAM
 		WithAddonMetricsHooks(
 			func(key domain.LimitKey, hadShortfall bool) { metrics.IncDrawdown(key, hadShortfall) },
 			func(key domain.LimitKey, status domain.ShortfallStatus) { metrics.IncShortfallRaised(key, status) },

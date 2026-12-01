@@ -128,7 +128,11 @@ Common starting points:
 **Meaning.** Due add-on packs are still `active` because Usage & Metering could not settle them (UM-I2) before expiry (ENT-D8, LLD §8.8). Either the oldest deferral is older than Helm `addonExpiryDeferAlert.maxAgeHours` (6 h) or more than `maxPacks` (50) packs are deferred. Tenants keep using these packs' tokens until the settlement succeeds. The gauges come from the reconciler through the Pushgateway (`PROMETHEUS_PUSHGATEWAY_URL`, set in Helm); if the alert never fires, check that the Pushgateway is reachable from the reconciler pods (`pushgateway push failed` in the job logs).
 
 **Triage.**
-1. Loki: `{service="commercial-entitlements"} |= "addon expiry deferred"` — the `error` field carries the UM-I2 status and `errorCode` (`INGEST_BEHIND`, `ENTITLEMENTS_UNAVAILABLE`, `CALLER_NOT_ADMITTED`). `|= "usage & metering not called"` means the run stopped calling after three consecutive failures.
+1. Loki: `{service="commercial-entitlements"} |= "addon expiry deferred"` — the `error` field carries the UM-I2 status and `errorCode`:
+   - `INGEST_BEHIND`: a tenant period has ended but is not closed yet. Expected around 00:00 UTC on the 1st and for about an hour after a conversion: the packs defer once and expire on the next hourly run. Not an incident unless it persists past the hourly catch-up (:05).
+   - `ENTITLEMENTS_UNAVAILABLE`: Usage & Metering could not reach ENT-I3 (this service). Check our API pods.
+   - `CALLER_NOT_ADMITTED`: see step 2.
+   - `SETTLEMENT_DISABLED`: Usage & Metering's `FEATURE_ADDON_DRAWDOWN` is off, so no pack can expire. A configuration-order error: theirs goes on first, then our `FEATURE_ADDON_EXPIRY_SETTLEMENT`. Turn ours off, or ask Commercial to turn theirs on. `|= "usage & metering not called"` means the run stopped calling after three consecutive failures.
 2. Check Usage & Metering health and, for `CALLER_NOT_ADMITTED` or connection refusals, its AuthorizationPolicy and NetworkPolicy for the reconciler pods (`app.kubernetes.io/name: commercial-entitlements-reconciler`).
 
 **Mitigate.** Fix Usage & Metering; the next hourly `addon-expiry` run settles and expires the packs. Runbook: LLD §20.7.

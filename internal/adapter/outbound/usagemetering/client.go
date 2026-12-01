@@ -86,8 +86,12 @@ func IdempotencyKey(addonID uuid.UUID, expiresAt, attemptAt time.Time) string {
 
 // SettleBeforeExpiry calls UM-I2 for the pack. It returns the tokens settled
 // on 200, and 0 with no error on 404 TENANT_NOT_METERED (nothing to settle).
-// Every other outcome, including 503 INGEST_BEHIND and 503
-// ENTITLEMENTS_UNAVAILABLE, is an error: the caller defers the expiry.
+// Every other outcome is an error and the caller defers the expiry, including
+// 503 INGEST_BEHIND (a tenant period ended but not closed yet: around 00:00
+// UTC on the 1st and after a conversion, normally under an hour), 503
+// ENTITLEMENTS_UNAVAILABLE and 503 SETTLEMENT_DISABLED (Usage & Metering's
+// FEATURE_ADDON_DRAWDOWN is off: a configuration-order error, since it must be
+// on before this service's FEATURE_ADDON_EXPIRY_SETTLEMENT).
 func (c *Client) SettleBeforeExpiry(ctx context.Context, tenantID, addonID uuid.UUID, expiresAt, attemptAt time.Time) (int64, error) {
 	body, err := json.Marshal(settlementRequest{Reason: "pack_expiry", AddonID: addonID.String()})
 	if err != nil {

@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS <table_name> (
     updated_at   TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
--- RLS: tenant isolation via GUC app.tenant_id (set by pgcommon.GUCSetFromContext).
+-- RLS: tenant isolation via GUC app.tenant_id (set by postgres.TenantGUCProvider (tenant from port.WithTenantID)).
 ALTER TABLE <table_name> ENABLE ROW LEVEL SECURITY;
 ALTER TABLE <table_name> FORCE ROW LEVEL SECURITY;
 

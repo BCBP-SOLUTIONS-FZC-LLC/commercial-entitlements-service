@@ -5,7 +5,7 @@
 ### Tenant Isolation — Three Layers
 
 - **Layer 1** — Kubernetes NetworkPolicy: the `commercial` namespace, plus Billing and each enabled Helm `readCallers` entry (by namespace and pod labels, GET ENT-I1 only), reach `/api/v1/internal/`; no public internet exposure.
-- **Layer 2** — PostgreSQL RLS: `app.tenant_id` GUC, `ENABLE + FORCE ROW LEVEL SECURITY`. GUC bound **transaction-locally** (`SET LOCAL`) by `pgcommon.GUCSetFromContext` on every pool checkout. Never session-scoped (RLS-6).
+- **Layer 2** — PostgreSQL RLS: `app.tenant_id` GUC, `ENABLE + FORCE ROW LEVEL SECURITY`. GUC bound **transaction-locally** (`SET LOCAL`) by `postgres.TenantGUCProvider` (tenant from `port.WithTenantID`) on every pool checkout. Never session-scoped (RLS-6).
 - **Layer 3** — Audit-tagged audit log via platform-audit outbox mode.
 
 ### Input Validation
@@ -129,7 +129,7 @@ All reconciler jobs use the **system pool** (`SYSTEM_DATABASE_URL`, `BYPASSRLS`)
 
 **Two pools:**
 - **App pool** — `DATABASE_URL` via PgBouncer transaction pooling; RLS enforced; `BYPASSRLS = false`.
-- **System pool** — `SYSTEM_DATABASE_URL` direct Postgres; `BYPASSRLS = true`; used by reconciler sweeps.
+- **System pool** — `SYSTEM_DATABASE_URL` direct Postgres; `BYPASSRLS = true`; used by `cmd/reconciler` and `cmd/worker`.
 
 ## Configuration
 
@@ -139,7 +139,7 @@ See `.env-example` for the full list. Key env vars:
 |-----|---------|-------|
 | `DATABASE_URL` | — | App pool DSN (PgBouncer) |
 | `MIGRATION_DATABASE_URL` | — | Direct Postgres for migrations |
-| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for reconciler; required in non-dev |
+| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for the reconciler and the worker; required in non-dev |
 | `VALKEY_URL` | `localhost:6379` | Valkey advisory cache |
 | `IAM_CATALOG_BASE_URL` | — | IAM plan catalog endpoint |
 | `IAM_CATALOG_API_KEY` | — | API key for IAM catalog |

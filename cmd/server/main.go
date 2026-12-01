@@ -150,7 +150,9 @@ func main() {
 	dsn := pgadapter.DSNFromEnv()
 	migrationDSN := pgadapter.MigrationDSNFromEnv()
 	pgCfg.DSN = dsn
-	pgCfg.GUCProvider = pgcommon.GUCSetFromContext
+	// Binds the tenant recorded by port.WithTenantID (the HTTP path tenant, or
+	// the tenant a service method acts for) as app.tenant_id (RLS-1).
+	pgCfg.GUCProvider = pgadapter.TenantGUCProvider
 	pgCfg.Logger = pgadapter.NewLoggerAdapter(log)
 	pgCfg.Tracer = gincommon.NewSpanTracer(cfg.ServiceName)
 

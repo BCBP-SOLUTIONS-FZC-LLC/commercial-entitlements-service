@@ -87,12 +87,17 @@ func main() {
 		panic(fmt.Sprintf("init platform-pgcommon metrics: %v", err))
 	}
 
-	pgCfg, pgCfgWarnings := pgcommon.ConfigFromEnv()
-	for _, w := range pgCfgWarnings {
-		rawLog.Warn("postgres config warning", map[string]any{"key": w.Key, "reason": w.Reason})
+	// The BYPASSRLS system pool, as in the reconciler: this binary lists a plan's tenants and sweeps expired overrides and packs across tenants,
+	// which the app role (NOBYPASSRLS) would see as no rows (RLS-1).
+	// SYSTEM_DATABASE_URL; when unset it falls back to the app DSN.
+	// Outside dev, refuse to start without it, as the reconciler does: the
+	// fallback app DSN would list zero tenants, and every fan-out and expiry
+	// sweep would succeed while doing nothing.
+	if os.Getenv("SYSTEM_DATABASE_URL") == "" && appEnv != "dev" && appEnv != "local" && appEnv != "test" {
+		fmt.Fprintln(os.Stderr, "SYSTEM_DATABASE_URL required outside dev: the worker lists tenants and sweeps expiries across tenants")
+		os.Exit(1)
 	}
-	pgCfg.DSN = pgadapter.DSNFromEnv()
-	pgCfg.GUCProvider = pgcommon.GUCSetFromContext
+	pgCfg := pgadapter.SystemPoolConfig(pgadapter.SystemDSNFromEnv(), nil)
 	pgCfg.Logger = pgadapter.NewLoggerAdapter(rawLog)
 	pgCfg.Tracer = gincommon.NewSpanTracer(cfg.ServiceName)
 	pool, err := pgcommon.NewPool(context.Background(), pgCfg)

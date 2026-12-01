@@ -6,6 +6,14 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — Usage & Metering contract-test findings (EC-1 to EC-4)
+
+- **EC-1: RLS now admits the tenant's rows.** Nothing bound `app.tenant_id`, so every server transaction ran as the app role with no tenant: ENT-I1 answered `404` on a Valkey miss, ENT-I3 answered `500`, and consumer writes failed the policy. `port.WithTenantID` records the tenant; `postgres.TenantGUCProvider` (the server pool's `GUCProvider`) binds it when a transaction opens; `tenantIDGate` binds the path tenant; every service method that takes a tenant binds it (the consumers); `RunInTx` and the repositories bind an inbox transaction they join with `set_config('app.tenant_id', $1, true)`. A transaction already bound to one tenant refuses another. `cmd/worker`, which lists tenants across tenants, uses the BYPASSRLS system pool (`SYSTEM_DATABASE_URL`, required outside dev), as the reconciler does; `cmd/catalog-refresh` binds the tenant like the server. Compose now sets `IAM_ORG_BASE_URL`, which the server requires at startup. New `test/postgres/tenant_binding_test.go` runs the router and an inbox transaction with the production provider.
+- **ENT-T1 checks the caller's tenant** (LLD §5.4): `x-tenant-id` must equal `:id`, and `x-tenant-roles` must hold `tenant_owner` or `tenant_admin`; `403` otherwise. It was not enforced.
+- **EC-4: the ENT-I1 `state` set is the as-built one** (`active`, `trial`, `grace_period`, `suspended`, `offboarded`, `provisioning`; never `read_only`), now documented in LLD §4, §5.4, §7.2 and §8.5 and as the swagger enum.
+- **EC-2: Glue schema name `tenant_entitlements_changed`** in `init-floci.sh`, `make schema-register`/`schema-verify`/`schema-prune`, `schema-prune.yml` (which would have pruned the live schema as an orphan) and the runbook. A fresh local stack starts again.
+- **EC-3: `VALKEY_URL=redis:6379` dialled localhost.** A `redis://` URL is now parsed only when it has a host; compose uses `redis://redis:6379`.
+
 ### Added — Workflow admitted to ENT-I1 (W-3, W-4)
 
 - Workflow confirmed the identities (CD-29), so their `readCallers` entries are on: **Workflow Definition** (`workflow-app/workflow-definition-service`, reads `limits.workflow_template_limit`) and the **Workflow Execution API** (`workflow-app/workflow-execution-service-api`, pods `component: api`, reads `feature_flags`). GET ENT-I1 only, staging and prod. Workflow sets its Entitlements address per environment once we confirm the deployment there.

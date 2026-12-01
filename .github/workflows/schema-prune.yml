@@ -101,14 +101,16 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      # Stage produced schemas under their Glue (PascalCase) names so prune
-      # can correctly identify orphans vs. active schemas.
+      # Stage produced schemas under their Glue names (the event type,
+      # tenant_entitlements_changed, as GlueCodec resolves it and
+      # stage-produced-event-schemas.sh registers it) so prune can correctly
+      # identify orphans vs. active schemas.
       - name: Stage produced schemas under their Glue names
         run: |
           rm -rf .tmp/glue-schemas
           mkdir -p .tmp/glue-schemas
           cp internal/adapter/outbound/eventbus/schemas/tenant_entitlements_changed.json \
-             .tmp/glue-schemas/TenantEntitlementsChanged.json
+             .tmp/glue-schemas/tenant_entitlements_changed.json
 
       # Schedule always runs dry-run (generates a monthly candidate report).
       # workflow_dispatch respects the dry_run input; un-check to execute.
@@ -197,7 +199,7 @@ jobs:
           rm -rf .tmp/glue-schemas
           mkdir -p .tmp/glue-schemas
           cp internal/adapter/outbound/eventbus/schemas/tenant_entitlements_changed.json \
-             .tmp/glue-schemas/TenantEntitlementsChanged.json
+             .tmp/glue-schemas/tenant_entitlements_changed.json
 
       - name: Prune orphaned schemas
         env:

@@ -174,7 +174,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	// Tenant-scoped JWT routes (ENT-T1).
 	tenantRoutes := api.Group("/tenants/:id")
 	tenantRoutes.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
-	tenantRoutes.Use(tenantIDGate())
+	tenantRoutes.Use(tenantIDGate(), tenantAdminRequired())
 	{
 		tenantRoutes.GET("/entitlements", cfg.EntitlementHandler.GetEffectiveSetTenant) // ENT-T1
 	}

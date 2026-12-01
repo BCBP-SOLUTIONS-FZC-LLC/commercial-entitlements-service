@@ -20,20 +20,20 @@
    ```
 2. Identify which tenant's data was accessed and by which GUC-bound tenant.
 3. If confirmed cross-tenant data exposure: **page on-call immediately, consider pod restart** to clear any in-flight requests.
-4. Check recent deployments for GUC binding changes in `cmd/server/` or `pkg/requestctx/`.
+4. Check recent deployments for tenant-binding changes in `cmd/server/main.go` (GUCProvider), `internal/adapter/outbound/postgres/tenant_guc.go`, `internal/core/port/context.go` (`WithTenantID`) and `internal/adapter/inbound/http/middleware.go` (`tenantIDGate`).
 
 ## Root Causes
 
-- Missing `pgcommon.GUCSetFromContext` on a repository path that bypasses the standard `RunInTx` wrapper.
+- A request or service path that never records its tenant with `port.WithTenantID`, so `postgres.TenantGUCProvider` binds nothing.
 - A `sysPool` (BYPASSRLS) query path where a tenant-scoped query was incorrectly routed.
-- A new repository function that calls `WithConn` without first setting the GUC via `pgcommon.WithGUCSet`.
+- A new repository function that runs a query outside `withPool` or `RunInTx`, so a joined inbox transaction is never bound.
 
 ## Resolution
 
 - **Short-term:** Restart affected pods to clear any cached connections.
-- **Long-term:** Trace the query path in `internal/adapter/outbound/postgres/` and confirm `pgcommon.GUCSetFromContext` is wired for every tenant-scoped repository function.
+- **Long-term:** Trace the query path in `internal/adapter/outbound/postgres/` and confirm the path binds its tenant with `port.WithTenantID` (`tenantIDGate`, or the service method) before any repository call.
 - Add a test that calls the offending function and asserts the GUC is set.
-- CI enforces `RLS-6` via `Reject non-LOCAL SET app.tenant_id` check in `.github/scripts/check-database-access.sh`.
+- CI enforces `RLS-6` via `Reject non-LOCAL SET app.tenant_id` step in `.github/workflows/validate-quality.yml`.
 
 ## Invariants
 

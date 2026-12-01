@@ -153,7 +153,7 @@ help:
 	@echo "  make schema-pull         - pull the schema-gov Docker image"
 	@echo "  make schema-validate     - validate AsyncAPI + event schemas (no AWS needed)"
 	@echo "  make schema-diff         - diff two schemas: CURRENT=<path> PROPOSED=<path>"
-	@echo "  make schema-register     - register TenantEntitlementsChanged to commercial-entitlements-events (requires AWS)"
+	@echo "  make schema-register     - register tenant_entitlements_changed to commercial-entitlements-events (requires AWS)"
 	@echo "  make schema-verify       - pre-deploy check: schema registered + AVAILABLE in Glue (requires AWS)"
 	@echo "  make schema-prune        - dry-run: list orphaned Glue schemas"
 
@@ -459,8 +459,9 @@ schema-diff:
 	  --proposed    "$(PROPOSED)" \
 	  --schema-name "$(or $(SCHEMA_NAME),$(notdir $(basename $(PROPOSED))))"
 
-# schema-register: register TenantEntitlementsChanged to the single
-# commercial-entitlements-events Glue registry.
+# schema-register: register the TenantEntitlementsChanged schema, under its
+# event type tenant_entitlements_changed (the name GlueCodec resolves), to the
+# single commercial-entitlements-events Glue registry.
 # Note: `make docker-up` already registers via scripts/init-floci.sh for local dev.
 .PHONY: schema-register
 schema-register:
@@ -471,7 +472,7 @@ schema-register:
 	@rm -rf .tmp/glue-entitlements
 	@mkdir -p .tmp/glue-entitlements
 	@cp internal/adapter/outbound/eventbus/schemas/tenant_entitlements_changed.json \
-	    .tmp/glue-entitlements/TenantEntitlementsChanged.json
+	    .tmp/glue-entitlements/tenant_entitlements_changed.json
 	docker run --rm --platform "$(SCHEMA_GOV_PLATFORM)" \
 	  -v "$(CURDIR)":/workspace \
 	  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
@@ -482,7 +483,7 @@ schema-register:
 	  --schema-dir .tmp/glue-entitlements
 	@rm -rf .tmp/glue-entitlements
 
-# schema-verify: fail unless TenantEntitlementsChanged has an AVAILABLE version
+# schema-verify: fail unless tenant_entitlements_changed has an AVAILABLE version
 # in Glue whose definition matches this checkout's schemas file. Surfaces
 # "pod would CrashLoop on NewGlueCodec" pre-deploy.
 .PHONY: schema-verify
@@ -492,7 +493,7 @@ schema-verify:
 	  exit 1; \
 	}
 	@file=internal/adapter/outbound/eventbus/schemas/tenant_entitlements_changed.json; \
-	name=TenantEntitlementsChanged; \
+	name=tenant_entitlements_changed; \
 	def=$$(python3 -c 'import json,sys; sys.stdout.write(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' "$$file"); \
 	status=$$(aws glue get-schema-by-definition \
 	    --schema-id "RegistryName=$(GLUE_REGISTRY_ENTITLEMENTS_NAME),SchemaName=$$name" \
@@ -503,7 +504,7 @@ schema-verify:
 	  echo "      run 'make schema-register' (or wait for schema-registry.yml) to register it"; \
 	  exit 1; \
 	fi; \
-	echo "OK: TenantEntitlementsChanged is registered and AVAILABLE in $(GLUE_REGISTRY_ENTITLEMENTS_NAME)"
+	echo "OK: tenant_entitlements_changed is registered and AVAILABLE in $(GLUE_REGISTRY_ENTITLEMENTS_NAME)"
 
 # schema-prune: dry-run scan for orphaned Glue schemas. Pass EXECUTE=true to delete.
 .PHONY: schema-prune
@@ -512,7 +513,7 @@ schema-prune:
 	@rm -rf .tmp/prune-entitlements
 	@mkdir -p .tmp/prune-entitlements
 	@cp internal/adapter/outbound/eventbus/schemas/tenant_entitlements_changed.json \
-	    .tmp/prune-entitlements/TenantEntitlementsChanged.json
+	    .tmp/prune-entitlements/tenant_entitlements_changed.json
 	docker run --rm --platform "$(SCHEMA_GOV_PLATFORM)" \
 	  -v "$(CURDIR)":/workspace \
 	  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \

@@ -1,12 +1,12 @@
 sequenceDiagram
     autonumber
-    participant MW as BindPathTenant<br/>middleware
-    participant CTX as request context<br/>(pkg/requestctx)
+    participant MW as tenantIDGate (HTTP)<br/>or service method (consumers)
+    participant CTX as context<br/>(port.WithTenantID)
     participant REPO as Repository
-    participant PGCOMMON as pgcommon.RunInTx<br/>(GUCProvider)
+    participant PGCOMMON as pgcommon.RunInTx<br/>(GUCProvider = TenantGUCProvider)
     participant DB as PostgreSQL
 
-    MW->>CTX: store tenantID in context
+    MW->>CTX: port.WithTenantID(ctx, tenantID)
     REPO->>PGCOMMON: RunInTx(ctx, fn)
     PGCOMMON->>DB: BEGIN
     PGCOMMON->>DB: SET LOCAL app.tenant_id = '{tenantID}'
@@ -18,4 +18,5 @@ sequenceDiagram
     PGCOMMON->>DB: COMMIT
     Note over DB: GUC cleared — pooled connection is safe<br/>to return to PgBouncer pool.
 
+    Note over REPO,DB: Inbox tx opened before the tenant was known:<br/>RunInTx / withPool run set_config('app.tenant_id', $1, true) when they join it.
     Note over MW,DB: RLS-1: RLS enabled + forced on every tenant-scoped table.<br/>Cross-tenant reads return 0 rows (not an error) — CONC-1<br/>optimistic lock detects the resulting 0-row update.

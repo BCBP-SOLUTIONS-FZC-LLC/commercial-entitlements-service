@@ -32,8 +32,6 @@ graph LR
         auditrecorder_out["auditrecorder"]
     end
 
-    pkg_ctx["pkg/requestctx"]
-
     %% Composition roots wire everything
     server_cmd --> http_in
     server_cmd --> sqspipeline_in
@@ -61,7 +59,6 @@ graph LR
     %% Inbound → core
     http_in --> service_core
     http_in --> domain_core
-    http_in --> pkg_ctx
     consumer_in --> service_core
     consumer_in --> domain_core
     sqspipeline_in --> consumer_in
@@ -70,7 +67,6 @@ graph LR
     service_core --> domain_core
     service_core --> port_core
     port_core --> domain_core
-    port_core --> pkg_ctx
 
     %% Outbound → core (implements port interfaces)
     postgres_out --> domain_core

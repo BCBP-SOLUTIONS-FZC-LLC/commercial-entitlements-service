@@ -4,7 +4,32 @@ import (
 	"context"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
+	"github.com/google/uuid"
 )
+
+// ── Tenant context (RLS-1) ────────────────────────────────────────────────────
+
+// tenantKey is the unexported context key for the tenant a call acts for.
+type tenantKey struct{}
+
+// WithTenantID records the tenant a call acts for. The postgres adapter binds
+// it as app.tenant_id on every transaction the call opens or joins, so the
+// tenant_isolation policies admit that tenant's rows (RLS-1). The HTTP
+// tenantIDGate binds the path tenant; every service method that takes a
+// tenant binds it too, which covers the SQS consumers and the worker.
+// uuid.Nil is ignored.
+func WithTenantID(ctx context.Context, tenantID uuid.UUID) context.Context {
+	if tenantID == uuid.Nil {
+		return ctx
+	}
+	return context.WithValue(ctx, tenantKey{}, tenantID)
+}
+
+// TenantIDFromContext returns the tenant recorded by WithTenantID, if any.
+func TenantIDFromContext(ctx context.Context) (uuid.UUID, bool) {
+	id, ok := ctx.Value(tenantKey{}).(uuid.UUID)
+	return id, ok && id != uuid.Nil
+}
 
 // ── Transaction context ───────────────────────────────────────────────────────
 

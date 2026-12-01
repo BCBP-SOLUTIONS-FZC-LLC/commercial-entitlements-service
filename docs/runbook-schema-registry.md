@@ -14,7 +14,7 @@ On the consume side: `events.GlueDecodeCodec` strips the 18-byte header without 
 
 | Registry | Env var | Schema | Glue name |
 |---|---|---|---|
-| `commercial-entitlements-events` | `GLUE_REGISTRY_ENTITLEMENTS_NAME` | `tenant_entitlements_changed.json` | `TenantEntitlementsChanged` |
+| `commercial-entitlements-events` | `GLUE_REGISTRY_ENTITLEMENTS_NAME` | `tenant_entitlements_changed.json` | `tenant_entitlements_changed` (the event type, which `GlueCodec` resolves) |
 
 ## Schema version lifecycle
 
@@ -33,7 +33,7 @@ Schema changes must be **backward-compatible** with all running pods before the 
 ```bash
 # Verify the schema version status in Glue:
 aws glue get-schema-by-definition \
-  --schema-id "RegistryName=commercial-entitlements-events,SchemaName=TenantEntitlementsChanged" \
+  --schema-id "RegistryName=commercial-entitlements-events,SchemaName=tenant_entitlements_changed" \
   --schema-definition "$(cat internal/adapter/outbound/eventbus/schemas/tenant_entitlements_changed.json)" \
   --region ap-south-1
 

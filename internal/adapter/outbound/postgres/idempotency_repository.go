@@ -62,7 +62,9 @@ func (r *IdempotencyRepository) ProcessOnce(ctx context.Context, eventID, eventT
 		// TxRunner.RunInTx detects the tx and joins this transaction instead
 		// of opening a new one, keeping the dedup claim and the business write
 		// (snapshot upsert + outbox.Enqueue) in one atomic transaction.
-		txCtx := port.WithTx(ctx, tx)
+		// The tenant is decoded inside fn; RunInTx and the repositories bind
+		// it on this tx when they join (bindTenant), once, and refuse a second.
+		txCtx := withTxBinding(port.WithTx(ctx, tx))
 		if r.publisher != nil {
 			txCtx = port.WithEventPublisher(txCtx, r.publisher)
 		}

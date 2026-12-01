@@ -90,7 +90,7 @@ Common starting points:
 **Meaning.** > 90% of pool connections checked out on the busiest replica.
 
 **Triage.**
-1. `pool="default"` → API pool. `pool="system"` → BYPASSRLS pool (reconcilers + migration).
+1. `pool="default"` → API pool. `pool="system"` → BYPASSRLS pool (reconciler, worker).
 2. Check `platform_db_pool_empty_acquires_total` for exhaustion.
 3. Check `PG_MAX_CONNS` and RDS max_connections.
 4. Scale pods (HPA) or increase `PG_MAX_CONNS` (and RDS max_connections proportionally).

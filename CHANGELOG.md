@@ -14,6 +14,11 @@ This service has never been deployed to any environment — there is no released
 - **Only `entitlement_correction` recomputes** (S-3). AL-5 `billing.token_addon.shortfall_resolved` on every disposition behind `FEATURE_AUDIT_SHORTFALL_RESOLVED` (off until `iam-audit-log` v0.6.0 is deployed; Audit Log accepted the shape). ENT-O7 answers `403` without the operator's `sub`, the audit actor.
 - Metric label values: `shortfall_raised_total{status}` ∈ `auto_accepted`, `open`; `shortfall_resolve_total{disposition}` is the resolution or `under_review`. The business-health dashboard panel queried a label and metric that did not exist; fixed.
 
+### Changed — UM-I2 answers and ENT-I3 latency (Usage & Metering U-1 to U-5)
+
+- **ENT-I3 answers without waiting on IAM (U-3).** The advisory recompute after a drawdown runs in the background in the server (bounded at 30 s, detached from the request); inside a caller's transaction it stays inline. A drawdown leaves the ENT-D13 ceiling unchanged, so only `addon_balance` on ENT-I1 waits for it.
+- **`503 SETTLEMENT_DISABLED` (U-1)** and the month-boundary `503 INGEST_BEHIND` (U-2) are named in the client, the `CommercialEntitlementsAddonExpiryDeferred` alert text, the observability runbook and LLD §8.8/§20.7. Both already defer the expiry.
+
 ### Changed — event type name and conversion reset (Usage & Metering E-1, E-2)
 
 - **E-1:** the AsyncAPI message is named `tenant_entitlements_changed`, the type on the wire (envelope `type`, SNS `EventType`, Glue schema). It was named `TenantEntitlementsChanged`, which never appears on the wire, so filters and type mappings written from the contract missed every event. AsyncAPI 1.7.0 also documents the `EventType` attribute and the subscription filter. No wire change.

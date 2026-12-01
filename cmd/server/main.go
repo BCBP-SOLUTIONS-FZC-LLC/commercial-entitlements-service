@@ -332,6 +332,7 @@ func main() {
 		// disposition. Off until iam-audit-log v0.6.0 is deployed in the environment.
 		WithShortfallAudit(envBool("FEATURE_AUDIT_SHORTFALL_RESOLVED", false)).
 		WithShortfallConfig(loadShortfallConfig()).
+		WithAsyncDrawdownRecompute(true). // UM U-3: ENT-I3's 201 does not wait on IAM
 		WithAddonMetricsHooks(
 			func(key domain.LimitKey, hadShortfall bool) { metrics.IncDrawdown(key, hadShortfall) },
 			func(key domain.LimitKey, autoAccepted bool) { metrics.IncShortfallRaised(key, autoAccepted) },

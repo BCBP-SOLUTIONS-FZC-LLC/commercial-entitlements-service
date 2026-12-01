@@ -80,12 +80,21 @@ type AddonService struct {
 	// v0.6.0, which adds the type, is deployed in the environment.
 	auditDeferrals bool
 
+	// asyncDrawdownRecompute runs the advisory recompute after an ENT-I3
+	// drawdown in the background, so the 201 does not wait on IAM (UM U-3).
+	asyncDrawdownRecompute bool
+
 	// auditShortfalls writes billing.token_addon.shortfall_resolved for every
 	// disposition, auto-accepted or by an operator (QAS-5, ENT-D11)
 	// (FEATURE_AUDIT_SHORTFALL_RESOLVED). Off until iam-audit-log v0.6.0, which
 	// registers the type, is deployed in the environment.
 	auditShortfalls bool
 }
+
+// drawdownRecomputeTimeout bounds a background post-drawdown recompute: the
+// I-17 read and, on a plan-cache miss, the Catalog read (10 s each) and the
+// bulk fallback (2 s).
+const drawdownRecomputeTimeout = 30 * time.Second
 
 // Ensure AddonService implements port.AddonService at compile time.
 var _ port.AddonService = (*AddonService)(nil)
@@ -136,6 +145,17 @@ func (s *AddonService) WithSettler(st port.AddonSettler) *AddonService {
 // entry on a pack's first deferral (ENT-D8, Audit Log D-32).
 func (s *AddonService) WithDeferralAudit(on bool) *AddonService {
 	s.auditDeferrals = on
+	return s
+}
+
+// WithAsyncDrawdownRecompute makes RecordDrawdown answer as soon as the
+// drawdown commits and run its advisory recompute in the background (UM U-3).
+// The recompute changes only the advisory addon_balance and the snapshot
+// version: the drawdown moves tokens from the pack balance to the covered sum,
+// so the ENT-D13 ceiling V + Sc is unchanged. A lost recompute (shutdown,
+// IAM down) is logged; the next recompute for the tenant catches up.
+func (s *AddonService) WithAsyncDrawdownRecompute(on bool) *AddonService {
+	s.asyncDrawdownRecompute = on
 	return s
 }
 
@@ -461,12 +481,32 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 		s.onShortfall(req.LimitKey, sfRecord.AutoAccepted)
 	}
 
-	// Recompute (advisory).
-	if _, err := s.effectSvc.Recompute(ctx, req.TenantID, domain.CauseAddonChange); err != nil {
-		s.logger().Warn("record drawdown: recompute failed",
-			map[string]interface{}{"tenant_id": req.TenantID, "error": err.Error()})
-	}
+	s.recomputeAfterDrawdown(ctx, req.TenantID)
 	return drawdown, nil
+}
+
+// recomputeAfterDrawdown runs the advisory recompute after a drawdown: in the
+// background when asyncDrawdownRecompute is on and the caller holds no
+// transaction (the drawdown committed its own), otherwise inline. A failure
+// is logged, never returned: the drawdown is recorded either way.
+func (s *AddonService) recomputeAfterDrawdown(ctx context.Context, tenantID uuid.UUID) {
+	run := func(ctx context.Context) {
+		if _, err := s.effectSvc.Recompute(ctx, tenantID, domain.CauseAddonChange); err != nil {
+			s.logger().Warn("record drawdown: recompute failed",
+				map[string]interface{}{"tenant_id": tenantID, "error": err.Error()})
+		}
+	}
+	if _, inTx := port.TxFromContext(ctx); !s.asyncDrawdownRecompute || inTx {
+		run(ctx)
+		return
+	}
+	// Detached from the request: it must outlive the 201. Keeps the tenant
+	// binding (RLS-1) and trace values.
+	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), drawdownRecomputeTimeout)
+	go func() {
+		defer cancel()
+		run(bg)
+	}()
 }
 
 // buildShortfall applies ENT-D11/D12 using the configurable thresholds from

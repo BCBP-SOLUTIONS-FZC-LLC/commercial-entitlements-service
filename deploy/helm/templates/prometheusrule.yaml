@@ -265,6 +265,9 @@ spec:
               {{ .Values.addonExpiryDeferAlert.maxPacks }} packs. Check the addon-expiry
               job logs ("addon expiry deferred") for the UM-I2 error, then Usage &
               Metering (INGEST_BEHIND, ENTITLEMENTS_UNAVAILABLE, CALLER_NOT_ADMITTED).
+              SETTLEMENT_DISABLED: Usage & Metering's FEATURE_ADDON_DRAWDOWN is off;
+              turn FEATURE_ADDON_EXPIRY_SETTLEMENT off here, or ask Commercial to
+              turn theirs on (theirs goes on first).
 
         - alert: CommercialEntitlementsReconcilerJobFailed
           expr: |

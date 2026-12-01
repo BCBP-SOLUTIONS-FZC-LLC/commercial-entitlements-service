@@ -108,7 +108,7 @@ func (h *AddonHandler) Remove(c *gin.Context) {
 		return
 	}
 
-	// Reason is validated by AddonService.RemoveAddon (ErrReasonRequired → 400 reason_required).
+	// Reason is validated by AddonService.RemoveAddon (ErrReasonRequired → 400, errorCode BAD_REQUEST).
 	var body struct {
 		Reason string `json:"reason"`
 	}

@@ -1073,7 +1073,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "reason": {
-                    "description": "Why the add-on pack is granted. Required; an empty reason returns 400\nreason_required. Recorded in the audit log.",
+                    "description": "Why the add-on pack is granted. Required; an empty reason returns 400\n(errorCode BAD_REQUEST). Recorded in the audit log.",
                     "type": "string"
                 },
                 "total_tokens": {
@@ -1415,11 +1415,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "reason": {
-                    "description": "Why the override is set. Required; an empty reason returns 400 reason_required.\nStored in the override history and the audit log.",
+                    "description": "Why the override is set. Required; an empty reason returns 400 (errorCode BAD_REQUEST).\nStored in the override history and the audit log.",
                     "type": "string"
                 },
                 "record_version": {
-                    "description": "Required. The override version the caller last read: 0 to create a new\noverride, otherwise its current record_version. A version that does not\nmatch the stored one returns 409 optimistic_lock_conflict.",
+                    "description": "Required. The override version the caller last read: 0 to create a new\noverride, otherwise its current record_version. A version that does not\nmatch the stored one returns 409 (errorCode CONFLICT).",
                     "type": "integer"
                 },
                 "value": {

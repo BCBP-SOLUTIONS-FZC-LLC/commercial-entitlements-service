@@ -29,8 +29,8 @@
 //	cause       : domain.EffectiveSetCause string values
 //	outcome     : "computed" | "noop" | "error"
 //	limit_key   : bounded set of domain.LimitKey values
-//	disposition : domain.ShortfallDisposition string values
-//	status      : domain.ShortfallStatus string values (auto_accepted | pending_approval)
+//	disposition : domain.ShortfallResolution string values, or "under_review"
+//	status      : shortfall outcome at ENT-I3: "auto_accepted" | "open"
 //	shortfall   : "yes" | "no"
 //	kind        : "effective_set" | "plan"
 //	consumer        : stable SQS consumer queue-name string
@@ -229,12 +229,13 @@ func register() {
 	ShortfallRaisedTotal = must(gincommon.NewCounterVec(nil,
 		"commercial_entitlements_shortfall_raised_total",
 		"Quota shortfalls raised, by limit_key and status "+
-			"(auto_accepted|pending_approval).",
+			"(auto_accepted|open).",
 		"limit_key", "status"))
 
 	ShortfallResolveTotal = must(gincommon.NewCounterVec(nil,
 		"commercial_entitlements_shortfall_resolve_total",
-		"Shortfalls resolved by operators, by disposition (approve|reject).",
+		"Shortfall changes by operators (ENT-O7), by disposition: the resolution "+
+			"(accepted_loss|entitlement_correction|metering_correction|billing_escalation) or under_review.",
 		"disposition"))
 
 	CacheHitTotal = must(gincommon.NewCounterVec(nil,

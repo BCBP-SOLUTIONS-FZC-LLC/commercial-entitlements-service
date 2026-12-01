@@ -4,6 +4,7 @@ package unit_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -610,9 +611,26 @@ func (r *fakeShortfallRepo) Update(_ context.Context, s *domain.QuotaAddonShortf
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// CONC-1, as the repository: the row must still have the version read.
+	if stored, ok := r.shortfalls[s.ID]; ok && stored.RecordVersion != s.RecordVersion {
+		return domain.ErrOptimisticLockConflict
+	}
+	s.RecordVersion++
 	cp := *s
 	r.shortfalls[s.ID] = &cp
 	return nil
+}
+
+func (r *fakeShortfallRepo) ListAllTenants(_ context.Context, f port.ShortfallListFilter) ([]domain.QuotaAddonShortfall, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []domain.QuotaAddonShortfall
+	for _, s := range r.shortfalls {
+		if len(f.Statuses) == 0 || slices.Contains(f.Statuses, s.Status) {
+			out = append(out, *s)
+		}
+	}
+	return out, nil
 }
 
 func (r *fakeShortfallRepo) GetByDrawdownID(_ context.Context, drawdownID uuid.UUID) (*domain.QuotaAddonShortfall, error) {

@@ -29,13 +29,17 @@ CREATE TYPE override_action AS ENUM (
     'set', 'removed', 'expired'
 );
 
-CREATE TYPE shortfall_status AS ENUM (
-    'pending', 'auto_accepted', 'pending_approval', 'approved', 'rejected', 'expired'
+-- 000011 (ENT-D11) replaced 000001's approve/reject model:
+CREATE TYPE shortfall_status AS ENUM ('open', 'under_review', 'resolved');
+CREATE TYPE shortfall_resolution AS ENUM (
+    'accepted_loss', 'entitlement_correction', 'metering_correction', 'billing_escalation'
 );
-
-CREATE TYPE shortfall_disposition AS ENUM (
-    'approve', 'reject'
-);
+CREATE TYPE shortfall_disposition_owner AS ENUM ('commercial', 'entitlements', 'usage_metering');
+-- quota_addon_shortfalls gains resolution, disposition_owner, auto_accepted,
+-- escalated, record_version; disposition_note → reason. CHECKs: resolved ⇔
+-- resolution + owner + resolved_at; linked resolutions need disposition_ref.
+-- list_shortfalls_all_tenants(...) SECURITY DEFINER: the app role's only
+-- cross-tenant read (ENT-O6).
 
 CREATE TYPE trial_profile AS ENUM (
     'trial_specific', 'reduced_plan', 'full_plan', 'custom'
@@ -53,7 +57,7 @@ CREATE TYPE trial_profile AS ENUM (
 | `quota_addon_refunds` | Append-only ledger of applied Billing add-on refunds (F-3). `billing_ref UUID PK` (Billing `refund_id`), `tenant_id`, `addon_id` FK, `purchase_ref UUID`, `tokens_removed BIGINT >= 0` (0 when nothing was unused), `applied_at`. RLS forced; app role SELECT, INSERT. Claimed with `ON CONFLICT DO NOTHING` in the refund's transaction → refunds idempotent on `refund_id` beyond the `processed_events` TTL. |
 | `quota_addon_drawdown_requests` | One row per ENT-I3 request (000010). `id`, `tenant_id`, `limit_key`, `period_start TIMESTAMPTZ`, `request_id UUID` (idempotency key), `tokens_requested > 0`, `tokens_covered`, `shortfall_tokens` (CHECK covered + shortfall = requested), `recorded_at`. Unique on `(tenant_id, request_id)` (ENT-INV-3, QAD-1); several per tenant and period (UM-OQ-2). App role: SELECT, INSERT only. Shortfalls reference it (`drawdown_id`). |
 | `quota_addon_drawdowns` | Per-pack ledger: one row per pack a request drew from. `id`, `addon_id` (FK `quota_addons`, RESTRICT), `drawdown_request_id` (FK, 000010), `tenant_id`, `limit_key`, `tokens_consumed > 0`, `period_start TIMESTAMPTZ`, `request_id` (copied, not unique), `recorded_at`. A shortfall-only request has none. |
-| `addon_shortfalls` | Shortfall lifecycle. `id`, `tenant_id`, `limit_key`, `requested BIGINT`, `available BIGINT`, `deficit BIGINT`. `status shortfall_status`. `auto_threshold TEXT`, `disposition shortfall_disposition`. `created_at`, `updated_at`. `record_version`. |
+| `quota_addon_shortfalls` | Shortfall lifecycle (ENT-D9/D11). `id`, `tenant_id`, `drawdown_id`, `limit_key`, `requested`, `available`, `shortfall` (BIGINT). `status` (`open`/`under_review`/`resolved`), `resolution`, `disposition_owner`, `disposition_by`, `disposition_ref`, `reason`, `auto_accepted`, `escalated`, `record_version` (ENT-O7 If-Match), `created_at`, `updated_at`, `resolved_at`. |
 | `tenant_trial_assignments` | PK `tenant_id`. One trial assignment per tenant at a time. `plan_code TEXT`, `profile trial_profile`, `starts_at`, `ends_at`, `set_by`. `record_version`. Upserted on conflict. |
 | `trial_entitlement_overrides` | Trial-scoped per-key limit overrides. PK `(tenant_id, limit_key)`. `value BIGINT`, `set_by TEXT`. Only applied when `state = trial` (ENT-INV-5). |
 | `plan_catalog_cache` | Local cache of plan definitions fetched from IAM catalog. PK `plan_code TEXT`. `display_name`, `definition JSONB`, `record_version`, `cached_at`. Invalidated by `PlanCatalogChanged` events and `catalog-refresh` job. |
@@ -63,7 +67,7 @@ CREATE TYPE trial_profile AS ENUM (
 
 ## Row-Level Security
 
-Every tenant-scoped table (`entitlement_snapshots`, `entitlement_overrides`, `quota_addons`, `quota_addon_drawdown_requests`, `quota_addon_drawdowns`, `quota_addon_refunds`, `addon_shortfalls`, `tenant_trial_assignments`, `trial_entitlement_overrides`) has:
+Every tenant-scoped table (`entitlement_snapshots`, `entitlement_overrides`, `quota_addons`, `quota_addon_drawdown_requests`, `quota_addon_drawdowns`, `quota_addon_refunds`, `quota_addon_shortfalls`, `tenant_trial_assignments`, `trial_entitlement_overrides`) has:
 
 ```sql
 ENABLE ROW LEVEL SECURITY;
@@ -136,6 +140,6 @@ Uses `MIGRATION_DATABASE_URL` (direct Postgres, **bypasses PgBouncer** — CONFI
 
 ## Concurrency Invariants (CONC-1..3)
 
-- **CONC-1** — All 7 `record_version`-carrying tables use optimistic locking: `entitlement_overrides`, `quota_addons`, `addon_shortfalls`, `entitlement_snapshots`, `tenant_trial_assignments`, `trial_entitlement_overrides`, `plan_catalog_cache`. `processed_events` and `quota_addon_drawdowns` excluded.
+- **CONC-1** — All 7 `record_version`-carrying tables use optimistic locking: `entitlement_overrides`, `quota_addons`, `quota_addon_shortfalls`, `entitlement_snapshots`, `tenant_trial_assignments`, `trial_entitlement_overrides`, `plan_catalog_cache`. `processed_events` and `quota_addon_drawdowns` excluded.
 - **CONC-2** — `UPDATE ... WHERE id=$1 AND record_version=$2`: `RowsAffected() == 0` → `domain.ErrOptimisticLockConflict`.
 - **CONC-3** — 409 response includes current `record_version` for client retry.

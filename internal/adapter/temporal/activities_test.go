@@ -123,6 +123,9 @@ func (s *stubAddonSvc) ResolveShortfall(_ context.Context, _ port.ResolveShortfa
 func (s *stubAddonSvc) ListShortfalls(_ context.Context, _ uuid.UUID, _ []domain.ShortfallStatus) ([]domain.QuotaAddonShortfall, error) {
 	return nil, nil
 }
+func (s *stubAddonSvc) ListShortfallsAllTenants(_ context.Context, _ port.ShortfallListFilter) ([]domain.QuotaAddonShortfall, error) {
+	return nil, nil
+}
 func (s *stubAddonSvc) GetShortfall(_ context.Context, _ uuid.UUID) (*domain.QuotaAddonShortfall, error) {
 	return nil, nil
 }

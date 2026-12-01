@@ -109,8 +109,12 @@ type fakeAddonSvc struct {
 	recordErr     error
 	shortfallsRes []domain.QuotaAddonShortfall
 	shortfallsErr error
-	resolveRes    *domain.QuotaAddonShortfall
-	resolveErr    error
+	// lastShortfallFilter is the filter ListShortfallsAllTenants was called with.
+	lastShortfallFilter *port.ShortfallListFilter
+	// lastResolve is the request ResolveShortfall was called with.
+	lastResolve *port.ResolveShortfallRequest
+	resolveRes  *domain.QuotaAddonShortfall
+	resolveErr  error
 }
 
 func (f *fakeAddonSvc) ListAddons(_ context.Context, _ uuid.UUID) ([]domain.QuotaAddon, error) {
@@ -131,7 +135,12 @@ func (f *fakeAddonSvc) RecordDrawdown(_ context.Context, _ port.RecordDrawdownRe
 func (f *fakeAddonSvc) ListShortfalls(_ context.Context, _ uuid.UUID, _ []domain.ShortfallStatus) ([]domain.QuotaAddonShortfall, error) {
 	return f.shortfallsRes, f.shortfallsErr
 }
-func (f *fakeAddonSvc) ResolveShortfall(_ context.Context, _ port.ResolveShortfallRequest) (*domain.QuotaAddonShortfall, error) {
+func (f *fakeAddonSvc) ListShortfallsAllTenants(_ context.Context, fl port.ShortfallListFilter) ([]domain.QuotaAddonShortfall, error) {
+	f.lastShortfallFilter = &fl
+	return f.shortfallsRes, f.shortfallsErr
+}
+func (f *fakeAddonSvc) ResolveShortfall(_ context.Context, req port.ResolveShortfallRequest) (*domain.QuotaAddonShortfall, error) {
+	f.lastResolve = &req
 	return f.resolveRes, f.resolveErr
 }
 func (f *fakeAddonSvc) GetShortfall(_ context.Context, _ uuid.UUID) (*domain.QuotaAddonShortfall, error) {

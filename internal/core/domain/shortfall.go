@@ -6,47 +6,75 @@ import (
 	"github.com/google/uuid"
 )
 
-// ShortfallStatus tracks the resolution lifecycle of a shortfall.
+// ShortfallStatus tracks the resolution lifecycle of a shortfall (ENT-D9,
+// QAS-3): open → under_review → resolved, or open → resolved. A resolved
+// shortfall is never reopened.
 type ShortfallStatus string
 
 const (
-	ShortfallStatusPending         ShortfallStatus = "pending"
-	ShortfallStatusAutoAccepted    ShortfallStatus = "auto_accepted"
-	ShortfallStatusPendingApproval ShortfallStatus = "pending_approval"
-	ShortfallStatusApproved        ShortfallStatus = "approved"
-	ShortfallStatusRejected        ShortfallStatus = "rejected"
-	ShortfallStatusExpired         ShortfallStatus = "expired"
+	ShortfallStatusOpen        ShortfallStatus = "open"
+	ShortfallStatusUnderReview ShortfallStatus = "under_review"
+	ShortfallStatusResolved    ShortfallStatus = "resolved"
 )
 
-// ShortfallDisposition is the resolution outcome chosen by an operator.
-type ShortfallDisposition string
+// ValidShortfallStatuses is the vocabulary of the ENT-O6 status filter.
+var ValidShortfallStatuses = map[ShortfallStatus]struct{}{
+	ShortfallStatusOpen:        {},
+	ShortfallStatusUnderReview: {},
+	ShortfallStatusResolved:    {},
+}
+
+// ShortfallResolution is the formal disposition of a resolved shortfall
+// (ENT-D11).
+type ShortfallResolution string
 
 const (
-	DispositionApprove ShortfallDisposition = "approve"
-	DispositionReject  ShortfallDisposition = "reject"
+	// ResolutionAcceptedLoss: Commercial accepts the uncovered tokens as a
+	// loss. Also the auto-acceptance within tolerance (QAS-5).
+	ResolutionAcceptedLoss ShortfallResolution = "accepted_loss"
+	// ResolutionEntitlementCorrection: Entitlements corrected the balance
+	// with ENT-O5; disposition_ref is that correction.
+	ResolutionEntitlementCorrection ShortfallResolution = "entitlement_correction"
+	// ResolutionMeteringCorrection: Usage & Metering corrected the period
+	// with UM-O4; disposition_ref is its correction_id.
+	ResolutionMeteringCorrection ShortfallResolution = "metering_correction"
+	// ResolutionBillingEscalation: Commercial escalated to Billing;
+	// disposition_ref is the Billing case or adjustment.
+	ResolutionBillingEscalation ShortfallResolution = "billing_escalation"
 )
 
-// ValidShortfallStatuses is the approved vocabulary for the status query
-// parameter on ENT-O6 (ListShortfalls). Handlers validate against this map
-// before casting to ShortfallStatus so callers receive 400 for unknown values.
-var ValidShortfallStatuses = map[ShortfallStatus]struct{}{
-	ShortfallStatusPending:         {},
-	ShortfallStatusAutoAccepted:    {},
-	ShortfallStatusPendingApproval: {},
-	ShortfallStatusApproved:        {},
-	ShortfallStatusRejected:        {},
-	ShortfallStatusExpired:         {},
+// ShortfallDispositionOwner is who owns a resolution (ENT-D11, QAS-6).
+type ShortfallDispositionOwner string
+
+const (
+	OwnerCommercial    ShortfallDispositionOwner = "commercial"
+	OwnerEntitlements  ShortfallDispositionOwner = "entitlements"
+	OwnerUsageMetering ShortfallDispositionOwner = "usage_metering"
+)
+
+// resolutionOwners derives the owner from the resolution (QAS-6).
+var resolutionOwners = map[ShortfallResolution]ShortfallDispositionOwner{
+	ResolutionAcceptedLoss:          OwnerCommercial,
+	ResolutionEntitlementCorrection: OwnerEntitlements,
+	ResolutionMeteringCorrection:    OwnerUsageMetering,
+	ResolutionBillingEscalation:     OwnerCommercial,
 }
 
-// ValidShortfallDispositions is the approved vocabulary for the disposition
-// field on ENT-O7 (ResolveShortfall). Handlers validate against this map.
-var ValidShortfallDispositions = map[ShortfallDisposition]struct{}{
-	DispositionApprove: {},
-	DispositionReject:  {},
+// Owner returns the resolution's owner and whether the resolution is known.
+func (r ShortfallResolution) Owner() (ShortfallDispositionOwner, bool) {
+	o, ok := resolutionOwners[r]
+	return o, ok
 }
 
-// QuotaAddonShortfall is raised when a drawdown request arrives and the tenant
-// has insufficient addon quota balance (ENT-D11/D12).
+// RequiresRef reports whether the resolution must link the record it rests
+// on (QAS-6): every resolution but accepted_loss.
+func (r ShortfallResolution) RequiresRef() bool {
+	return r != ResolutionAcceptedLoss
+}
+
+// QuotaAddonShortfall is raised when an ENT-I3 drawdown asks for more add-on
+// tokens than the tenant's packs hold (ENT-D9). It always receives a formal
+// disposition (ENT-D11).
 type QuotaAddonShortfall struct {
 	ID               uuid.UUID
 	TenantID         uuid.UUID
@@ -56,23 +84,15 @@ type QuotaAddonShortfall struct {
 	Available        int64
 	Shortfall        int64
 	Status           ShortfallStatus
-	Disposition      *ShortfallDisposition
+	Resolution       *ShortfallResolution
+	DispositionOwner *ShortfallDispositionOwner
 	DispositionBy    *uuid.UUID
 	DispositionRef   *string
-	DispositionNote  *string
-	AutoAcceptPolicy *ShortfallAutoAcceptPolicy
+	Reason           *string
+	AutoAccepted     bool
+	Escalated        bool
+	RecordVersion    int64
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	ResolvedAt       *time.Time
-}
-
-// ShortfallAutoAcceptPolicy configures auto-escalation thresholds (ENT-D12).
-type ShortfallAutoAcceptPolicy struct {
-	// MaxShortfallPercent: if shortfall/requested <= this, auto-accept.
-	MaxShortfallPercent float64 `json:"max_shortfall_percent"`
-	// MaxAbsoluteShortfall: if shortfall <= this (tokens), auto-accept.
-	MaxAbsoluteShortfall int64 `json:"max_absolute_shortfall"`
-	// MaxPerTenantPerWindowDays: escalate after N shortfalls in rolling window.
-	MaxPerTenantPerWindowDays int `json:"max_per_tenant_per_window_days"`
-	WindowDays                int `json:"window_days"`
 }

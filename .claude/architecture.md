@@ -40,7 +40,7 @@ commercial-entitlements/
 │   │   │   ├── plan.go         # Plan, TrialProfileLimits, ModelTier
 │   │   │   ├── addon.go        # QuotaAddon, QuotaAddonDrawdown, QuotaAddonStatus
 │   │   │   ├── override.go     # Override, OverrideHistory
-│   │   │   ├── shortfall.go    # Shortfall, ShortfallStatus, ShortfallDisposition
+│   │   │   ├── shortfall.go    # Shortfall, ShortfallStatus, ShortfallResolution, owner (ENT-D11)
 │   │   │   ├── snapshot.go     # EntitlementSnapshot, EffectiveSetCause constants
 │   │   │   ├── trial.go        # TenantTrialAssignment, TrialEntitlementOverride, TrialProfile
 │   │   │   ├── event.go        # DomainEvent, EventType, TenantEntitlementsChangedPayload,

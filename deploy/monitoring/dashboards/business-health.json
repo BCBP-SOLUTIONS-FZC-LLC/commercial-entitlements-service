@@ -73,12 +73,12 @@
       "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
       "targets": [
         {
-          "expr": "sum by (disposition) (rate(commercial_entitlements_shortfall_raised_total{environment=\"$environment\"}[5m]))",
-          "legendFormat": "raised {{disposition}}"
+          "expr": "sum by (status) (rate(commercial_entitlements_shortfall_raised_total{environment=\"$environment\"}[5m]))",
+          "legendFormat": "raised {{status}}"
         },
         {
-          "expr": "rate(commercial_entitlements_shortfall_resolved_total{environment=\"$environment\"}[5m])",
-          "legendFormat": "resolved"
+          "expr": "sum by (disposition) (rate(commercial_entitlements_shortfall_resolve_total{environment=\"$environment\"}[5m]))",
+          "legendFormat": "operator {{disposition}}"
         }
       ]
     }

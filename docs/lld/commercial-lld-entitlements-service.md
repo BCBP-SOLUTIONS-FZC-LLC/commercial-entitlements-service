@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.43 |
+| Version | 1.45 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.45 | 2026-12-01 | **ENT-D11 shortfall dispositions built (Usage & Metering S-1 to S-5).** Numbered after 1.44 (UM-I2 U-1 to U-5, separate PR). The code had an approve/reject model on `POST …/entitlements/addons/shortfalls/:shortfallId/resolve`, no owner and no audit entry, so a metering correction could not be recorded as ENT-D11 and §5.4 specify, and the HLD §11.4 / gateway routes did not exist. (1) **S-1:** ENT-O7 is `PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id` with `If-Match`; the old route is removed. (2) **S-2:** migration **000011**: statuses `open` / `under_review` / `resolved`; `resolution` (`accepted_loss`, `entitlement_correction`, `metering_correction`, `billing_escalation`) with `disposition_owner` derived (`commercial`, `entitlements`, `usage_metering`), `disposition_ref` required for all but `accepted_loss` (also a DB constraint), `reason` required, `auto_accepted`, `escalated`, `record_version` (CONC-1); a resolved shortfall is never reopened. The auto-acceptance at ENT-I3 is `resolved` / `accepted_loss` by the commercial system. AL-5 `billing.token_addon.shortfall_resolved` on every disposition behind `FEATURE_AUDIT_SHORTFALL_RESOLVED` (off until `iam-audit-log` v0.6.0, which registers it at `security_3y` in its PR #37, is deployed; Audit Log accepted the shape on 1 Dec 2026). ENT-O7 refuses a request without the operator's `sub` (`403`), which is the audit actor. (3) **S-3:** only `entitlement_correction` recomputes. (4) **S-4:** the `disposition_ref` example is a UUID. (5) **S-5:** ENT-O6 `GET /api/v1/operator/quota-addon-shortfalls` lists across tenants (status, cursor, limit) through `list_shortfalls_all_tenants`, a `SECURITY DEFINER` function: the app role's only cross-tenant read, so the server still holds no BYPASSRLS pool; the per-tenant list stays. Metrics: `shortfall_raised_total{status}` is `auto_accepted`\|`open`; `shortfall_resolve_total{disposition}` is the resolution or `under_review`. §4 as-built note, §5.4 ENT-O6/ENT-O7, §12 |
 | 1.43 | 2026-12-01 | **Usage & Metering E-1 and E-2.** (1) **E-1 — the event type on the wire is `tenant_entitlements_changed`**, which is what the code emits and Glue registers. The AsyncAPI message was named `TenantEntitlementsChanged`, so a subscription filter or a type mapping written from it would miss every event (Audit Log's taxonomy maps the PascalCase name and stores the event as `entitlement.unknown`). AsyncAPI 1.7.0 names the message `tenant_entitlements_changed` and documents the SNS `EventType` attribute and the filter; §7.1 states it. No wire change. Audit Log maps the wire type from v0.6.0 (its branch `fix/entitlement-wire-event-type`, LLD 0.44) and accepts no other spelling. (2) **E-2 — `FEATURE_CONVERSION_RESET` on** (Helm `"true"`, code default `true`): Product decided P-6 Option B (reset at conversion) on 30 Nov 2026 and Usage & Metering ships with `true`; both must hold the same value, and `false` is the joint rollback. ENT-D13e updated; flag added to §12 |
 | 1.42 | 2026-12-01 | **Usage & Metering contract-test findings (EC-1 to EC-4).** (1) **EC-1 — the tenant is bound for RLS.** Nothing put a tenant into the context `GUCSetFromContext` reads, so every server transaction ran as `entitlements_app` with no `app.tenant_id`: RLS hid every row, ENT-I1 answered `404` on a Valkey miss, ENT-I3 answered `500`, and consumer writes failed the policy. Now `port.WithTenantID` records the tenant; `postgres.TenantGUCProvider` (the server pool's `GUCProvider`) binds it when a transaction opens; `tenantIDGate` binds the path tenant on every `/tenants/:id` route; every service method that takes a tenant binds it (the consumers); and `RunInTx` and the repositories bind a transaction they join that opened before the tenant was known (the inbox), with `set_config('app.tenant_id', $1, true)`. The worker, which lists tenants across tenants, runs on the BYPASSRLS system pool, as the reconciler does, and refuses to start without `SYSTEM_DATABASE_URL` outside dev. A joined transaction refuses to be bound to a second tenant. (2) **ENT-T1 checks the caller's tenant**, as §5.4 says: `x-tenant-id` must equal `:id` and `x-tenant-roles` must hold `tenant_owner` or `tenant_admin`, else `403`. It was not enforced. (3) **EC-4 — `state` values.** The as-built set is the contract: `active`, `trial`, `grace_period`, `suspended`, `offboarded`, `provisioning`; `read_only` is never emitted. §4 enum, §5.4, §7.2 and §8.5 corrected (`past_due` and `cancelled` → `grace_period`, full access, CD-42/CD-53). (4) **EC-2 — Glue schema name** is `tenant_entitlements_changed` (the event type, which `GlueCodec` resolves) in `init-floci.sh`, `make schema-register`/`schema-verify`/`schema-prune`, `schema-prune.yml` (which would have pruned the live schema as an orphan) and the runbook. (5) **EC-3 —** `VALKEY_URL=redis:6379` dialled localhost (read as a `redis:` URL with no host); a URL is now parsed only when it has a host, and compose uses `redis://redis:6379` |
 | 1.41 | 2026-11-30 | **Workflow admitted to ENT-I1.** Numbered after 1.40 (PR #26). Workflow confirmed the identities (reply of 2026-11-30, CD-29): Definition (`workflow-app/workflow-definition-service`, pod label `app.kubernetes.io/name: workflow-definition-service`) and the Execution API process (`workflow-app/workflow-execution-service-api`, `app.kubernetes.io/name: workflow-execution-service` + `app.kubernetes.io/component: api`); the Execution worker and connector worker don't call ENT-I1. Their `readCallers` entries are now on: GET ENT-I1 only, staging and prod (no mesh in dev). Workflow sets `ENTITLEMENTS_BASE_URL` per environment once we confirm the deployment. On ENT-I1 `404`, Definition keeps failing closed with `503` (CD-30); Execution falls back to its registry |
@@ -1028,9 +1029,11 @@ CREATE POLICY tenant_isolation ON quota_addon_shortfalls
   USING (tenant_id = current_setting('app.tenant_id')::uuid);
 ```
 
+> **As built (migrations 000001 + 000011, rev 1.45).** The ENT-D11 model above is built, with these column names and differences: `requested` / `available` / `shortfall` (for `tokens_requested` / `tokens_covered` / `shortfall_tokens`), plus `limit_key`; `reason` (for `resolution_reason`; required on every ENT-O7 change); `disposition_by` (for `resolved_by`; the commercial-system id `…00c1` when auto-accepted). Not built: `period_start` and `uq_shortfall_period` (a period can raise several shortfalls, one per ENT-I3 request, UM-OQ-2), `escalation_reason` (logged, not stored), `chk_shortfall_sum`, `chk_auto_accept`, `chk_escalation`. Built constraints: `shortfall_resolved_complete` (`resolved` ⇔ resolution, owner and `resolved_at` set) and `shortfall_linked_resolution_ref` (every resolution but `accepted_loss` has a non-empty `disposition_ref`). Index `idx_shortfalls_status_created (status, created_at DESC, id DESC)` serves ENT-O6. **Cross-tenant read:** `list_shortfalls_all_tenants(statuses, before_at, before_id, limit)` is a `SECURITY DEFINER` function owned by the migration role (BYPASSRLS), `search_path` pinned, `EXECUTE` granted only to the app role; it reads only this table and returns at most 200 rows. It is the app role's only cross-tenant read; the server holds no BYPASSRLS pool. The migration refuses to run unless its role is BYPASSRLS (or superuser): an owner bound by FORCE RLS would make ENT-O6 list nothing. The function returns an explicit column list, so a later column is not exposed across tenants without changing it. With `FEATURE_AUDIT_SHORTFALL_RESOLVED` on, the audit insert shares the ENT-I3 transaction: a failed audit insert fails the drawdown (retried by Usage & Metering with the same `request_id`), as for every other AL-5 entry here.
+
 **Notes:**
 
-- At most one shortfall per tenant per period, matching the drawdown's idempotency.
+- One shortfall per ENT-I3 request that is short (as built: not one per period, since a period can have several requests, UM-OQ-2); idempotent with the drawdown's `request_id`.
 - **Why a shortfall can happen.** The Gateway enforces one combined limit (plan + available add-on balance), so consumption above it is normally bounded. A shortfall shows that the reported consumption and the balance disagreed, for example: calls in flight when the limit was crossed; the rollover window in which the previous month's higher limit still applied (HLD §8.6.2); Gateway fail-open during a rate-limit-service outage (CD-57 — resolved by ENT-D13: atomic Valkey INCR enforcement); a pack expired or an operator removed tokens after Usage & Metering computed the period; late usage records. Each is worth investigating, which is why the record exists.
 - The tenant's balance is never negative and no debt carries into the next period; resolving the shortfall is a commercial decision, not an automatic deduction.
 - Financial record — retained 7 years (§15.1); not deleted on `TenantMembershipsPurged`.
@@ -1299,7 +1302,7 @@ Reachable mesh-internally only. `x-tenant-roles` must contain `platform_operator
 | ENT-O3 | `PUT /api/v1/operator/tenants/:id/entitlements/trial-profile` | Platform operator | Assign / change trial entitlement profile; `reason` required (CD-6, CD-51) | invalidates |
 | ENT-O4 | `PUT` / `DELETE /api/v1/operator/tenants/:id/entitlements/trial-overrides/:key` | Platform operator | Set or remove a trial-scoped override (`custom` profile only) | invalidates |
 | ENT-O5 | `POST /api/v1/operator/tenants/:id/quota-addons` | Platform operator | Manual add-on balance correction; `reason` required; audited (CD-55) | invalidates |
-| ENT-O6 | `GET /api/v1/operator/quota-addon-shortfalls` | Platform operator | List add-on drawdown shortfalls across tenants (ENT-D9) | — |
+| ENT-O6 | `GET /api/v1/operator/quota-addon-shortfalls` (all tenants); `GET /api/v1/operator/tenants/:id/entitlements/addons/shortfalls` (one tenant) | Platform operator | List add-on drawdown shortfalls (ENT-D9) | — |
 | ENT-O7 | `PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id` | Platform operator | Mark a shortfall under review or resolve it; `reason` required; audited (ENT-D9) | — |
 
 ### 5.4 Key endpoint specifications
@@ -1627,7 +1630,7 @@ Called by Usage & Metering to record add-on tokens a tenant consumed: at a mid-m
 5. In one transaction (`RunInTx`): update the packs (optimistic lock, CONC-1), insert the `quota_addon_drawdown_requests` row and one `quota_addon_drawdowns` ledger row per pack drawn, and the shortfall row if any.
 6. After commit: drawdown and shortfall metrics; recompute the effective set (advisory: a failure is logged, the drawdown stands), which writes the snapshot, enqueues `TenantEntitlementsChanged` and rewrites the ENT-D13 ceiling.
 
-> **As built:** the shortfall policy in step 4 (escalation, tolerance auto-accept) is applied when the shortfall row is built (`buildShortfall`); its status is `auto_accepted` or `pending_approval`. The AL-5 audit rows named in step 4 are not written by this path.
+> **As built (rev 1.45):** the shortfall policy in step 4 (escalation, tolerance auto-accept) is applied when the shortfall row is built (`buildShortfall`): within tolerance and not escalated it is `resolved` as `accepted_loss`, `auto_accepted`, owner `commercial`, by the commercial system; otherwise `open`. The `billing.token_addon.shortfall_resolved` AL-5 entry for the auto-acceptance is written in the drawdown's transaction behind `FEATURE_AUDIT_SHORTFALL_RESOLVED` (off until Audit Log registers the type).
 
 **Success response `201`** (`DrawdownResponse`):
 
@@ -1684,21 +1687,21 @@ Post-mutation: recompute effective set, upsert snapshot, enqueue `TenantEntitlem
 
 **AL-5 `entry_type`:** `config.quota_addon.corrected`.
 
-#### ENT-O6 — `GET /api/v1/operator/tenants/:id/entitlements/addons/shortfalls` (ENT-D9)
+#### ENT-O6 — `GET /api/v1/operator/quota-addon-shortfalls` (ENT-D9)
 
-Per-tenant list of add-on drawdown shortfalls for operations review. The path tenant is bound by `tenantIDGate`; runs as the app role, RLS-scoped (rev 1.42).
+Cross-tenant list of add-on drawdown shortfalls for operations review, newest first. Runs as the app role through `list_shortfalls_all_tenants`, the `SECURITY DEFINER` function of migration 000011 (§4): no tenant is bound and the server holds no BYPASSRLS pool (rev 1.45, UM S-5). One tenant's list stays at `GET /api/v1/operator/tenants/:id/entitlements/addons/shortfalls` (path tenant bound by `tenantIDGate`, RLS-scoped; `status` filter; a JSON array).
 
 **Auth:** `platform_operator`, re-checked in handler.
 
-**Query:** `status` (`open` \| `under_review` \| `resolved`, default `open`), `min_shortfall_tokens`, `period_start`, `cursor`, `limit` (≤ 200).
+**Query:** `status` (`open` \| `under_review` \| `resolved`, default `open`), `cursor` (the previous page's `next_cursor`), `limit` (1–200, default 50). `min_shortfall_tokens` and `period_start` are not built.
 
-**Response `200`:** `{"items": [{"id", "tenant_id", "period_start", "tokens_requested", "tokens_covered", "shortfall_tokens", "status", "created_at", "record_version"}], "next_cursor"}`.
+**Response `200`:** `{"items": [ShortfallResponse], "next_cursor": string | null}`; `next_cursor` is `null` on the last page. Each item: `id`, `tenant_id`, `drawdown_id`, `limit_key`, `requested`, `available`, `shortfall`, `status`, `resolution`, `disposition_owner`, `disposition_by`, `disposition_ref`, `reason`, `auto_accepted`, `escalated`, `record_version`, `created_at`, `updated_at`, `resolved_at`.
 
 #### ENT-O7 — `PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id` (ENT-D9)
 
 Moves a shortfall above tolerance to `under_review` or `resolves` it under the ENT-D11 policy. Every resolution is audited and linked to the shortfall.
 
-**Auth:** `platform_operator`, re-checked in handler. Headers: `Idempotency-Key`; `If-Match: <record_version>`.
+**Auth:** `platform_operator`, re-checked in handler. The resolver is the operator's Keycloak `sub` from `x-user-id`; it is stored as `disposition_by` and is the AL-5 actor, and a request without it answers `403`. Headers: `If-Match: <record_version>` (required; `3`, `"3"` or `W/"3"`; the response's `ETag` is the new version). `Idempotency-Key` is not stored: a retried resolve answers `409 shortfall_already_resolved` (a resolved shortfall is never reopened), and a retried `under_review` answers `409 optimistic_lock_conflict` (its version moved), so a retry never applies twice.
 
 **Request body:**
 
@@ -1706,7 +1709,7 @@ Moves a shortfall above tolerance to `under_review` or `resolves` it under the E
 {
   "status": "resolved",
   "resolution": "metering_correction",
-  "disposition_ref": "um-correction-2026-11-tenant-0001",
+  "disposition_ref": "8a4f0c2e-6d1b-5e7a-9c3f-2b8d4e6f1a90",
   "reason": "Late usage records double-counted; Usage & Metering corrected the period"
 }
 ```
@@ -1715,12 +1718,12 @@ Moves a shortfall above tolerance to `under_review` or `resolves` it under the E
 |---|---|
 | `status` | `under_review` or `resolved` |
 | `resolution` | Required when `status = resolved`: `accepted_loss` (Commercial accepts the loss), `entitlement_correction` (Entitlements corrected the balance with ENT-O5), `metering_correction` (Usage & Metering corrected the period), `billing_escalation` (Commercial escalated to Billing) |
-| `disposition_ref` | Required for `entitlement_correction`, `metering_correction` and `billing_escalation`: the ENT-O5 correction id, the Usage & Metering correction id, or the Billing case / adjustment reference |
+| `disposition_ref` | Required for `entitlement_correction`, `metering_correction` and `billing_escalation`: the ENT-O5 correction id, the Usage & Metering `correction_id` (a UUID v5 from UM-O4), or the Billing case / adjustment reference. Free text: no format check, so any of these is accepted |
 | `reason` | Required, non-empty |
 
 **Responses:** `200` with the updated record; `404 shortfall_not_found`; `409 optimistic_lock_conflict`; `409 shortfall_already_resolved`; `400 validation_failed`.
 
-**Transaction:** update the row (setting `disposition_owner` from the resolution), insert `pending_audit_entries` (`billing.token_addon.shortfall_resolved` with `shortfall_id`, resolution, owner, `disposition_ref`, reason, operator). No balance or usage change happens here: a balance correction is an ENT-O5 call with `shortfall_id`, a usage correction is made in Usage & Metering, a billing escalation in Billing. Additional errors: `400 disposition_ref_required`.
+**Transaction:** update the row (setting `disposition_owner` from the resolution; `record_version` + 1), insert `pending_audit_entries` (`billing.token_addon.shortfall_resolved`, actor the operator, target `{quota_addon_shortfall, <id>}`, metadata resolution, owner, `disposition_ref`, reason, token counts) when the status becomes `resolved`, behind `FEATURE_AUDIT_SHORTFALL_RESOLVED` (off until `iam-audit-log` v0.6.0, which registers the type at `security_3y`, is deployed in the environment; Audit Log reply of 1 Dec 2026). No balance or usage change happens here: a balance correction is an ENT-O5 call with `shortfall_id`, a usage correction is made in Usage & Metering, a billing escalation in Billing. **Recompute:** only after `entitlement_correction`, so the effective set and ceiling reflect the ENT-O5 correction; the other resolutions change nothing in Entitlements and make no IAM call (UM S-3). Additional errors: `400 disposition_ref_required`; `400 reason_required`; `400 invalid_action` (status not `under_review`/`resolved`, unknown resolution, or a resolution with `under_review`); `404` also when the shortfall belongs to another tenant than `:id`. (rev 1.45)
 
 ---
 
@@ -2554,6 +2557,7 @@ All configuration is via environment variables. Loaded at startup; no runtime re
 | `ADDON_EXPIRY_DEFER_ALERT_PACKS` | `50` | Alert when more packs than this are deferred at once. As built: Helm `addonExpiryDeferAlert.maxPacks` |
 | `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: settle each due pack through Usage & Metering UM-I2 before expiring it, deferring on failure (reconciler `addon-expiry`). Requires `USAGE_METERING_BASE_URL` |
 | `FEATURE_CONVERSION_RESET` | `true` | ENT-D13e (P-6 Option B): on `TenantConverted`, record the reset, delete the month's token counter and rewrite the ceiling with `S = 0`. Must equal Usage & Metering's value in every environment; `false` is the joint rollback state |
+| `FEATURE_AUDIT_SHORTFALL_RESOLVED` | `false` | ENT-D11: write AL-5 `billing.token_addon.shortfall_resolved` on every shortfall disposition (auto-accepted at ENT-I3, or resolved through ENT-O7). Turn on per environment once `iam-audit-log` v0.6.0 (which registers the type) is deployed there |
 | `FEATURE_AUDIT_EXPIRY_DEFERRED` | `false` | ENT-D8: write AL-5 `billing.token_addon.expiry_deferred` on a pack's first deferral. Turn on per environment once `iam-audit-log` v0.6.0 (which adds the type) is deployed there |
 | `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL for UM-I2 (reconciler only). Required when `FEATURE_ADDON_EXPIRY_SETTLEMENT=true` |
 | `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout (Usage & Metering answers after its own ENT-I3 call) |

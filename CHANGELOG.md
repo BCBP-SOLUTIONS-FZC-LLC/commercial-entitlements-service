@@ -6,6 +6,14 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — ENT-D11 shortfall dispositions (Usage & Metering S-1 to S-5)
+
+- **ENT-O7 is `PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id`** (HLD §11.4), with `If-Match: <record_version>`. The old `POST …/entitlements/addons/shortfalls/:shortfallId/resolve` (approve/reject) is removed.
+- **Migration 000011:** statuses `open`, `under_review`, `resolved`; a resolved shortfall has a `resolution` (`accepted_loss`, `entitlement_correction`, `metering_correction`, `billing_escalation`) and a derived `disposition_owner` (`commercial`, `entitlements`, `usage_metering`); every resolution but `accepted_loss` needs `disposition_ref`; `reason` is required; `record_version` locks ENT-O7. Auto-acceptance within tolerance is `resolved` / `accepted_loss` by the commercial system.
+- **ENT-O6 across tenants:** `GET /api/v1/operator/quota-addon-shortfalls` (`status`, `limit`, `cursor`) reads through `list_shortfalls_all_tenants`, a `SECURITY DEFINER` function, so the server holds no BYPASSRLS pool. The per-tenant list stays.
+- **Only `entitlement_correction` recomputes** (S-3). AL-5 `billing.token_addon.shortfall_resolved` on every disposition behind `FEATURE_AUDIT_SHORTFALL_RESOLVED` (off until `iam-audit-log` v0.6.0 is deployed; Audit Log accepted the shape). ENT-O7 answers `403` without the operator's `sub`, the audit actor.
+- Metric label values: `shortfall_raised_total{status}` ∈ `auto_accepted`, `open`; `shortfall_resolve_total{disposition}` is the resolution or `under_review`. The business-health dashboard panel queried a label and metric that did not exist; fixed.
+
 ### Changed — event type name and conversion reset (Usage & Metering E-1, E-2)
 
 - **E-1:** the AsyncAPI message is named `tenant_entitlements_changed`, the type on the wire (envelope `type`, SNS `EventType`, Glue schema). It was named `TenantEntitlementsChanged`, which never appears on the wire, so filters and type mappings written from the contract missed every event. AsyncAPI 1.7.0 also documents the `EventType` attribute and the subscription filter. No wire change.

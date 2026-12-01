@@ -142,6 +142,12 @@ env:
   # which adds the type, is deployed there (Audit Log reply, 2026-11-30).
   FEATURE_AUDIT_EXPIRY_DEFERRED: "false"
 
+  # ENT-D11: write AL-5 billing.token_addon.shortfall_resolved on every
+  # shortfall disposition (auto-accepted at ENT-I3, or resolved through
+  # ENT-O7). Turn on per environment only once iam-audit-log v0.6.0, which
+  # registers the type, is deployed there (Audit Log reply, 2026-12-01).
+  FEATURE_AUDIT_SHORTFALL_RESOLVED: "false"
+
   # Prometheus Pushgateway — each reconciler run pushes its metrics here
   # (grouping cronjob=<job>); the platform Pushgateway in observability, as
   # Billing uses. Without it no reconciler metric reaches Prometheus and the

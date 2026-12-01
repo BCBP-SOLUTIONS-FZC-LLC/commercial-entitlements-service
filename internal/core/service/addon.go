@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -68,7 +69,7 @@ type AddonService struct {
 	// Observability hooks injected by the wiring layer so the core service
 	// stays free of adapter imports.
 	onDrawdown  func(key domain.LimitKey, hadShortfall bool)
-	onShortfall func(key domain.LimitKey, status domain.ShortfallStatus)
+	onShortfall func(key domain.LimitKey, autoAccepted bool)
 
 	// settler asks Usage & Metering to settle a pack before it expires (UM-I2,
 	// ENT-D8). Nil: packs expire without settlement (pre-ENT-D8 behaviour).
@@ -78,6 +79,12 @@ type AddonService struct {
 	// first deferral (FEATURE_AUDIT_EXPIRY_DEFERRED). Off until iam-audit-log
 	// v0.6.0, which adds the type, is deployed in the environment.
 	auditDeferrals bool
+
+	// auditShortfalls writes billing.token_addon.shortfall_resolved for every
+	// disposition, auto-accepted or by an operator (QAS-5, ENT-D11)
+	// (FEATURE_AUDIT_SHORTFALL_RESOLVED). Off until iam-audit-log v0.6.0, which
+	// registers the type, is deployed in the environment.
+	auditShortfalls bool
 }
 
 // Ensure AddonService implements port.AddonService at compile time.
@@ -132,6 +139,13 @@ func (s *AddonService) WithDeferralAudit(on bool) *AddonService {
 	return s
 }
 
+// WithShortfallAudit enables the billing.token_addon.shortfall_resolved AL-5
+// entry on every shortfall disposition (ENT-D11).
+func (s *AddonService) WithShortfallAudit(on bool) *AddonService {
+	s.auditShortfalls = on
+	return s
+}
+
 // WithLogger attaches a logger.
 func (s *AddonService) WithLogger(l port.Logger) *AddonService {
 	s.log = l
@@ -140,10 +154,10 @@ func (s *AddonService) WithLogger(l port.Logger) *AddonService {
 
 // WithAddonMetricsHooks registers observability callbacks invoked after
 // RecordDrawdown succeeds. onDrawdown(key, hadShortfall) is always called.
-// onShortfall(key, status) is called only when a shortfall was raised.
+// onShortfall(key, autoAccepted) is called only when a shortfall was raised.
 func (s *AddonService) WithAddonMetricsHooks(
 	onDrawdown func(domain.LimitKey, bool),
-	onShortfall func(domain.LimitKey, domain.ShortfallStatus),
+	onShortfall func(domain.LimitKey, bool),
 ) *AddonService {
 	s.onDrawdown = onDrawdown
 	s.onShortfall = onShortfall
@@ -421,6 +435,9 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 			if err := s.shortfalls.Insert(txCtx, sfRecord); err != nil {
 				return fmt.Errorf("insert shortfall: %w", err)
 			}
+			if sfRecord.Status == domain.ShortfallStatusResolved && s.auditShortfalls {
+				recordAudit(txCtx, s.log, shortfallResolvedEntry(sfRecord, port.CommercialSystemActor))
+			}
 		}
 		return nil
 	})
@@ -441,7 +458,7 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 		s.onDrawdown(req.LimitKey, shortfall > 0)
 	}
 	if s.onShortfall != nil && sfRecord != nil {
-		s.onShortfall(req.LimitKey, sfRecord.Status)
+		s.onShortfall(req.LimitKey, sfRecord.AutoAccepted)
 	}
 
 	// Recompute (advisory).
@@ -466,15 +483,17 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 func (s *AddonService) buildShortfall(ctx context.Context, drawdownID, tenantID uuid.UUID, limitKey domain.LimitKey, requested, drawn, shortfallTokens int64) *domain.QuotaAddonShortfall {
 	now := time.Now().UTC()
 	sf := &domain.QuotaAddonShortfall{
-		ID:         uuid.New(),
-		TenantID:   tenantID,
-		DrawdownID: drawdownID,
-		LimitKey:   limitKey,
-		Requested:  requested,
-		Available:  drawn,
-		Shortfall:  shortfallTokens,
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		ID:            uuid.New(),
+		TenantID:      tenantID,
+		DrawdownID:    drawdownID,
+		LimitKey:      limitKey,
+		Requested:     requested,
+		Available:     drawn,
+		Shortfall:     shortfallTokens,
+		Status:        domain.ShortfallStatusOpen,
+		RecordVersion: 1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 
 	cfg := s.sfCfg
@@ -486,12 +505,22 @@ func (s *AddonService) buildShortfall(ctx context.Context, drawdownID, tenantID 
 
 	// ENT-D12 / QAS-7: escalation check — overrides tolerance.
 	escalated := shortfallTokens >= cfg.HighValueTokens || recentCount >= cfg.RepeatCount
+	sf.Escalated = escalated
 
 	if !escalated && shortfallTokens <= cfg.ToleranceTokens && shortfallPct <= cfg.TolerancePct {
-		// ENT-D11 / QAS-5: auto-accept as commercial loss.
-		disp := domain.DispositionApprove
-		sf.Status = domain.ShortfallStatusAutoAccepted
-		sf.Disposition = &disp
+		// ENT-D11 / QAS-5: auto-accept as commercial loss, resolved by the
+		// commercial system in the drawdown's transaction.
+		resolution := domain.ResolutionAcceptedLoss
+		owner := domain.OwnerCommercial
+		by := uuid.MustParse(port.CommercialSystemActorID)
+		reason := "auto-accepted within tolerance (ENT-D11)"
+		sf.Status = domain.ShortfallStatusResolved
+		sf.Resolution = &resolution
+		sf.DispositionOwner = &owner
+		sf.DispositionBy = &by
+		sf.Reason = &reason
+		sf.AutoAccepted = true
+		sf.ResolvedAt = &now
 		s.logger().Info("shortfall auto-accepted (ENT-D11)",
 			map[string]interface{}{
 				"tenant_id":        tenantID,
@@ -501,8 +530,7 @@ func (s *AddonService) buildShortfall(ctx context.Context, drawdownID, tenantID 
 				"tolerance_pct":    cfg.TolerancePct,
 			})
 	} else {
-		// ENT-D12 / QAS-7: escalate for operator review.
-		sf.Status = domain.ShortfallStatusPendingApproval
+		// ENT-D12 / QAS-7: open for operator review (ENT-O7).
 		s.logger().Warn("shortfall escalated for review (ENT-D12)",
 			map[string]interface{}{
 				"tenant_id":        tenantID,
@@ -524,54 +552,155 @@ func (s *AddonService) ListDrawdowns(ctx context.Context, tenantID uuid.UUID, li
 	return s.drawdowns.ListByTenantAndKey(ctx, tenantID, limitKey)
 }
 
-// ResolveShortfall applies an operator disposition to a pending shortfall.
+// ResolveShortfall applies an operator's ENT-O7 change (ENT-D11, QAS-3,
+// QAS-6): moves an open shortfall to under_review, or resolves it with a
+// resolution whose owner is derived and, for every resolution but
+// accepted_loss, a disposition_ref. A resolved shortfall is never reopened.
+// The change and its AL-5 entry commit together.
+//
+// Only an entitlement_correction recomputes: the ENT-O5 correction it refers
+// to already changed the balance, and the recompute makes sure the effective
+// set and ceiling reflect it. The other resolutions change nothing in
+// Entitlements (a metering correction is made in Usage & Metering, an
+// escalation in Billing), so they make no IAM call (UM S-3).
 func (s *AddonService) ResolveShortfall(ctx context.Context, req port.ResolveShortfallRequest) (*domain.QuotaAddonShortfall, error) {
+	if req.TenantID != uuid.Nil {
+		ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		return nil, domain.NewError(domain.ErrReasonRequired, "reason is required")
+	}
+	var owner domain.ShortfallDispositionOwner
+	switch req.Status {
+	case domain.ShortfallStatusUnderReview:
+		if req.Resolution != nil {
+			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is set only with status resolved")
+		}
+	case domain.ShortfallStatusResolved:
+		if req.Resolution == nil {
+			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is required with status resolved")
+		}
+		o, ok := req.Resolution.Owner()
+		if !ok {
+			return nil, domain.NewError(domain.ErrInvalidAction,
+				"resolution must be one of: accepted_loss, entitlement_correction, metering_correction, billing_escalation")
+		}
+		owner = o
+		if req.Resolution.RequiresRef() && (req.DispositionRef == nil || strings.TrimSpace(*req.DispositionRef) == "") {
+			return nil, domain.NewError(domain.ErrDispositionRefRequired,
+				"disposition_ref is required for "+string(*req.Resolution))
+		}
+	case domain.ShortfallStatusOpen:
+		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved")
+	default:
+		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved")
+	}
+
 	sf, err := s.shortfalls.GetByID(ctx, req.ShortfallID)
-	if err != nil {
+	if errors.Is(err, domain.ErrShortfallNotFound) {
 		return nil, domain.NewError(domain.ErrShortfallNotFound, "shortfall not found")
 	}
-	if sf.Status == domain.ShortfallStatusApproved ||
-		sf.Status == domain.ShortfallStatusRejected ||
-		sf.Status == domain.ShortfallStatusAutoAccepted {
+	if err != nil {
+		return nil, fmt.Errorf("get shortfall: %w", err) // e.g. 503 db_unavailable, not 404
+	}
+	if req.TenantID != uuid.Nil && sf.TenantID != req.TenantID {
+		return nil, domain.NewError(domain.ErrShortfallNotFound, "shortfall not found")
+	}
+	if sf.Status == domain.ShortfallStatusResolved {
 		return nil, domain.NewError(domain.ErrShortfallAlreadyResolved, "shortfall already resolved")
 	}
-	if req.Disposition == domain.DispositionApprove &&
-		(req.DispositionRef == nil || *req.DispositionRef == "") {
-		return nil, domain.NewError(domain.ErrDispositionRefRequired, "disposition_ref required for approval")
+	if req.IfMatch != 0 && req.IfMatch != sf.RecordVersion {
+		return nil, domain.NewError(domain.ErrOptimisticLockConflict, "the shortfall changed since it was read")
 	}
 
 	now := time.Now().UTC()
-	switch req.Disposition {
-	case domain.DispositionApprove:
-		sf.Status = domain.ShortfallStatusApproved
-	case domain.DispositionReject:
-		sf.Status = domain.ShortfallStatusRejected
-	default:
-		return nil, domain.NewError(domain.ErrInvalidAction, "invalid disposition")
-	}
-	sf.Disposition = &req.Disposition
-	sf.DispositionBy = &req.DispositionBy
-	sf.DispositionRef = req.DispositionRef
-	sf.DispositionNote = req.Note
-	sf.ResolvedAt = &now
+	by := req.ResolvedBy
+	reason := strings.TrimSpace(req.Reason)
+	sf.Status = req.Status
+	sf.DispositionBy = &by
+	sf.Reason = &reason
 	sf.UpdatedAt = now
+	if req.Status == domain.ShortfallStatusResolved {
+		resolution := *req.Resolution
+		sf.Resolution = &resolution
+		sf.DispositionOwner = &owner
+		sf.DispositionRef = req.DispositionRef
+		sf.ResolvedAt = &now
+	}
 
+	expected := sf.RecordVersion
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
-		return s.shortfalls.Update(txCtx, sf)
+		// A deadlock/serialization retry re-runs this closure: start each
+		// attempt from the version read, not the one a failed attempt bumped.
+		sf.RecordVersion = expected
+		if err := s.shortfalls.Update(txCtx, sf); err != nil {
+			return err
+		}
+		if sf.Status == domain.ShortfallStatusResolved && s.auditShortfalls {
+			recordAudit(txCtx, s.log, shortfallResolvedEntry(sf, port.OperatorActor(req.ResolvedBy)))
+		}
+		return nil
 	})
 	if txErr != nil {
 		return nil, txErr
 	}
 
-	// Trigger recompute on approval so the quota ceiling and effective set are
-	// refreshed and TenantEntitlementsChanged is emitted to downstream services.
-	if req.Disposition == domain.DispositionApprove {
+	if sf.Resolution != nil && *sf.Resolution == domain.ResolutionEntitlementCorrection {
 		if _, err := s.effectSvc.Recompute(ctx, sf.TenantID, domain.CauseShortfallResolution); err != nil {
 			s.logger().Warn("shortfall resolve: recompute failed",
 				map[string]any{"shortfall_id": req.ShortfallID, "tenant_id": sf.TenantID, "error": err.Error()})
 		}
 	}
 	return sf, nil
+}
+
+// shortfallResolvedEntry is the AL-5 billing.token_addon.shortfall_resolved
+// entry for a disposition (ENT-D11): the auto-acceptance (actor the
+// commercial system) or an operator's resolution. One per shortfall: a
+// resolved shortfall is never reopened.
+func shortfallResolvedEntry(sf *domain.QuotaAddonShortfall, actor port.AuditActor) port.AuditEntry {
+	tenantID := sf.TenantID
+	meta := map[string]any{
+		"limit_key":        string(sf.LimitKey),
+		"shortfall_tokens": sf.Shortfall,
+		"tokens_requested": sf.Requested,
+		"tokens_covered":   sf.Available,
+		"auto_accepted":    sf.AutoAccepted,
+		"escalated":        sf.Escalated,
+	}
+	if sf.Resolution != nil {
+		meta["resolution"] = string(*sf.Resolution)
+	}
+	if sf.DispositionOwner != nil {
+		meta["disposition_owner"] = string(*sf.DispositionOwner)
+	}
+	if sf.DispositionRef != nil {
+		meta["disposition_ref"] = *sf.DispositionRef
+	}
+	if sf.Reason != nil {
+		meta["reason"] = *sf.Reason
+	}
+	occurred := sf.UpdatedAt
+	if sf.ResolvedAt != nil {
+		occurred = *sf.ResolvedAt
+	}
+	return port.AuditEntry{
+		TenantID:        &tenantID,
+		EntryType:       "billing.token_addon.shortfall_resolved",
+		Action:          "shortfall_resolved",
+		SourceEventType: "TokenAddonShortfallResolved",
+		Actor:           actor,
+		Target:          &port.AuditTarget{Type: "quota_addon_shortfall", ID: sf.ID.String()},
+		OccurredAt:      occurred,
+		Metadata:        meta,
+		IdempotencyKey:  uuid.NewSHA1(uuid.NameSpaceDNS, []byte("shortfall_resolved:"+sf.ID.String())).String(),
+	}
+}
+
+// ListShortfallsAllTenants lists shortfalls across tenants, newest first
+// (ENT-O6), through the repository's SECURITY DEFINER read.
+func (s *AddonService) ListShortfallsAllTenants(ctx context.Context, f port.ShortfallListFilter) ([]domain.QuotaAddonShortfall, error) {
+	return s.shortfalls.ListAllTenants(ctx, f)
 }
 
 // ListShortfalls returns shortfalls for a tenant, optionally filtered by status.

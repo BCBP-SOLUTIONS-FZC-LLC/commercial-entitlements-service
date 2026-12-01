@@ -355,7 +355,10 @@ func TestRecordDrawdown_Shortfall_AutoAccepted(t *testing.T) {
 
 	sfList, _ := shortfalls.ListByTenant(context.Background(), tenantID, nil)
 	require.Len(t, sfList, 1)
-	assert.Equal(t, domain.ShortfallStatusAutoAccepted, sfList[0].Status)
+	assert.Equal(t, domain.ShortfallStatusResolved, sfList[0].Status)
+	assert.True(t, sfList[0].AutoAccepted)
+	assert.Equal(t, domain.ResolutionAcceptedLoss, *sfList[0].Resolution)
+	assert.Equal(t, domain.OwnerCommercial, *sfList[0].DispositionOwner)
 }
 
 func TestRecordDrawdown_Shortfall_Escalated(t *testing.T) {
@@ -380,7 +383,7 @@ func TestRecordDrawdown_Shortfall_Escalated(t *testing.T) {
 
 	sfList, _ := shortfalls.ListByTenant(context.Background(), tenantID, nil)
 	require.Len(t, sfList, 1)
-	assert.Equal(t, domain.ShortfallStatusPendingApproval, sfList[0].Status)
+	assert.Equal(t, domain.ShortfallStatusOpen, sfList[0].Status)
 }
 
 func TestRecordDrawdown_Shortfall_EscalatedDueToRecentCount(t *testing.T) {
@@ -417,7 +420,7 @@ func TestRecordDrawdown_Shortfall_EscalatedDueToRecentCount(t *testing.T) {
 
 	sfList, _ := shortfalls.ListByTenant(context.Background(), tenantID, nil)
 	require.Len(t, sfList, 1)
-	assert.Equal(t, domain.ShortfallStatusPendingApproval, sfList[0].Status)
+	assert.Equal(t, domain.ShortfallStatusOpen, sfList[0].Status)
 }
 
 func TestRecordDrawdown_NoActiveAddons_FullShortfall(t *testing.T) {
@@ -470,7 +473,7 @@ func TestRecordDrawdown_ObservabilityHooks_Called(t *testing.T) {
 	var drawdownCalled, shortfallCalled bool
 	svc.WithAddonMetricsHooks(
 		func(_ domain.LimitKey, hadShortfall bool) { drawdownCalled = true },
-		func(_ domain.LimitKey, _ domain.ShortfallStatus) { shortfallCalled = true },
+		func(_ domain.LimitKey, _ bool) { shortfallCalled = true },
 	)
 
 	tenantID := uuid.New()
@@ -509,128 +512,199 @@ func TestListDrawdowns_Delegates(t *testing.T) {
 	assert.NotEmpty(t, list)
 }
 
-// ── ResolveShortfall ───────────────────────────────────────────────────────
+// ── ResolveShortfall (ENT-O7, ENT-D11) ─────────────────────────────────────
 
-func TestResolveShortfall_Approve(t *testing.T) {
-	svc, _, _, shortfalls, _ := newAddonService()
-	tenantID := uuid.New()
-	sfID := uuid.New()
-	shortfalls.shortfalls[sfID] = &domain.QuotaAddonShortfall{
-		ID: sfID, TenantID: tenantID, Status: domain.ShortfallStatusPendingApproval,
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-
-	ref := "PO-12345"
-	sf, err := svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
-		ShortfallID:    sfID,
-		Disposition:    domain.DispositionApprove,
-		DispositionBy:  uuid.New(),
-		DispositionRef: &ref,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, domain.ShortfallStatusApproved, sf.Status)
-	assert.NotNil(t, sf.ResolvedAt)
+// resolveFixture is an AddonService with one open shortfall and an IAM fake
+// that counts the recompute's I-17 reads.
+type resolveFixture struct {
+	svc        *service.AddonService
+	shortfalls *fakeShortfallRepo
+	tenantID   uuid.UUID
+	sfID       uuid.UUID
+	iamCalls   int
 }
 
-func TestResolveShortfall_Reject(t *testing.T) {
-	svc, _, _, shortfalls, _ := newAddonService()
-	sfID := uuid.New()
-	shortfalls.shortfalls[sfID] = &domain.QuotaAddonShortfall{
-		ID: sfID, TenantID: uuid.New(), Status: domain.ShortfallStatusPendingApproval,
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+func newResolveFixture(t *testing.T, rec port.AuditRecorder) *resolveFixture {
+	t.Helper()
+	f := &resolveFixture{tenantID: uuid.New(), sfID: uuid.New(), shortfalls: newShortfallRepo()}
+	addons := newAddonRepo()
+	tx := newTxRunnerWithAuditRecorder(rec)
+	iam := &fakeIAMClient{fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
+		f.iamCalls++
+		return sampleSub(id, "starter", "active"), nil
+	}}
+	effectSvc := service.NewEffectiveSetService(newSnapshotRepo(), newOverrideRepo(), addons, newTrialRepo(), &fakeCatalogSvc{}, iam, nil, tx).
+		WithLogger(port.NopLogger{})
+	f.svc = service.NewAddonService(addons, newDrawdownRepo(), f.shortfalls, effectSvc, tx).WithLogger(port.NopLogger{})
+	now := time.Now().UTC()
+	f.shortfalls.shortfalls[f.sfID] = &domain.QuotaAddonShortfall{
+		ID: f.sfID, TenantID: f.tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		Requested: 1000, Available: 400, Shortfall: 600,
+		Status: domain.ShortfallStatusOpen, RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
 	}
+	return f
+}
 
-	sf, err := svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
-		ShortfallID:   sfID,
-		Disposition:   domain.DispositionReject,
-		DispositionBy: uuid.New(),
+func (f *resolveFixture) resolve(res domain.ShortfallResolution, ref *string) (*domain.QuotaAddonShortfall, error) {
+	return f.svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
+		TenantID: f.tenantID, ShortfallID: f.sfID, Status: domain.ShortfallStatusResolved,
+		Resolution: &res, DispositionRef: ref, Reason: "checked", ResolvedBy: uuid.New(), IfMatch: 1,
+	})
+}
+
+func strp(s string) *string { return &s }
+
+// Each resolution derives its owner (QAS-6); only entitlement_correction
+// recomputes (UM S-3).
+func TestResolveShortfall_ResolutionsDeriveOwner(t *testing.T) {
+	for _, tc := range []struct {
+		res       domain.ShortfallResolution
+		ref       *string
+		owner     domain.ShortfallDispositionOwner
+		recompute bool
+	}{
+		{domain.ResolutionAcceptedLoss, nil, domain.OwnerCommercial, false},
+		{domain.ResolutionMeteringCorrection, strp(uuid.NewString()), domain.OwnerUsageMetering, false},
+		{domain.ResolutionBillingEscalation, strp("BILL-42"), domain.OwnerCommercial, false},
+		{domain.ResolutionEntitlementCorrection, strp(uuid.NewString()), domain.OwnerEntitlements, true},
+	} {
+		f := newResolveFixture(t, nil)
+		sf, err := f.resolve(tc.res, tc.ref)
+		require.NoError(t, err, tc.res)
+		assert.Equal(t, domain.ShortfallStatusResolved, sf.Status)
+		assert.Equal(t, tc.res, *sf.Resolution)
+		assert.Equal(t, tc.owner, *sf.DispositionOwner, tc.res)
+		assert.Equal(t, "checked", *sf.Reason)
+		assert.NotNil(t, sf.ResolvedAt)
+		assert.NotNil(t, sf.DispositionBy)
+		assert.Equal(t, int64(2), sf.RecordVersion)
+		assert.Equal(t, tc.recompute, f.iamCalls > 0, "recompute for %s", tc.res)
+	}
+}
+
+func TestResolveShortfall_LinkedResolutionNeedsRef(t *testing.T) {
+	for _, res := range []domain.ShortfallResolution{
+		domain.ResolutionMeteringCorrection, domain.ResolutionEntitlementCorrection, domain.ResolutionBillingEscalation,
+	} {
+		f := newResolveFixture(t, nil)
+		_, err := f.resolve(res, nil)
+		assert.ErrorIs(t, err, domain.ErrDispositionRefRequired, res)
+		_, err = f.resolve(res, strp("  "))
+		assert.ErrorIs(t, err, domain.ErrDispositionRefRequired, res)
+	}
+}
+
+func TestResolveShortfall_UnderReviewThenResolved(t *testing.T) {
+	f := newResolveFixture(t, nil)
+	sf, err := f.svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
+		TenantID: f.tenantID, ShortfallID: f.sfID, Status: domain.ShortfallStatusUnderReview,
+		Reason: "asked Usage & Metering", ResolvedBy: uuid.New(), IfMatch: 1,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, domain.ShortfallStatusRejected, sf.Status)
+	assert.Equal(t, domain.ShortfallStatusUnderReview, sf.Status)
+	assert.Nil(t, sf.Resolution)
+	assert.Nil(t, sf.ResolvedAt)
+
+	// The version moved: the old If-Match is refused, the new one accepted.
+	_, err = f.resolve(domain.ResolutionAcceptedLoss, nil)
+	assert.ErrorIs(t, err, domain.ErrOptimisticLockConflict)
+	res := domain.ResolutionAcceptedLoss
+	sf, err = f.svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
+		TenantID: f.tenantID, ShortfallID: f.sfID, Status: domain.ShortfallStatusResolved,
+		Resolution: &res, Reason: "loss", ResolvedBy: uuid.New(), IfMatch: sf.RecordVersion,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, domain.ShortfallStatusResolved, sf.Status)
+}
+
+func TestResolveShortfall_NeverReopened(t *testing.T) {
+	f := newResolveFixture(t, nil)
+	_, err := f.resolve(domain.ResolutionAcceptedLoss, nil)
+	require.NoError(t, err)
+	_, err = f.svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
+		TenantID: f.tenantID, ShortfallID: f.sfID, Status: domain.ShortfallStatusUnderReview,
+		Reason: "reopen", ResolvedBy: uuid.New(),
+	})
+	assert.ErrorIs(t, err, domain.ErrShortfallAlreadyResolved)
+}
+
+func TestResolveShortfall_InvalidRequests(t *testing.T) {
+	loss := domain.ResolutionAcceptedLoss
+	bogus := domain.ShortfallResolution("approve")
+	for name, req := range map[string]port.ResolveShortfallRequest{
+		"no reason":                 {Status: domain.ShortfallStatusResolved, Resolution: &loss},
+		"resolved, no resolution":   {Status: domain.ShortfallStatusResolved, Reason: "r"},
+		"unknown resolution":        {Status: domain.ShortfallStatusResolved, Resolution: &bogus, Reason: "r"},
+		"under_review + resolution": {Status: domain.ShortfallStatusUnderReview, Resolution: &loss, Reason: "r"},
+		"old status":                {Status: "approved", Reason: "r"},
+		"open":                      {Status: domain.ShortfallStatusOpen, Reason: "r"},
+	} {
+		f := newResolveFixture(t, nil)
+		req.TenantID, req.ShortfallID = f.tenantID, f.sfID
+		_, err := f.svc.ResolveShortfall(context.Background(), req)
+		assert.Error(t, err, name)
+	}
 }
 
 func TestResolveShortfall_NotFound(t *testing.T) {
-	svc, _, _, _, _ := newAddonService()
-	_, err := svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
-		ShortfallID: uuid.New(), Disposition: domain.DispositionReject, DispositionBy: uuid.New(),
-	})
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, domain.ErrShortfallNotFound))
+	f := newResolveFixture(t, nil)
+	f.sfID = uuid.New()
+	_, err := f.resolve(domain.ResolutionAcceptedLoss, nil)
+	assert.ErrorIs(t, err, domain.ErrShortfallNotFound)
 }
 
-func TestResolveShortfall_AlreadyResolved_Error(t *testing.T) {
-	for _, status := range []domain.ShortfallStatus{
-		domain.ShortfallStatusApproved,
-		domain.ShortfallStatusRejected,
-		domain.ShortfallStatusAutoAccepted,
-	} {
-		svc, _, _, shortfalls, _ := newAddonService()
-		sfID := uuid.New()
-		shortfalls.shortfalls[sfID] = &domain.QuotaAddonShortfall{
-			ID: sfID, TenantID: uuid.New(), Status: status,
-			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-		}
-		_, err := svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
-			ShortfallID: sfID, Disposition: domain.DispositionReject, DispositionBy: uuid.New(),
-		})
-		require.Error(t, err)
-		assert.True(t, errors.Is(err, domain.ErrShortfallAlreadyResolved))
-	}
+// The path tenant must own the shortfall.
+func TestResolveShortfall_OtherTenant_NotFound(t *testing.T) {
+	f := newResolveFixture(t, nil)
+	f.tenantID = uuid.New()
+	_, err := f.resolve(domain.ResolutionAcceptedLoss, nil)
+	assert.ErrorIs(t, err, domain.ErrShortfallNotFound)
 }
 
-func TestResolveShortfall_ApproveWithoutRef_Error(t *testing.T) {
-	svc, _, _, shortfalls, _ := newAddonService()
-	sfID := uuid.New()
-	shortfalls.shortfalls[sfID] = &domain.QuotaAddonShortfall{
-		ID: sfID, TenantID: uuid.New(), Status: domain.ShortfallStatusPendingApproval,
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-	_, err := svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
-		ShortfallID: sfID, Disposition: domain.DispositionApprove, DispositionBy: uuid.New(),
-	})
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, domain.ErrDispositionRefRequired))
+func TestResolveShortfall_UpdateError(t *testing.T) {
+	f := newResolveFixture(t, nil)
+	f.shortfalls.updateErr = errors.New("db down")
+	_, err := f.resolve(domain.ResolutionAcceptedLoss, nil)
+	assert.Error(t, err)
 }
 
-func TestResolveShortfall_InvalidDisposition_Error(t *testing.T) {
-	svc, _, _, shortfalls, _ := newAddonService()
-	sfID := uuid.New()
-	shortfalls.shortfalls[sfID] = &domain.QuotaAddonShortfall{
-		ID: sfID, TenantID: uuid.New(), Status: domain.ShortfallStatusPendingApproval,
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-	_, err := svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
-		ShortfallID: sfID, Disposition: "invalid", DispositionBy: uuid.New(),
-	})
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, domain.ErrInvalidAction))
+// The entitlement_correction recompute is advisory: a failure is logged.
+func TestResolveShortfall_RecomputeFailureIgnored(t *testing.T) {
+	f := newResolveFixture(t, nil)
+	iamErr := &fakeIAMClient{fetchSubFn: func(context.Context, uuid.UUID) (*port.TenantSubscription, error) {
+		return nil, errors.New("iam down")
+	}}
+	tx := newTxRunner()
+	effectSvc := service.NewEffectiveSetService(newSnapshotRepo(), newOverrideRepo(), newAddonRepo(), newTrialRepo(), &fakeCatalogSvc{}, iamErr, nil, tx)
+	f.svc = service.NewAddonService(newAddonRepo(), newDrawdownRepo(), f.shortfalls, effectSvc, tx).WithLogger(port.NopLogger{})
+	sf, err := f.resolve(domain.ResolutionEntitlementCorrection, strp(uuid.NewString()))
+	require.NoError(t, err)
+	assert.Equal(t, domain.ShortfallStatusResolved, sf.Status)
 }
 
 // ── ListShortfalls / GetShortfall ──────────────────────────────────────────
 
 func TestListShortfalls_Delegates(t *testing.T) {
-	svc, _, _, shortfalls, _ := newAddonService()
-	tenantID := uuid.New()
-	sfID := uuid.New()
-	shortfalls.shortfalls[sfID] = &domain.QuotaAddonShortfall{
-		ID: sfID, TenantID: tenantID, Status: domain.ShortfallStatusPendingApproval,
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-	list, err := svc.ListShortfalls(context.Background(), tenantID, []domain.ShortfallStatus{domain.ShortfallStatusPendingApproval})
+	f := newResolveFixture(t, nil)
+	list, err := f.svc.ListShortfalls(context.Background(), f.tenantID, []domain.ShortfallStatus{domain.ShortfallStatusOpen})
+	require.NoError(t, err)
+	assert.Len(t, list, 1)
+}
+
+func TestListShortfallsAllTenants_Delegates(t *testing.T) {
+	f := newResolveFixture(t, nil)
+	list, err := f.svc.ListShortfallsAllTenants(context.Background(), port.ShortfallListFilter{
+		Statuses: []domain.ShortfallStatus{domain.ShortfallStatusOpen}, Limit: 50,
+	})
 	require.NoError(t, err)
 	assert.Len(t, list, 1)
 }
 
 func TestGetShortfall_Found(t *testing.T) {
-	svc, _, _, shortfalls, _ := newAddonService()
-	sfID := uuid.New()
-	shortfalls.shortfalls[sfID] = &domain.QuotaAddonShortfall{
-		ID: sfID, TenantID: uuid.New(), Status: domain.ShortfallStatusPendingApproval,
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-	sf, err := svc.GetShortfall(context.Background(), sfID)
+	f := newResolveFixture(t, nil)
+	sf, err := f.svc.GetShortfall(context.Background(), f.sfID)
 	require.NoError(t, err)
-	assert.Equal(t, sfID, sf.ID)
+	assert.Equal(t, f.sfID, sf.ID)
 }
 
 func TestGetShortfall_NotFound(t *testing.T) {
@@ -1359,4 +1433,14 @@ func TestRecordDrawdown_InsertConflictWithoutRequestIDFails(t *testing.T) {
 		TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 10, PeriodStart: time.Now().UTC(),
 	})
 	require.Error(t, err)
+}
+
+// A database failure reading the shortfall is not a 404 (review finding 6).
+func TestResolveShortfall_ReadError_NotNotFound(t *testing.T) {
+	f := newResolveFixture(t, nil)
+	f.shortfalls.getErr = domain.ErrDBUnavailable
+	_, err := f.resolve(domain.ResolutionAcceptedLoss, nil)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, domain.ErrShortfallNotFound)
+	assert.ErrorIs(t, err, domain.ErrDBUnavailable)
 }

@@ -328,10 +328,13 @@ func main() {
 	addonSvc := service.NewAddonService(addonRepo, drawdownRepo, shortfallRepo, effectSvc, txRunner).
 		WithLogger(log).
 		WithRefundRepository(pgadapter.NewRefundRepository(pool)). // F-3: refund idempotency on billing_ref
+		// ENT-D11: AL-5 billing.token_addon.shortfall_resolved on every
+		// disposition. Off until iam-audit-log v0.6.0 is deployed in the environment.
+		WithShortfallAudit(envBool("FEATURE_AUDIT_SHORTFALL_RESOLVED", false)).
 		WithShortfallConfig(loadShortfallConfig()).
 		WithAddonMetricsHooks(
 			func(key domain.LimitKey, hadShortfall bool) { metrics.IncDrawdown(key, hadShortfall) },
-			func(key domain.LimitKey, status domain.ShortfallStatus) { metrics.IncShortfallRaised(key, status) },
+			func(key domain.LimitKey, autoAccepted bool) { metrics.IncShortfallRaised(key, autoAccepted) },
 		)
 	trialSvc := service.NewTrialService(trialRepo, effectSvc, txRunner).WithLogger(log)
 

@@ -283,24 +283,32 @@ func TestOverrideAction_Constants(t *testing.T) {
 	assert.Equal(t, domain.OverrideAction("expired"), domain.ActionExpired)
 }
 
-// ── ShortfallStatus / ShortfallDisposition constants ──────────────────────
+// ── Shortfall vocabulary (ENT-D11) ─────────────────────────────────────────
 
 func TestShortfallStatus_Constants(t *testing.T) {
-	for _, s := range []domain.ShortfallStatus{
-		domain.ShortfallStatusPending,
-		domain.ShortfallStatusAutoAccepted,
-		domain.ShortfallStatusPendingApproval,
-		domain.ShortfallStatusApproved,
-		domain.ShortfallStatusRejected,
-		domain.ShortfallStatusExpired,
-	} {
-		assert.NotEmpty(t, string(s))
+	assert.Len(t, domain.ValidShortfallStatuses, 3)
+	for _, st := range []domain.ShortfallStatus{"open", "under_review", "resolved"} {
+		assert.Contains(t, domain.ValidShortfallStatuses, st)
 	}
 }
 
-func TestShortfallDisposition_Constants(t *testing.T) {
-	assert.Equal(t, domain.ShortfallDisposition("approve"), domain.DispositionApprove)
-	assert.Equal(t, domain.ShortfallDisposition("reject"), domain.DispositionReject)
+func TestShortfallResolution_OwnerAndRef(t *testing.T) {
+	for res, want := range map[domain.ShortfallResolution]struct {
+		owner domain.ShortfallDispositionOwner
+		ref   bool
+	}{
+		"accepted_loss":          {"commercial", false},
+		"entitlement_correction": {"entitlements", true},
+		"metering_correction":    {"usage_metering", true},
+		"billing_escalation":     {"commercial", true},
+	} {
+		owner, ok := res.Owner()
+		assert.True(t, ok, res)
+		assert.Equal(t, want.owner, owner, res)
+		assert.Equal(t, want.ref, res.RequiresRef(), res)
+	}
+	_, ok := domain.ShortfallResolution("approve").Owner()
+	assert.False(t, ok)
 }
 
 // ── Struct constructors / zero values ─────────────────────────────────────
@@ -320,7 +328,7 @@ func TestQuotaAddon_ZeroValue(t *testing.T) {
 func TestQuotaAddonShortfall_ZeroValue(t *testing.T) {
 	var sf domain.QuotaAddonShortfall
 	assert.Equal(t, uuid.Nil, sf.ID)
-	assert.Nil(t, sf.Disposition)
+	assert.Nil(t, sf.Resolution)
 }
 
 func TestTenantTrialAssignment_Fields(t *testing.T) {

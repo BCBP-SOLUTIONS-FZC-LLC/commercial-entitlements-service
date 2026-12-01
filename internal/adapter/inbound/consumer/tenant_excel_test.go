@@ -34,8 +34,7 @@ func TestTenantConsumer_TenantConverted_DeletesTTAAndTEO(t *testing.T) {
 	env := events.Envelope[json.RawMessage]{ID: "tc02", Type: "TenantConverted", Payload: raw}
 	require.NoError(t, c.Handle(context.Background(), env))
 	assert.Len(t, eff.recomputedWith, 1)
-	// D-044: deleted through the audited conversion path.
-	assert.Equal(t, []convertCall{{tenantID: tenantID, eventID: "tc02"}}, trial.convertCalls)
+	assert.Contains(t, trial.purgeCalls, tenantID)
 }
 
 // TC-03: Duplicate TenantConverted → no-op via processed_events.
@@ -47,7 +46,6 @@ func TestTenantConsumer_TenantConverted_Idempotent(t *testing.T) {
 	require.NoError(t, c.Handle(context.Background(), env))
 	assert.Empty(t, eff.recomputedWith, "duplicate must be a no-op")
 	assert.Empty(t, trial.purgeCalls, "duplicate must not purge")
-	assert.Empty(t, trial.convertCalls, "duplicate must not convert")
 }
 
 // TC-04: TenantSubscriptionUpdated → recompute triggered; state=suspended set via service.

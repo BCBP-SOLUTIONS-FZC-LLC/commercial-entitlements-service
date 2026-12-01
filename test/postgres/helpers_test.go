@@ -44,6 +44,28 @@ const (
 //     Mirrors IAM org-membership's three-pool pattern.
 func setupTestDB(t *testing.T) (*pgcommon.Pool, *dbseed.Pool, *pgcommon.Pool, uuid.UUID) {
 	t.Helper()
+	return setupTestDBWithProvider(t, func(def uuid.UUID) func(context.Context) (pgdomain.GUCSet, bool) {
+		return func(ctx context.Context) (pgdomain.GUCSet, bool) {
+			return pgdomain.GUCSet{TenantID: tenantFromCtx(ctx, def).String()}, true
+		}
+	})
+}
+
+// setupProductionGUCDB is setupTestDB with the server's GUCProvider
+// (pgadapter.TenantGUCProvider) on the app pool: a call binds a tenant only
+// if the production code recorded one with port.WithTenantID, so a path that
+// forgets to bind sees no rows, as it would in production (EC-1).
+func setupProductionGUCDB(t *testing.T) (*pgcommon.Pool, *dbseed.Pool, *pgcommon.Pool, uuid.UUID) {
+	t.Helper()
+	return setupTestDBWithProvider(t, func(uuid.UUID) func(context.Context) (pgdomain.GUCSet, bool) {
+		return pgadapter.TenantGUCProvider
+	})
+}
+
+// setupTestDBWithProvider is setupTestDB with the app pool's GUCProvider
+// built by provider from the default tenant ID.
+func setupTestDBWithProvider(t *testing.T, provider func(uuid.UUID) func(context.Context) (pgdomain.GUCSet, bool)) (*pgcommon.Pool, *dbseed.Pool, *pgcommon.Pool, uuid.UUID) {
+	t.Helper()
 	ctx := context.Background()
 
 	ctr, err := tcpostgres.Run(ctx, postgresImage,
@@ -105,9 +127,7 @@ func setupTestDB(t *testing.T) (*pgcommon.Pool, *dbseed.Pool, *pgcommon.Pool, uu
 	appPool, err := pgcommon.NewPool(ctx, pgcommon.Config{
 		DSN:           appDSN,
 		PGBouncerMode: false,
-		GUCProvider: func(ctx context.Context) (pgdomain.GUCSet, bool) {
-			return pgdomain.GUCSet{TenantID: tenantFromCtx(ctx, tenantID).String()}, true
-		},
+		GUCProvider:   provider(tenantID),
 	})
 	require.NoError(t, err)
 	t.Cleanup(appPool.Close)

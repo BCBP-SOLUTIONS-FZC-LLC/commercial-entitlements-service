@@ -73,6 +73,11 @@ type AddonService struct {
 	// settler asks Usage & Metering to settle a pack before it expires (UM-I2,
 	// ENT-D8). Nil: packs expire without settlement (pre-ENT-D8 behaviour).
 	settler port.AddonSettler
+
+	// auditDeferrals writes billing.token_addon.expiry_deferred on a pack's
+	// first deferral (FEATURE_AUDIT_EXPIRY_DEFERRED). Off until iam-audit-log
+	// v0.6.0, which adds the type, is deployed in the environment.
+	auditDeferrals bool
 }
 
 // Ensure AddonService implements port.AddonService at compile time.
@@ -120,6 +125,13 @@ func (s *AddonService) WithSettler(st port.AddonSettler) *AddonService {
 	return s
 }
 
+// WithDeferralAudit enables the billing.token_addon.expiry_deferred AL-5
+// entry on a pack's first deferral (ENT-D8, Audit Log D-32).
+func (s *AddonService) WithDeferralAudit(on bool) *AddonService {
+	s.auditDeferrals = on
+	return s
+}
+
 // WithLogger attaches a logger.
 func (s *AddonService) WithLogger(l port.Logger) *AddonService {
 	s.log = l
@@ -147,6 +159,7 @@ func (s *AddonService) logger() port.Logger {
 
 // AddAddon grants a new quota addon pack to a tenant.
 func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (*domain.QuotaAddon, error) {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.TotalTokens <= 0 {
 		return nil, domain.NewError(domain.ErrTokensRequired, "total_tokens must be positive")
 	}
@@ -188,12 +201,12 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 		if err := s.addons.Insert(txCtx, a); err != nil {
 			return fmt.Errorf("insert addon: %w", err)
 		}
-		recordAddonAudit(txCtx, s.log, port.AuditEntry{
+		recordAudit(txCtx, s.log, port.AuditEntry{
 			TenantID:        &req.TenantID,
 			EntryType:       "billing.token_addon.granted",
-			Action:          "create",
+			Action:          "granted",
 			SourceEventType: "TokenAddonGranted",
-			Actor:           operatorAuditActor(req.GrantedBy),
+			Actor:           port.OperatorActor(req.GrantedBy),
 			Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
 			OccurredAt:      now,
 			Metadata: map[string]any{
@@ -224,6 +237,7 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 // from draws; without it the pack is treated as drawn wherever
 // remaining < total (fail closed).
 func (s *AddonService) RemoveAddon(ctx context.Context, req port.RemoveAddonRequest) error {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.Reason == "" {
 		return domain.NewError(domain.ErrReasonRequired, "reason is required")
 	}
@@ -258,12 +272,12 @@ func (s *AddonService) RemoveAddon(ctx context.Context, req port.RemoveAddonRequ
 		if err := s.addons.Update(txCtx, a); err != nil {
 			return err
 		}
-		recordAddonAudit(txCtx, s.log, port.AuditEntry{
+		recordAudit(txCtx, s.log, port.AuditEntry{
 			TenantID:        &req.TenantID,
 			EntryType:       "billing.token_addon.revoked",
-			Action:          "delete",
+			Action:          "revoked",
 			SourceEventType: "TokenAddonRevoked",
-			Actor:           operatorAuditActor(req.RemovedBy),
+			Actor:           port.OperatorActor(req.RemovedBy),
 			Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
 			OccurredAt:      now,
 			Metadata: map[string]any{
@@ -289,6 +303,7 @@ func (s *AddonService) RemoveAddon(ctx context.Context, req port.RemoveAddonRequ
 // Each pack carries RefundedTokens from the refund ledger, so callers can
 // show consumed vs refunded quantities and removability (ENT-D16).
 func (s *AddonService) ListAddons(ctx context.Context, tenantID uuid.UUID) ([]domain.QuotaAddon, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	list, err := s.addons.ListByTenant(ctx, tenantID, nil)
 	if err != nil {
 		return nil, err
@@ -327,6 +342,7 @@ func (s *AddonService) fillRefunded(ctx context.Context, tenantID uuid.UUID, pac
 // When a shortfall occurs it auto-accepts within tolerance or raises for operator
 // review based on ShortfallAutoAcceptPolicy.
 func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdownRequest) (*domain.QuotaAddonDrawdown, error) {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.PeriodStart.IsZero() {
 		return nil, domain.NewError(domain.ErrInvalidPeriodStart, "period_start is required")
 	}
@@ -515,6 +531,7 @@ func (s *AddonService) buildShortfall(ctx context.Context, drawdownID, tenantID 
 
 // ListDrawdowns returns drawdown records for a tenant+key.
 func (s *AddonService) ListDrawdowns(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddonDrawdown, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	return s.drawdowns.ListByTenantAndKey(ctx, tenantID, limitKey)
 }
 
@@ -570,6 +587,7 @@ func (s *AddonService) ResolveShortfall(ctx context.Context, req port.ResolveSho
 
 // ListShortfalls returns shortfalls for a tenant, optionally filtered by status.
 func (s *AddonService) ListShortfalls(ctx context.Context, tenantID uuid.UUID, statusFilter []domain.ShortfallStatus) ([]domain.QuotaAddonShortfall, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	return s.shortfalls.ListByTenant(ctx, tenantID, statusFilter)
 }
 
@@ -732,10 +750,10 @@ func (s *AddonService) expireAddon(ctx context.Context, a *domain.QuotaAddon, no
 		if err := s.addons.Update(txCtx, a); err != nil {
 			return err
 		}
-		// D-036/D-042: the platform-audit-valid entry (action, source event,
-		// commercial-system actor), plus the ENT-D8 settlement fields.
-		entry := AddonExpiredAuditEntry(a, forfeited, now)
-		meta := entry.Metadata
+		meta := map[string]any{
+			"limit_key":        string(a.LimitKey),
+			"forfeited_tokens": forfeited,
+		}
 		if a.ExpiresAt != nil {
 			meta["expires_at"] = a.ExpiresAt.UTC().Format(time.RFC3339)
 		}
@@ -748,7 +766,17 @@ func (s *AddonService) expireAddon(ctx context.Context, a *domain.QuotaAddon, no
 			meta["expiry_deferred_since"] = deferredSince.UTC().Format(time.RFC3339)
 			meta["expiry_attempts"] = attempts
 		}
-		recordAddonAudit(txCtx, s.log, entry)
+		recordAudit(txCtx, s.log, port.AuditEntry{
+			TenantID:        &a.TenantID,
+			EntryType:       "billing.token_addon.expired",
+			Action:          "expired",
+			SourceEventType: "TokenAddonExpired",
+			Actor:           port.CommercialSystemActor,
+			Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+			OccurredAt:      now,
+			Metadata:        meta,
+			IdempotencyKey:  addonAuditKey(a.ID, a.RecordVersion, a.UpdatedAt),
+		})
 		return nil
 	})
 }
@@ -762,7 +790,19 @@ const deferExpiryTimeout = 10 * time.Second
 func (s *AddonService) deferExpiry(ctx context.Context, a *domain.QuotaAddon, now time.Time, cause error) expiryOutcome {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deferExpiryTimeout)
 	defer cancel()
-	first, attempts, err := s.addons.RecordExpiryDeferral(wctx, a.ID, a.TenantID, now)
+	var first bool
+	var attempts int
+	err := s.txRunner.RunInTx(wctx, func(txCtx context.Context) error {
+		var err error
+		first, attempts, err = s.addons.RecordExpiryDeferral(txCtx, a.ID, a.TenantID, now)
+		if err != nil {
+			return err
+		}
+		if first && s.auditDeferrals {
+			recordAudit(txCtx, s.log, expiryDeferredEntry(a, now, cause))
+		}
+		return nil
+	})
 	if errors.Is(err, domain.ErrAddonNotFound) {
 		return outcomeSkipped
 	}
@@ -785,6 +825,7 @@ func (s *AddonService) deferExpiry(ctx context.Context, a *domain.QuotaAddon, no
 // forfeited, remaining 0) because the drawdown and refund ledgers reference
 // them. Runs in the caller's transaction when one is in ctx (inbox claim).
 func (s *AddonService) ForfeitAddonsAtPurge(ctx context.Context, tenantID uuid.UUID) (int, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	now := time.Now().UTC()
 	count := 0
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
@@ -824,13 +865,12 @@ func (s *AddonService) forfeitPack(txCtx context.Context, a *domain.QuotaAddon, 
 	if err := s.addons.Update(txCtx, a); err != nil {
 		return fmt.Errorf("forfeit addon %s: %w", a.ID, err)
 	}
-	// Audit LLD row "operator revocation / offboarding forfeiture" (D-036).
-	recordAddonAudit(txCtx, s.log, port.AuditEntry{
+	recordAudit(txCtx, s.log, port.AuditEntry{
 		TenantID:        &a.TenantID,
 		EntryType:       "billing.token_addon.revoked",
-		Action:          "delete",
+		Action:          "revoked",
 		SourceEventType: "TokenAddonRevoked",
-		Actor:           commercialSystemAuditActor(),
+		Actor:           port.CommercialSystemActor,
 		Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
 		OccurredAt:      now,
 		Metadata: map[string]any{
@@ -847,6 +887,7 @@ func (s *AddonService) forfeitPack(txCtx context.Context, a *domain.QuotaAddon, 
 // purchase event (E-1 / BL-OQ-4). Idempotent on BillingRef; expiry is
 // PurchasedAt + 12 months.
 func (s *AddonService) ApplyBillingPurchase(ctx context.Context, req port.ApplyBillingPurchaseRequest) error {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.Delta <= 0 {
 		return domain.NewError(domain.ErrInvalidValue, "delta must be positive for a purchase")
 	}
@@ -973,6 +1014,7 @@ func (s *AddonService) forfeitPurchasedPack(ctx context.Context, tenantID uuid.U
 // A refund that arrives before its purchase returns ErrAddonNotFound and
 // writes no row, so it is retried.
 func (s *AddonService) ApplyBillingRefund(ctx context.Context, req port.ApplyBillingRefundRequest) error {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.Delta >= 0 {
 		return domain.NewError(domain.ErrInvalidValue, "delta must be negative for a refund")
 	}
@@ -1148,9 +1190,50 @@ func addonAuditKey(addonID uuid.UUID, recordVersion int64, updatedAt time.Time) 
 	return uuid.NewSHA1(uuid.NameSpaceDNS, []byte(seed)).String()
 }
 
-// recordAddonAudit writes an AL-5 audit entry inside the current transaction.
+// recordAudit writes an AL-5 audit entry inside the current transaction.
 // If no AuditRecorder is in ctx the call is a no-op — audit failures never
 // block the business write (AUDIT-CALLER-1).
-func recordAddonAudit(ctx context.Context, log port.Logger, entry port.AuditEntry) {
-	recordAudit(ctx, log, "addon", entry)
+func recordAudit(ctx context.Context, log port.Logger, entry port.AuditEntry) {
+	rec, ok := port.AuditRecorderFromContext(ctx)
+	if !ok {
+		if log != nil {
+			log.Warn("audit: recorder not in context, skipping",
+				map[string]interface{}{"entry_type": entry.EntryType})
+		}
+		return
+	}
+	if err := rec.Record(ctx, entry); err != nil {
+		if log != nil {
+			log.Warn("audit: record failed",
+				map[string]interface{}{"entry_type": entry.EntryType, "error": err.Error()})
+		}
+	}
+}
+
+// expiryDeferredEntry is the AL-5 entry for a pack's first deferred expiry
+// (billing.token_addon.expiry_deferred, Audit Log LLD §7.1 rev 0.41): once
+// per pack per due date, keyed on addon_id and expires_at.
+func expiryDeferredEntry(a *domain.QuotaAddon, now time.Time, cause error) port.AuditEntry {
+	tenantID := a.TenantID
+	meta := map[string]any{
+		"limit_key":        string(a.LimitKey),
+		"remaining_tokens": a.RemainingTokens,
+		"reason":           cause.Error(),
+	}
+	key := "expiry_deferred:" + a.ID.String()
+	if a.ExpiresAt != nil {
+		meta["expires_at"] = a.ExpiresAt.UTC().Format(time.RFC3339)
+		key += ":" + a.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return port.AuditEntry{
+		TenantID:        &tenantID,
+		EntryType:       "billing.token_addon.expiry_deferred",
+		Action:          "expiry_deferred",
+		SourceEventType: "TokenAddonExpiryDeferred",
+		Actor:           port.CommercialSystemActor,
+		Target:          &port.AuditTarget{Type: "quota_addon", ID: a.ID.String()},
+		OccurredAt:      now,
+		Metadata:        meta,
+		IdempotencyKey:  uuid.NewSHA1(uuid.NameSpaceDNS, []byte(key)).String(),
+	}
 }

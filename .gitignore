@@ -59,7 +59,7 @@ bin/
 .claude/worktrees/
 .claude/scheduled_tasks.lock
 
-# Staged PascalCase Glue schema copies (from make schema-register / CI)
+# Staged Glue schema copies, named by event type (from make schema-register / CI)
 .tmp/
 
 # Temporary files

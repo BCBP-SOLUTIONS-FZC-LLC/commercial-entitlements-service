@@ -1,8 +1,9 @@
 package http
 
-// D-015: tenant route gate (LLD §5.2, §5.3 ENT-T1, §17).
+// ENT-T1 tenant route gate (LLD §5.2, §5.3, §17): tenantAdminRequired.
 // GET /api/v1/tenants/:id/entitlements requires x-tenant-id == :id AND a
-// tenant_owner or tenant_admin role; otherwise 403 with errorCode "forbidden".
+// tenant_owner or tenant_admin role; otherwise 403 with errorCode FORBIDDEN
+// (errorCode is per status, LLD §17 as built).
 
 import (
 	"context"
@@ -33,9 +34,9 @@ func (f *countingEffectiveSvc) GetEffectiveSet(ctx context.Context, tenantID uui
 	return f.fakeEffectiveSvc.GetEffectiveSet(ctx, tenantID)
 }
 
-// ── Unit tests: tenantAccessRequired after tenantIDGate ───────────────────
+// ── Unit tests: tenantAdminRequired after tenantIDGate ────────────────────
 
-// runTenantGate runs tenantIDGate + tenantAccessRequired for path :id with the
+// runTenantGate runs tenantIDGate + tenantAdminRequired for path :id with the
 // given request context (nil = none) and reports whether the next handler ran.
 func runTenantGate(t *testing.T, pathID string, rc *gincommon.RequestContextData) (*httptest.ResponseRecorder, bool) {
 	t.Helper()
@@ -50,7 +51,7 @@ func runTenantGate(t *testing.T, pathID string, rc *gincommon.RequestContextData
 			c.Next()
 		},
 		tenantIDGate(),
-		tenantAccessRequired(),
+		tenantAdminRequired(),
 		func(c *gin.Context) { reached = true; c.Status(http.StatusOK) },
 	)
 	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tenants/"+pathID+"/entitlements", nil))
@@ -85,7 +86,7 @@ func TestTenantGate_MatchingTenant_UpperCaseHeader_Passes(t *testing.T) {
 func TestTenantGate_TenantMismatch_403Forbidden(t *testing.T) {
 	w, reached := runTenantGate(t, uuid.NewString(), rcFor(uuid.NewString(), RoleTenantOwner))
 	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Equal(t, "forbidden", problemErrorCode(t, w))
+	assert.Equal(t, "FORBIDDEN", problemErrorCode(t, w))
 	assert.False(t, reached)
 }
 
@@ -100,7 +101,7 @@ func TestTenantGate_MatchingTenant_WrongOrNoRole_403Forbidden(t *testing.T) {
 			id := uuid.New()
 			w, reached := runTenantGate(t, id.String(), rcFor(id.String(), roles...))
 			assert.Equal(t, http.StatusForbidden, w.Code)
-			assert.Equal(t, "forbidden", problemErrorCode(t, w))
+			assert.Equal(t, "FORBIDDEN", problemErrorCode(t, w))
 			assert.False(t, reached)
 		})
 	}
@@ -111,16 +112,10 @@ func TestTenantGate_MissingOrInvalidCallerTenant_403Forbidden(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w, reached := runTenantGate(t, uuid.NewString(), rcFor(tid, RoleTenantOwner))
 			assert.Equal(t, http.StatusForbidden, w.Code)
-			assert.Equal(t, "forbidden", problemErrorCode(t, w))
+			assert.Equal(t, "FORBIDDEN", problemErrorCode(t, w))
 			assert.False(t, reached)
 		})
 	}
-}
-
-func TestTenantGate_NoRequestContext_401(t *testing.T) {
-	w, reached := runTenantGate(t, uuid.NewString(), nil)
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
-	assert.False(t, reached)
 }
 
 func TestTenantGate_NonUUIDPath_Still400(t *testing.T) {
@@ -181,7 +176,7 @@ func TestTenantRoute_TenantMismatch_403Forbidden_ServiceNotCalled(t *testing.T) 
 	svc := &countingEffectiveSvc{fakeEffectiveSvc: &fakeEffectiveSvc{}}
 	w := callTenantRoute(t, svc, uuid.NewString(), uuid.NewString(), RoleTenantAdmin)
 	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Equal(t, "forbidden", problemErrorCode(t, w))
+	assert.Equal(t, "FORBIDDEN", problemErrorCode(t, w))
 	assert.Equal(t, 0, svc.getCalls)
 }
 
@@ -192,7 +187,7 @@ func TestTenantRoute_WrongOrNoRole_403Forbidden_ServiceNotCalled(t *testing.T) {
 			id := uuid.NewString()
 			w := callTenantRoute(t, svc, id, id, roles)
 			assert.Equal(t, http.StatusForbidden, w.Code)
-			assert.Equal(t, "forbidden", problemErrorCode(t, w))
+			assert.Equal(t, "FORBIDDEN", problemErrorCode(t, w))
 			assert.Equal(t, 0, svc.getCalls)
 		})
 	}

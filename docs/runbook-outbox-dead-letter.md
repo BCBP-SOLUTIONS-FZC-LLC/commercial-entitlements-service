@@ -18,7 +18,7 @@
    LIMIT 20;
    ```
 2. Inspect `last_error` for the failure reason.
-3. Check Glue Schema Registry — is `TenantEntitlementsChanged` `AVAILABLE`?
+3. Check Glue Schema Registry — is `tenant_entitlements_changed` (the `TenantEntitlementsChanged` schema) `AVAILABLE`?
    ```bash
    make schema-verify
    ```

@@ -139,7 +139,7 @@ Full package tree and architectural decisions: `.claude/architecture.md`
 
 ## API surface
 
-Three route groups, all under `/api/v1/`. All routes are **internal-only** (in-mesh mTLS + NetworkPolicy). No JWT parsing — every group requires the gateway identity headers `x-user-id` and `x-tenant-id` (401 otherwise); internal routes also need `x-service-token` or the Billing mTLS principal.
+Three route groups, all under `/api/v1/`. All routes are **internal-only** (in-mesh mTLS + NetworkPolicy). No JWT parsing — tenant and operator routes require the gateway identity headers `x-user-id` and `x-tenant-id` (401 otherwise); internal routes need `x-service-token` or an admitted mTLS principal (Billing, Usage & Metering, the ENT-I1 read callers).
 
 ### Internal routes — `/api/v1/internal/tenants/:id/`
 
@@ -147,7 +147,7 @@ Called by in-mesh services that need raw entitlement data or quota enforcement.
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
-| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404 tenant_not_found`, I-17 down → `503 upstream_unavailable`); response `limits.llm_token_quota_monthly.addon_balance` = active add-on balance included in `value`, omitted when 0 (EN-4) |
+| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404`, I-17 down → `503`); response `limits.llm_token_quota_monthly.addon_balance` = active add-on balance included in `value`, omitted when 0 (EN-4) |
 | `POST /api/v1/internal/tenants/:id/entitlements/recompute` | ENT-I1b | Trigger full 5-step recompute; body `{cause}` |
 | `GET /api/v1/internal/tenants/:id/plans/current` | ENT-I2 | Get the tenant's current plan definition |
 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | ENT-I3 | Record a quota drawdown (idempotent via `request_id`) |
@@ -158,7 +158,7 @@ Requires `x-tenant-id` equal to `:id` and the `tenant_owner` or `tenant_admin` r
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
-| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (tenant-scoped JWT) |
+| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (tenant-scoped JWT; `x-tenant-id` must equal `:id` and `x-tenant-roles` hold `tenant_owner` or `tenant_admin`, else `403`) |
 
 ### Operator routes — `/api/v1/operator/tenants/:id/`
 
@@ -168,7 +168,7 @@ Operator tooling (in-mesh mTLS). All mutations recorded in `override_history`.
 |---|---|---|
 | `GET /entitlements/overrides` | ENT-O1 | List all active overrides for a tenant |
 | `GET /entitlements/overrides/:limitKey` | ENT-O1 | Get a single active override |
-| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; body needs `record_version` (`0` = new), stale → `409 optimistic_lock_conflict`; `200` returns the updated effective set (ENT-I1 shape) |
+| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; body needs `record_version` (`0` = new), stale → `409` (optimistic lock conflict); `200` returns the updated effective set (ENT-I1 shape) |
 | `DELETE /entitlements/overrides/:limitKey` | ENT-O2 | Remove an override |
 | `GET /entitlements/overrides/:limitKey/history` | ENT-O1 | Full override lifecycle history |
 | `PUT /entitlements/trial-profile` | ENT-O3 | Assign or update trial profile |
@@ -199,8 +199,8 @@ Swagger UI: `GET /swagger/index.html` (requires `DOCS_ENABLED=true`)
 | `expires_at` | Validated as a future timestamp when provided |
 | `profile` (trial) | Validated against `domain.TrialProfile` ENUM |
 | `cause` (recompute) | Validated against `domain.EffectiveSetCause` ENUM |
-| `reason` (override PUT, add-on POST/DELETE, trial-profile PUT) | Required; validated by the service, empty → `400 reason_required` |
-| `record_version` (override PUT) | Required; `0` for a new override, otherwise the stored version; mismatch → `409 optimistic_lock_conflict` |
+| `reason` (override PUT, add-on POST/DELETE, trial-profile PUT) | Required; validated by the service, empty → `400` (reason required) |
+| `record_version` (override PUT) | Required; `0` for a new override, otherwise the stored version; mismatch → `409` (optimistic lock conflict) |
 | Request body (operator POST/PUT/PATCH) | At most 1 MiB; larger → `413 PAYLOAD_TOO_LARGE` |
 | Drawdown `request_id` | Deduped at repository layer (ENT-INV-3) — a duplicate returns the existing drawdown with no double-deduction |
 
@@ -313,7 +313,7 @@ service layer  ──(same tx)──▶  outbox_events (Postgres)
                                outbox runner (OUTBOX_POLL_INTERVAL)
                                       │
                                       ▼
-                         SNS: commercial.entitlements.events   (LocalStack)
+                         SNS: entitlement-events   (LocalStack)
                                       │
                     SNS fan-out to downstream SQS queues
 ```
@@ -403,9 +403,9 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 
 | Topic | Guidance |
 |---|---|
-| **Three-layer isolation** | Kubernetes NetworkPolicy (commercial namespace only); PostgreSQL RLS (`FORCE ROW LEVEL SECURITY` + `tenant_isolation` policy on `app.tenant_id` GUC); audit-tagged writes via platform-audit outbox |
+| **Three-layer isolation** | Kubernetes NetworkPolicy (the commercial namespace, plus Billing and the enabled `readCallers` by namespace and pod labels, confined to GET ENT-I1); PostgreSQL RLS (`FORCE ROW LEVEL SECURITY` + `tenant_isolation` policy on `app.tenant_id` GUC); audit-tagged writes via platform-audit outbox |
 | **RLS-6** | `app.tenant_id` is `SET LOCAL` (transaction-scoped) on every pool checkout — a pooled PgBouncer connection can never leak a GUC value to the next caller; CI greps for any non-`LOCAL` `SET` as a forbidden pattern |
-| **Cross-tenant admin** | Requires the `BYPASSRLS` role (`SYSTEM_DATABASE_URL`) — used only by reconciler jobs' cross-tenant sweeps; never the app role |
+| **Cross-tenant admin** | Requires the `BYPASSRLS` role (`SYSTEM_DATABASE_URL`) — used only by `cmd/reconciler` and `cmd/worker` for cross-tenant listings and sweeps; never the app role |
 | **No JWT parsing** | This service trusts gateway/mesh-injected headers and NetworkPolicy; callers are authenticated by the mesh, not by this service |
 | **Input boundary** | `limit_key` validated against `domain.KnownLimitKeys`; `tenant_id` validated as UUID; body-supplied values never trusted for authorization |
 
@@ -449,7 +449,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 |---|---|---|
 | `DATABASE_URL` | — | App pool DSN (PgBouncer); required |
 | `MIGRATION_DATABASE_URL` | — | Direct Postgres DSN for schema migrations (bypasses PgBouncer) |
-| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for reconciler sweeps; required in non-dev |
+| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for the reconciler and the Temporal worker; required in non-dev (both refuse to start without it) |
 | `PG_MAX_CONNS` / `PG_MIN_CONNS` | `20` / `0` | Pool sizing |
 | `PG_STATEMENT_TIMEOUT` / `PG_LOCK_TIMEOUT` | `5s` / `2s` | Per-transaction Postgres timeouts |
 | `RUN_MIGRATIONS` | `true` | Set `false` in Kubernetes replicas (the Helm migrate Job owns the schema) |
@@ -463,8 +463,11 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | **Required outside dev.** SNS topic for `tenant_entitlements_changed` |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing lifecycle events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to `/api/v1/internal` and confined to GET ENT-I1 (B-2). Unset disables principal admission |
+| `ENT_I1_READ_PRINCIPALS` | — (Helm: the enabled `readCallers`, where Istio is enforced; staging and prod: `cluster.local/ns/tender-app/sa/llm-retrieval-generation`) | Comma-separated mTLS principals of the other callers admitted to GET ENT-I1 only (AI team C-1; Workflow W-3/W-4 once enabled). Empty admits none |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to `/api/v1/internal`, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
 | `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it and defers on failure. Requires `USAGE_METERING_BASE_URL` |
+| `FEATURE_CONVERSION_RESET` | `true` | ENT-D13e (P-6 Option B): on `TenantConverted`, record the reset, delete the month's token counter and rewrite the ceiling with `S = 0`. Must equal Usage & Metering's value in every environment; `false` is the joint rollback state |
+| `FEATURE_AUDIT_EXPIRY_DEFERRED` | `false` | Write AL-5 `billing.token_addon.expiry_deferred` on a pack's first deferral (reconciler `addon-expiry`). On once `iam-audit-log` v0.6.0 is deployed in the environment |
 | `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL for UM-I2 (reconciler `addon-expiry` only) |
 | `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | — | Tenant lifecycle events queue |
@@ -477,7 +480,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `OUTBOX_RETENTION_DAYS` | `8` | `outbox-prune` job retention |
 | `PROCESSED_EVENTS_TTL_DAYS` | `8` | Consumer dedup retention (must be > 7-day SQS maximum retention) |
 | `RECONCILER_JOB` / `RECONCILER_TIMEOUT` / `RECONCILER_BATCH_LIMIT` | — / `15m` / `500` | Reconciler dispatcher tunables |
-| `PROMETHEUS_PUSHGATEWAY_URL` | — | Where each reconciler run pushes metrics; empty skips the push |
+| `PROMETHEUS_PUSHGATEWAY_URL` | — (Helm: `http://pushgateway.observability.svc.cluster.local:9091`) | Where each reconciler run pushes metrics; empty skips the push. Needed for every reconciler metric and the ENT-D8 deferral alert |
 | `APP_NAME` / `APP_ENV` / `APP_PORT` | `commercial-entitlements` / `dev` / `8080` | Service identity and HTTP port |
 | `METRICS_PORT` | `9090` | Dedicated `/metrics` listener (separate from `APP_PORT`) |
 | `DOCS_ENABLED` / `DOCS_AUTH_TOKEN` | `false` / — | Swagger UI gating outside dev |
@@ -509,11 +512,12 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 | Caller | Endpoints used | Purpose |
 |---|---|---|
 | **Quota Enforcer / Usage & Metering** | ENT-I3 `POST /internal/tenants/:id/entitlements/drawdown` | Record a quota deduction; idempotent via `request_id`; raises shortfall if packs exhausted |
-| **In-mesh services** (any service that gate-checks features) | ENT-I1 `GET /internal/tenants/:id/entitlements` | Read the latest effective set; only a first-ever read (no snapshot yet) computes it once (LLD §8.1c) |
+| **In-mesh services** (with `x-service-token` or an admitted principal) | ENT-I1 `GET /internal/tenants/:id/entitlements` | Read the latest effective set; only a first-ever read (no snapshot yet) computes it once (LLD §8.1c) |
 | **In-mesh services / BFF** | ENT-I1b `POST /internal/tenants/:id/entitlements/recompute` | Trigger a full 5-step recompute when the caller knows state has changed |
 | **In-mesh services** | ENT-I2 `GET /internal/tenants/:id/plans/current` | Read the tenant's current plan definition from cache |
 | **Operator tooling** | ENT-O1..O7 (overrides, trial profile, addons, shortfalls) | Lifecycle management of overrides, addon packs, trial profiles, shortfall resolution |
 | **Billing Service** (mTLS principal `cluster.local/ns/billing/sa/commercial-billing`) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Add-on eligibility and purchase checks (`addon_eligibility.llm_tokens`, `limits.llm_token_quota_monthly`). Add-on grants arrive as `TenantQuotaAddOnChanged` events, not HTTP |
+| **AI team Retrieval and Generation API** (mTLS principal `cluster.local/ns/tender-app/sa/llm-retrieval-generation`; Helm `readCallers`, C-1; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `feature_flags` (`dedicated_workflow_queue`) when a run starts. Workflow Definition (W-3, `workflow-app/workflow-definition-service`) and the Execution API (W-4, `workflow-app/workflow-execution-service-api`) are admitted the same way |
 
 ### 3. Async event dependencies
 
@@ -530,7 +534,7 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 
 | Event | Topic | Consumers |
 |---|---|---|
-| `tenant_entitlements_changed` | `commercial.entitlements.events` → `SNS_TOPIC_ENTITLEMENTS_ARN` | **Audit Log Service** (catch-all — every change event); **Usage & Metering** (quota ceiling refresh on new snapshot); any downstream service that needs to know when a tenant's limits change |
+| `tenant_entitlements_changed` | `entitlement-events` → `SNS_TOPIC_ENTITLEMENTS_ARN` | **Audit Log Service** (catch-all — every change event); **Usage & Metering** (quota ceiling refresh on new snapshot); any downstream service that needs to know when a tenant's limits change |
 
 **Wire format and idempotency:** when `GLUE_REGISTRY_ENTITLEMENTS_NAME` is set, the event payload is wrapped with an 18-byte Glue header (`[0x03][0x00][16-byte schema version UUID]`). The version UUID is resolved once at startup via `GetSchemaByDefinition` — a missing registration is a startup failure, not a runtime error. Consumer dedup: every event processed via `inbox.Store.Process` → `INSERT INTO processed_events ON CONFLICT DO NOTHING` before any side effect.
 
@@ -540,7 +544,7 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 |---|---|
 | **PostgreSQL** (`commercial_entitlements` DB) | Primary store — 8 tables, `FORCE ROW LEVEL SECURITY`; `app.tenant_id` GUC bound transaction-locally; PgBouncer transaction pooling |
 | **Valkey** (Redis-compatible) | Advisory cache (`ent:tenant:*` 5 min; `ent:plans:*` 10 min; `quota:tenant:*` 32 days; `quota:usage:*` TTL set by the Rate Limit Service, month M−2 deleted by `quota-reset`) — a miss or outage falls through to Postgres, never a hard failure (CACHE-1) |
-| **AWS SNS** | One topic: `commercial.entitlements.events` (1 event type via `events.Publisher`) |
+| **AWS SNS** | One topic: `entitlement-events` (1 event type via `events.Publisher`) |
 | **AWS SQS** | 4 inbound queues (billing, tenant, catalog, membership — each with a `-dlq`, `maxReceiveCount=5`) |
 | **AWS Glue Schema Registry** | `commercial-entitlements-events` — version UUIDs resolved once at startup; consumers strip the header and validate against embedded schemas |
 | **Temporal** (optional) | `CatalogFanoutWorkflow` — fans out `Recompute` to all tenants on a changed plan; skipped when `TEMPORAL_HOST_PORT` is unset |

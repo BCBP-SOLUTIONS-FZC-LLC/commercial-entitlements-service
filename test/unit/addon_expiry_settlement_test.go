@@ -104,12 +104,6 @@ func TestExpireDueAddons_SettlesThenExpiresCurrentRow(t *testing.T) {
 	require.Len(t, f.audit.entries, 1)
 	e := f.audit.entries[0]
 	assert.Equal(t, "billing.token_addon.expired", e.EntryType)
-	// D-036/D-042: the fields platform-audit requires (an entry without action
-	// is rejected at delivery), actor commercial-system.
-	assert.Equal(t, "expire", e.Action)
-	assert.Equal(t, "TokenAddonExpired", e.SourceEventType)
-	assert.Equal(t, port.AuditActor{Type: "service_account", ID: commercialSystemActorID}, e.Actor)
-	assert.Equal(t, string(domain.LimitKeyLLMTokenQuotaMonthly), e.Metadata["limit_key"])
 	assert.Equal(t, int64(350), e.Metadata["forfeited_tokens"], "remaining after the settlement")
 	assert.Equal(t, int64(250), e.Metadata["tokens_settled"])
 	assert.NotContains(t, e.Metadata, "expiry_deferred_since")

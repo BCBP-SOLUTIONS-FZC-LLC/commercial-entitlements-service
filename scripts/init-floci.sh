@@ -5,7 +5,7 @@
 # /etc/floci/init/ready.d/.
 #
 # Creates:
-#   5 SNS topics         — commercial-entitlements-events (produced by this service),
+#   5 SNS topics         — entitlement-events (produced by this service),
 #                          billing-events, iam-tenant-events, iam-catalog-events,
 #                          iam-membership-events (owned by other services; stand-ins
 #                          for their Terraform so local dev receives inbound events)
@@ -15,9 +15,10 @@
 #   SNS→SQS subs         — with EventType filter policies matching each consumer's
 #                          case statement in internal/adapter/inbound/consumer/
 #   1 Glue registry      — commercial-entitlements-events
-#   1 Glue schema        — tenant_entitlements_changed (registered from the same
+#   1 Glue schema        — tenant_entitlements_changed, the name GlueCodec
+#                          resolves (domain event type), registered from the same
 #                          JSON Schema Draft-07 file eventbus.GlueCodec ships)
-#   Fan-out queues        — downstream consumers of commercial-entitlements-events
+#   Fan-out queues        — downstream consumers of entitlement-events
 #
 # The docker-compose `floci` service mounts this repo's
 # internal/adapter/outbound/eventbus/schemas/ directory read-only at
@@ -105,7 +106,7 @@ register_schema() {
 # ── SNS topics ────────────────────────────────────────────────────────────────
 
 # Produced by this service.
-aws sns create-topic --name commercial-entitlements-events >/dev/null
+aws sns create-topic --name entitlement-events >/dev/null
 
 # Owned by other services; created here so inbound subscriptions work in local dev.
 aws sns create-topic --name billing-events         >/dev/null
@@ -152,17 +153,17 @@ create_queue_with_dlq membership-entitlements-q
 subscribe_queue iam-membership-events membership-entitlements-q \
   '{"EventType": ["TenantMembershipsPurged","TenantStateChanged"]}'
 
-# ── Downstream fan-out of commercial-entitlements-events ─────────────────────
+# ── Downstream fan-out of entitlement-events ───────────────────────────────
 # In real deployments these belong to the consumer services; provisioning them
 # here lets local dev observe the full fan-out of TenantEntitlementsChanged.
 
 # Billing Service — enforces quota limits against the new effective set.
 create_queue_with_dlq billing-entl-fanout-q
-subscribe_queue commercial-entitlements-events billing-entl-fanout-q
+subscribe_queue entitlement-events billing-entl-fanout-q
 
 # Audit Log — catch-all for compliance logging of entitlement changes.
 create_queue_with_dlq audit-entl-fanout-q
-subscribe_queue commercial-entitlements-events audit-entl-fanout-q
+subscribe_queue entitlement-events audit-entl-fanout-q
 
 # ── Glue Schema Registry (LLD §7.3.1) ────────────────────────────────────────
 # One registry matching the single SNS topic. Populated from the JSON Schema
@@ -171,9 +172,9 @@ subscribe_queue commercial-entitlements-events audit-entl-fanout-q
 
 aws glue create-registry --registry-name commercial-entitlements-events >/dev/null
 
-# tenant_entitlements_changed — the one event this service produces (schema
-# name = event type, as GlueCodec resolves it and CI registers it in
-# .github/scripts/stage-produced-event-schemas.sh).
+# TenantEntitlementsChanged — the one event this service produces. The Glue
+# schema name is its event type, tenant_entitlements_changed: GlueCodec resolves
+# that name at startup and the server panics if it is missing (EC-2).
 register_schema commercial-entitlements-events \
   tenant_entitlements_changed.json \
   tenant_entitlements_changed

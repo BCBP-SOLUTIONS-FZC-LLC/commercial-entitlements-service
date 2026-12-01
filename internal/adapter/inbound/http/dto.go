@@ -11,10 +11,12 @@ import (
 // ── Effective Set ─────────────────────────────────────────────────────────
 
 type EffectiveSetResponse struct {
-	TenantID     uuid.UUID                     `json:"tenant_id"`
-	Version      int64                         `json:"version"`
-	PlanCode     string                        `json:"plan_code"`
-	State        string                        `json:"state"`
+	TenantID uuid.UUID `json:"tenant_id"`
+	Version  int64     `json:"version"`
+	PlanCode string    `json:"plan_code"`
+	// State is the tenant's entitlement state (LLD §5.4, EC-4). Information
+	// only: no state changes a limit. read_only is never emitted.
+	State        string                        `json:"state" enums:"active,trial,grace_period,suspended,offboarded,provisioning"`
 	FeatureFlags []string                      `json:"feature_flags"`
 	ModelTier    string                        `json:"model_tier"`
 	Limits       map[string]LimitValueResponse `json:"limits"`
@@ -51,12 +53,19 @@ func effectiveSetToResponse(es *domain.EffectiveSet) EffectiveSetResponse {
 		}
 		limits[string(k)] = lv
 	}
+	// The contract (LLD §5.2) says feature_flags is always an array, never
+	// null: Workflow Execution and the AI team treat a non-array as an
+	// unreadable answer and fall back.
+	flags := es.FeatureFlags
+	if flags == nil {
+		flags = []string{}
+	}
 	return EffectiveSetResponse{
 		TenantID:         es.TenantID,
 		Version:          es.Version,
 		PlanCode:         es.PlanCode,
 		State:            string(es.State),
-		FeatureFlags:     es.FeatureFlags,
+		FeatureFlags:     flags,
 		ModelTier:        es.ModelTier,
 		Limits:           limits,
 		TrialProfile:     es.TrialProfile,
@@ -313,6 +322,8 @@ type TrialAssignmentResponse struct {
 
 type SetTrialOverrideBody struct {
 	Value *int64 `json:"value"` // null = unlimited
+	// Reason is optional; recorded on the AL-5 audit entry when given.
+	Reason string `json:"reason,omitempty" example:"Partner evaluation needs a higher token quota"`
 }
 
 type TrialOverrideResponse struct {

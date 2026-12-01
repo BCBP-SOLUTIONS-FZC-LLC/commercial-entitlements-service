@@ -90,6 +90,7 @@ func (h *TrialHandler) SetOverride(c *gin.Context) {
 		LimitKey: key,
 		Value:    body.Value,
 		SetBy:    actorID,
+		Reason:   body.Reason,
 	})
 	if err != nil {
 		HandleError(c, err)
@@ -112,8 +113,9 @@ func (h *TrialHandler) RemoveOverride(c *gin.Context) {
 	key := domain.LimitKey(c.Param("limitKey"))
 
 	err := h.trialSvc.RemoveTrialOverride(c.Request.Context(), port.RemoveTrialOverrideRequest{
-		TenantID: tenantID,
-		LimitKey: key,
+		TenantID:  tenantID,
+		LimitKey:  key,
+		RemovedBy: actorFromClaims(c),
 	})
 	if err != nil {
 		HandleError(c, err)

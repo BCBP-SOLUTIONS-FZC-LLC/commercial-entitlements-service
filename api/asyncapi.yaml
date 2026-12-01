@@ -2,7 +2,7 @@ asyncapi: "3.0.0"
 
 info:
   title: Commercial Entitlements Service — Event Contracts
-  version: "1.6.0"
+  version: "1.7.0"
   description: |
     Publishes `tenant_entitlements_changed` whenever a tenant's effective
     entitlement set is recomputed.
@@ -40,7 +40,7 @@ servers:
 
 channels:
   tenantEntitlements:
-    address: "arn:aws:sns:{region}:{account}:iam-entitlements-events"
+    address: "arn:aws:sns:{region}:{account}:entitlement-events"
     description: "SNS topic for all entitlement change events."
     bindings:
       sns:
@@ -161,10 +161,27 @@ operations:
 components:
   messages:
     TenantEntitlementsChanged:
-      name: TenantEntitlementsChanged
+      # The event type on the wire (envelope type, SNS EventType attribute and
+      # Glue schema name) is tenant_entitlements_changed; subscription filters
+      # and consumers match on that string (UM E-1, 1 Dec 2026). The component
+      # key and title keep the HLD's name, TenantEntitlementsChanged.
+      name: tenant_entitlements_changed
       title: Tenant Entitlements Changed
       summary: "A tenant's effective entitlement set has been recomputed."
+      description: |
+        Event type on the wire: `tenant_entitlements_changed` (envelope `type`,
+        SNS `EventType` message attribute, Glue schema name). An SNS
+        subscription filter for this event is
+        `{"EventType": ["tenant_entitlements_changed"]}`. The PascalCase
+        `TenantEntitlementsChanged` is only the HLD's name for it and never
+        appears on the wire.
       contentType: application/json
+      bindings:
+        sns:
+          messageAttributes:
+            EventType:
+              type: String
+              value: tenant_entitlements_changed
       payload:
         $ref: "#/components/schemas/TenantEntitlementsChangedPayload"
 

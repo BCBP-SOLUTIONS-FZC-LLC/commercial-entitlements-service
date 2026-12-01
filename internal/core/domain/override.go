@@ -41,3 +41,16 @@ type OverrideHistory struct {
 	ActorID   uuid.UUID
 	CreatedAt time.Time
 }
+
+// OverrideExpiryResult summarises one run of subscription-override expiry.
+type OverrideExpiryResult struct {
+	// Due is the number of overrides past expires_at at the start of the run.
+	Due int
+	// Expired overrides were removed (history and AL-5 entry written).
+	Expired int
+	// Failed overrides hit an error and are retried next run.
+	Failed int
+	// RecomputeFailed counts expired overrides whose tenant recompute
+	// failed; the limit stays stale until the tenant's next recompute.
+	RecomputeFailed int
+}

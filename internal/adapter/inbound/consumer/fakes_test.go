@@ -166,26 +166,14 @@ func (c *fakeCacheConsumer) Close() error                                    { r
 
 // ── fakeTrialSvc ──────────────────────────────────────────────────────────
 
-type convertCall struct {
-	tenantID uuid.UUID
-	eventID  string
-}
-
 type fakeTrialSvc struct {
-	purgeErr     error
-	purgeCalls   []uuid.UUID
-	convertErr   error
-	convertCalls []convertCall
+	purgeErr   error
+	purgeCalls []uuid.UUID
 }
 
 func (f *fakeTrialSvc) PurgeTrialForTenant(_ context.Context, tenantID uuid.UUID) error {
 	f.purgeCalls = append(f.purgeCalls, tenantID)
 	return f.purgeErr
-}
-
-func (f *fakeTrialSvc) ConvertTrialForTenant(_ context.Context, tenantID uuid.UUID, eventID string) error {
-	f.convertCalls = append(f.convertCalls, convertCall{tenantID: tenantID, eventID: eventID})
-	return f.convertErr
 }
 
 func (f *fakeTrialSvc) AssignTrialProfile(_ context.Context, _ port.AssignTrialProfileRequest) (*domain.TenantTrialAssignment, error) {

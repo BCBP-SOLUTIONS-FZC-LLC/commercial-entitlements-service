@@ -14,7 +14,7 @@ On the consume side: `events.GlueDecodeCodec` strips the 18-byte header without 
 
 | Registry | Env var | Schema | Glue name |
 |---|---|---|---|
-| `commercial-entitlements-events` | `GLUE_REGISTRY_ENTITLEMENTS_NAME` | `tenant_entitlements_changed.json` | `TenantEntitlementsChanged` |
+| `commercial-entitlements-events` | `GLUE_REGISTRY_ENTITLEMENTS_NAME` | `tenant_entitlements_changed.json` | `tenant_entitlements_changed` (the event type, which `GlueCodec` resolves) |
 
 ## Schema version lifecycle
 

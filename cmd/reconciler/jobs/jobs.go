@@ -54,9 +54,11 @@ type Context struct {
 	EffectSvc  port.EffectiveSetService
 	// AddonExpirer runs addon-expiry (ENT-D8); service.AddonService.
 	AddonExpirer AddonExpirer
-	TrialSvc     port.TrialService
-	Cache        port.Cache
-	Snapshots    SnapshotLister
+	// OverrideExpirer runs override-expiry; service.OverrideService.
+	OverrideExpirer OverrideExpirer
+	TrialSvc        port.TrialService
+	Cache           port.Cache
+	Snapshots       SnapshotLister
 	// Ceiling supplies the ENT-D13a add-back for quota-reset's ceiling rewrite.
 	// Nil means V alone (no add-back).
 	Ceiling CeilingComputer
@@ -66,9 +68,6 @@ type Context struct {
 	AppliedPlans AppliedPlanStore
 	PlanTenants  PlanTenantLister
 	Inbox        PruneableInbox
-	// ExpiryAudit builds the override-expiry AL-5 entry (D-042). Add-on
-	// expiry is audited by AddonExpirer (AddonService.ExpireDueAddons).
-	ExpiryAudit OverrideExpiredAudit
 
 	OutboxRunner *outbox.Runner
 	Logger       port.SlogStyleLogger
@@ -78,19 +77,4 @@ type Context struct {
 	OutboxRetentionDays    int
 	ProcessedEventsTTLDays int
 	InboxConsumers         []string
-}
-
-// recordExpiryAudit writes an expiry AL-5 entry in the job's transaction
-// (D-042), as service.recordAudit does: no recorder in ctx is skipped and a
-// recorder error is only logged, so audit never blocks the expiry write
-// (AUDIT-CALLER-1).
-func recordExpiryAudit(txCtx context.Context, jctx *Context, entry port.AuditEntry) {
-	rec, ok := port.AuditRecorderFromContext(txCtx)
-	if !ok {
-		jctx.Logger.Warn("expiry audit: recorder not in context, skipping", "entry_type", entry.EntryType)
-		return
-	}
-	if err := rec.Record(txCtx, entry); err != nil {
-		jctx.Logger.Warn("expiry audit: record failed", "entry_type", entry.EntryType, "error", err.Error())
-	}
 }

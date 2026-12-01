@@ -5,19 +5,19 @@
 - **Route prefix:** `/api/v1/` with three route groups: `/api/v1/internal/`, `/api/v1/tenants/`, `/api/v1/operator/`. Service is **internal-only** — no public internet exposure; called only by in-mesh services over mTLS.
 - **Source of truth:** `internal/adapter/inbound/http/router.go`.
 - Middleware: `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s) → `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → route-specific gates.
-- Content type `application/json`. Timestamps RFC 3339 UTC. Errors are problem+json; `errorCode` carries the LLD §17 snake_case domain code (e.g. `reason_required`).
-- All routes require the `x-user-id` and `x-tenant-id` headers (set by the calling service; 401 otherwise); RLS enforces the boundary.
+- Content type `application/json`. Timestamps RFC 3339 UTC. Errors are RFC 9457 problem+json; `errorCode` is per HTTP status (e.g. `NOT_FOUND`, `BAD_REQUEST`; LLD §17 as built).
+- All routes require `x-tenant-id` header (set by the calling service); RLS enforces the boundary.
 - Swagger UI: `GET /swagger/index.html` (requires `DOCS_ENABLED=true`; `DOCS_AUTH_TOKEN` required in staging/prod). Generate with `make swag`.
 
 ## Endpoint Catalogue
 
 ### Internal routes — `/api/v1/internal/tenants/:id/`
 
-Called by in-mesh services that need raw entitlement data or quota enforcement. No JWT; identity headers required, then `x-service-token` or the Billing mTLS principal (401 otherwise); NetworkPolicy enforced.
+Called by in-mesh services that need raw entitlement data or quota enforcement. No JWT; `x-service-token` or an admitted mTLS principal (Billing, Usage & Metering, the ENT-I1 read callers; 401 otherwise); NetworkPolicy enforced.
 
 | Method & Full Path | Ref | Purpose | Handler |
 |---|---|---|---|
-| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404 tenant_not_found`, I-17 down → `503 upstream_unavailable`) | `EntitlementHandler.GetEffectiveSetInternal`; response `limits.llm_token_quota_monthly.addon_balance` = active add-on balance included in `value`, omitted when 0 (EN-4) |
+| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no snapshot → one synchronous compute, I-17 404 → `404`, I-17 down → `503`) | `EntitlementHandler.GetEffectiveSetInternal`; response `limits.llm_token_quota_monthly.addon_balance` = active add-on balance included in `value`, omitted when 0 (EN-4) |
 | `POST /api/v1/internal/tenants/:id/entitlements/recompute` | ENT-I1b | Trigger full 5-step recompute; body `{cause}` | `EntitlementHandler.Recompute` |
 | `GET /api/v1/internal/tenants/:id/plans/current` | ENT-I2 | Get the tenant's current plan definition | `PlansHandler.GetCurrentPlan` |
 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | ENT-I3 | Record a quota drawdown (idempotent via `request_id`) | `AddonHandler.RecordDrawdownInternal` |
@@ -28,7 +28,7 @@ Requires `x-tenant-id` equal to `:id` and the `tenant_owner` or `tenant_admin` r
 
 | Method & Full Path | Ref | Purpose | Handler |
 |---|---|---|---|
-| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (tenant-scoped JWT) | `EntitlementHandler.GetEffectiveSetTenant` |
+| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (tenant-scoped JWT; `tenantAdminRequired`: `x-tenant-id` = `:id`, role `tenant_owner` or `tenant_admin`) | `EntitlementHandler.GetEffectiveSetTenant` |
 
 ### Operator routes — `/api/v1/operator/tenants/:id/`
 
@@ -40,7 +40,7 @@ Operator tooling (in-mesh mTLS). All mutations are recorded in `override_history
 |---|---|---|---|
 | `GET /entitlements/overrides` | ENT-O1 | List all active overrides for a tenant | `OverrideHandler.List` |
 | `GET /entitlements/overrides/:limitKey` | ENT-O1 | Get a single active override | `OverrideHandler.Get` |
-| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; `record_version` required (`0` = new), stale → `409 optimistic_lock_conflict`; body over 1 MiB → `413`; `200` body is the updated effective set (ENT-I1 shape, D-028) | `OverrideHandler.Set` |
+| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override; `record_version` required (`0` = new), stale → `409` (optimistic lock conflict); body over 1 MiB → `413`; `200` body is the updated effective set (ENT-I1 shape, D-028) | `OverrideHandler.Set` |
 | `DELETE /entitlements/overrides/:limitKey` | ENT-O2 | Remove an override | `OverrideHandler.Remove` |
 | `GET /entitlements/overrides/:limitKey/history` | ENT-O1 | Full override lifecycle history | `OverrideHandler.History` |
 

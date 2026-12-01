@@ -4,8 +4,8 @@
 
 ### Tenant Isolation — Three Layers
 
-- **Layer 1** — Kubernetes NetworkPolicy: only `commercial` namespace service accounts reach `/api/v1/internal/`; no public internet exposure.
-- **Layer 2** — PostgreSQL RLS: `app.tenant_id` GUC, `ENABLE + FORCE ROW LEVEL SECURITY`. GUC bound **transaction-locally** (`SET LOCAL`) by `pgcommon.GUCSetFromContext` on every pool checkout. Never session-scoped (RLS-6).
+- **Layer 1** — Kubernetes NetworkPolicy: the `commercial` namespace, plus Billing and each enabled Helm `readCallers` entry (by namespace and pod labels, GET ENT-I1 only), reach `/api/v1/internal/`; no public internet exposure.
+- **Layer 2** — PostgreSQL RLS: `app.tenant_id` GUC, `ENABLE + FORCE ROW LEVEL SECURITY`. GUC bound **transaction-locally** (`SET LOCAL`) by `postgres.TenantGUCProvider` (tenant from `port.WithTenantID`) on every pool checkout. Never session-scoped (RLS-6).
 - **Layer 3** — Audit-tagged audit log via platform-audit outbox mode.
 
 ### Input Validation
@@ -21,7 +21,7 @@
 
 | Action | Required | Notes |
 |--------|----------|-------|
-| Read effective set | Calling service (in-mesh mTLS) | Identity headers (`x-user-id`, `x-tenant-id`) plus `x-service-token` or the Billing mTLS principal (`BILLING_CALLER_PRINCIPAL`); NetworkPolicy enforced |
+| Read effective set | Calling service (in-mesh mTLS) | No JWT; NetworkPolicy enforced; Billing and the ENT-I1 read callers admitted by mTLS principal (`BILLING_CALLER_PRINCIPAL`, `ENT_I1_READ_PRINCIPALS`), confined to GET ENT-I1 |
 | Trigger recompute | Calling service (in-mesh mTLS) | |
 | Set/remove overrides | Operator tooling (in-mesh) | Recorded in override_history and an AL-5 entry; PUT needs `record_version` |
 | Grant/revoke addon | Operator tooling (in-mesh); Billing only via `TenantQuotaAddOnChanged` event | Billing HTTP is confined to GET ENT-I1 (B-2) |
@@ -49,7 +49,7 @@ All metrics are Tier 3 service-specific (`commercial_entitlements_*`). Required 
 | `commercial_entitlements_addon_remove_total` | Counter | — | Addon packs removed by operator (ENT-O5 DELETE) |
 | `commercial_entitlements_addon_expire_total` | Counter | — | Addons swept by reconciler |
 | `commercial_entitlements_addon_expiry_deferrals_total` | Counter | — | Pack expiries deferred because UM-I2 settlement failed, or not attempted after three consecutive failures in the run (ENT-D8) |
-| `commercial_entitlements_addon_expiry_deferred_packs` | Gauge | — | Packs past `expires_at` still active awaiting settlement; set on each `addon-expiry` run that lists due packs, pushed via the Pushgateway (`PROMETHEUS_PUSHGATEWAY_URL`, empty in Helm today) |
+| `commercial_entitlements_addon_expiry_deferred_packs` | Gauge | — | Packs past `expires_at` still active awaiting settlement; set on each `addon-expiry` run that lists due packs, pushed via the Pushgateway (`PROMETHEUS_PUSHGATEWAY_URL`) |
 | `commercial_entitlements_addon_expiry_deferred_max_age_seconds` | Gauge | — | Age of the oldest deferral; alert `CommercialEntitlementsAddonExpiryDeferred` above Helm `addonExpiryDeferAlert` (6 h / 50 packs) |
 | `commercial_entitlements_drawdown_total` | Counter | `limit_key`, `shortfall` | Drawdown requests; `shortfall` ∈ `yes`\|`no` |
 | `commercial_entitlements_shortfall_raised_total` | Counter | `limit_key`, `status` | Shortfalls raised; `status` ∈ `auto_accepted`\|`pending_approval` |
@@ -71,7 +71,7 @@ All metrics are Tier 3 service-specific (`commercial_entitlements_*`). Required 
 
 ### Prometheus Pushgateway (reconciler)
 
-`cmd/reconciler/main.go` pushes metrics to `PROMETHEUS_PUSHGATEWAY_URL` after each CronJob run if the env var is set. Groups by `cronjob=<jobName>`.
+`cmd/reconciler/main.go` pushes metrics to `PROMETHEUS_PUSHGATEWAY_URL` after each CronJob run if the env var is set (Helm: the platform Pushgateway `http://pushgateway.observability.svc.cluster.local:9091`, all environments). Groups by `cronjob=<jobName>`. The push uses a context detached from the run's deadline; a failed push only logs a warning.
 
 ### SLOs
 
@@ -129,7 +129,7 @@ All reconciler jobs use the **system pool** (`SYSTEM_DATABASE_URL`, `BYPASSRLS`)
 
 **Two pools:**
 - **App pool** — `DATABASE_URL` via PgBouncer transaction pooling; RLS enforced; `BYPASSRLS = false`.
-- **System pool** — `SYSTEM_DATABASE_URL` direct Postgres; `BYPASSRLS = true`; used by reconciler sweeps.
+- **System pool** — `SYSTEM_DATABASE_URL` direct Postgres; `BYPASSRLS = true`; used by `cmd/reconciler` and `cmd/worker`.
 
 ## Configuration
 
@@ -139,7 +139,7 @@ See `.env-example` for the full list. Key env vars:
 |-----|---------|-------|
 | `DATABASE_URL` | — | App pool DSN (PgBouncer) |
 | `MIGRATION_DATABASE_URL` | — | Direct Postgres for migrations |
-| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for reconciler; required in non-dev |
+| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for the reconciler and the worker; required in non-dev |
 | `VALKEY_URL` | `localhost:6379` | Valkey advisory cache |
 | `IAM_CATALOG_BASE_URL` | — | IAM plan catalog endpoint |
 | `IAM_ORG_BASE_URL` | — | iam-org-membership base URL (I-17 plan-context); required — the server aborts at startup if unset |
@@ -149,8 +149,11 @@ See `.env-example` for the full list. Key env vars:
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | SNS topic for produced events |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to the internal group and confined to GET ENT-I1 (B-2). Unset disables principal admission |
+| `ENT_I1_READ_PRINCIPALS` | — (Helm sets it from the enabled `readCallers` where Istio is enforced: staging, prod) | Comma-separated mTLS principals of the other ENT-I1 read callers; each is confined to GET ENT-I1 by `readOnlyCallers` |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to the internal group, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
 | `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it; requires `USAGE_METERING_BASE_URL` |
+| `FEATURE_CONVERSION_RESET` | `true` | ENT-D13e (P-6 Option B): on `TenantConverted`, record the reset, delete the month's token counter and rewrite the ceiling with `S = 0`. Must equal Usage & Metering's value in every environment; `false` is the joint rollback state |
+| `FEATURE_AUDIT_EXPIRY_DEFERRED` | `false` | Write AL-5 `billing.token_addon.expiry_deferred` on a pack's first deferral (reconciler `addon-expiry`). On once `iam-audit-log` v0.6.0 is deployed in the environment |
 | `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL (UM-I2; reconciler only) |
 | `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | — | Tenant lifecycle queue |

@@ -110,7 +110,8 @@ type fakeSnapshotRepo struct {
 	getErr    error
 	upsertErr error
 	// if non-nil overrides the ENT-INV-1 logic and returns the given values
-	upsertFn func(snap *domain.EntitlementSnapshot) (bool, error)
+	upsertFn  func(snap *domain.EntitlementSnapshot) (bool, error)
+	deleteErr error
 }
 
 func newSnapshotRepo() *fakeSnapshotRepo {
@@ -136,6 +137,9 @@ func (r *fakeSnapshotRepo) Upsert(_ context.Context, snap *domain.EntitlementSna
 }
 
 func (r *fakeSnapshotRepo) Delete(_ context.Context, tenantID uuid.UUID) error {
+	if r.deleteErr != nil {
+		return r.deleteErr
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.snaps, tenantID)
@@ -169,6 +173,7 @@ type fakeOverrideRepo struct {
 	listExpiredErr error
 	expiredList    []domain.Override
 	listHistErr    error
+	insertHistErr  error
 }
 
 func newOverrideRepo() *fakeOverrideRepo {
@@ -233,6 +238,9 @@ func (r *fakeOverrideRepo) ListExpired(_ context.Context, _ time.Time) ([]domain
 }
 
 func (r *fakeOverrideRepo) InsertHistory(_ context.Context, h *domain.OverrideHistory) error {
+	if r.insertHistErr != nil {
+		return r.insertHistErr
+	}
 	r.mu.Lock()
 	r.history = append(r.history, *h)
 	r.mu.Unlock()
@@ -431,8 +439,11 @@ func (r *fakeAddonRepo) SumRemainingByTenantAndKey(_ context.Context, tenantID u
 // (Claim fails for any tenant), but GetForTenant only sees the caller's
 // tenant, as RLS does.
 type fakeRefundRepo struct {
-	mu   sync.Mutex
-	rows map[uuid.UUID]domain.QuotaAddonRefund
+	mu       sync.Mutex
+	rows     map[uuid.UUID]domain.QuotaAddonRefund
+	sumErr   error
+	claimErr error
+	getErr   error
 }
 
 func newRefundRepo() *fakeRefundRepo {
@@ -440,6 +451,9 @@ func newRefundRepo() *fakeRefundRepo {
 }
 
 func (r *fakeRefundRepo) Claim(_ context.Context, ref *domain.QuotaAddonRefund) (bool, error) {
+	if r.claimErr != nil {
+		return false, r.claimErr
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.rows[ref.BillingRef]; ok {
@@ -450,6 +464,9 @@ func (r *fakeRefundRepo) Claim(_ context.Context, ref *domain.QuotaAddonRefund) 
 }
 
 func (r *fakeRefundRepo) SumByAddon(_ context.Context, tenantID uuid.UUID, addonIDs []uuid.UUID) (map[uuid.UUID]int64, error) {
+	if r.sumErr != nil {
+		return nil, r.sumErr
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	want := make(map[uuid.UUID]bool, len(addonIDs))
@@ -466,6 +483,9 @@ func (r *fakeRefundRepo) SumByAddon(_ context.Context, tenantID uuid.UUID, addon
 }
 
 func (r *fakeRefundRepo) GetForTenant(_ context.Context, tenantID, billingRef uuid.UUID) (*domain.QuotaAddonRefund, error) {
+	if r.getErr != nil {
+		return nil, r.getErr
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	row, ok := r.rows[billingRef]
@@ -855,6 +875,7 @@ type fakeCache struct {
 	getEffSetFn     func(ctx context.Context, tenantID uuid.UUID) (*domain.EffectiveSet, error)
 	setEffSetErr    error
 	setQuotaCeilErr error
+	deleteCeilErr   error
 	getPlanFn       func(ctx context.Context, planCode string) (*domain.Plan, error)
 	setPlanErr      error
 }
@@ -920,6 +941,9 @@ func (c *fakeCache) SetQuotaCeiling(_ context.Context, tenantID uuid.UUID, limit
 }
 
 func (c *fakeCache) DeleteQuotaCeiling(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) error {
+	if c.deleteCeilErr != nil {
+		return c.deleteCeilErr
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.ceilings, tenantID.String()+":"+string(limitKey))

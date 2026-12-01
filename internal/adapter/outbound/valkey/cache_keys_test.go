@@ -67,6 +67,14 @@ func TestNewClient_RedissURL_NoPanic(t *testing.T) {
 	assert.NotPanics(t, func() { newClient("rediss://localhost:6380") })
 }
 
+// EC-3: "redis:6379" names a host called redis; it must not be read as a
+// redis:// URL with no host, which dials localhost.
+func TestNewClient_HostNamedRedis_DialsThatHost(t *testing.T) {
+	assert.Equal(t, "redis:6379", newClient("redis:6379").Options().Addr)
+	assert.Equal(t, "redis:6379", newClient("redis://redis:6379").Options().Addr)
+	assert.Equal(t, "valkey:6380", newClient("rediss://valkey:6380").Options().Addr)
+}
+
 func TestNewClient_EmptyAddress_NoPanic(t *testing.T) {
 	assert.NotPanics(t, func() { newClient("") })
 }
@@ -92,21 +100,6 @@ func TestNewClient_RedissURL_UsesURLPathWithTLS(t *testing.T) {
 	opts := newClient("rediss://h:6379").Options()
 	assert.Equal(t, "h:6379", opts.Addr)
 	assert.NotNil(t, opts.TLSConfig, "rediss:// enables TLS")
-}
-
-func TestIsRedisURL(t *testing.T) {
-	cases := map[string]bool{
-		"redis://redis:6379": true,
-		"rediss://h:6379":    true,
-		"redis:6379":         false,
-		"rediss:6379":        false,
-		"localhost:6379":     false,
-		"":                   false,
-		"http://redis:6379":  false,
-	}
-	for in, want := range cases {
-		assert.Equal(t, want, isRedisURL(in), in)
-	}
 }
 
 // ── New / WithLogger ──────────────────────────────────────────────────────

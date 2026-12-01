@@ -69,8 +69,8 @@ caller → EffectiveSetService.GetEffectiveSet(ctx, tenantID)
 If no snapshot exists (first-ever request, LLD §8.1c, D-011): synchronous
 `Recompute(ctx, tenantID, plan_change)` — I-17 + plan cache, first snapshot
 upsert + `TenantEntitlementsChanged` + cache warm — and its set is returned.
-I-17 `tenant_not_found` → `404 tenant_not_found`; I-17 unreachable →
-`503 upstream_unavailable`; nothing is written on either error. Serves ENT-I1
+I-17 `tenant_not_found` → `404`; I-17 unreachable →
+`503`; nothing is written on either error. Serves ENT-I1
 and ENT-T1.
 
 ## Quota Addon Drawdown (ENT-INV-3 Idempotency)
@@ -201,7 +201,7 @@ caller → PUT /api/v1/operator/tenants/:id/entitlements/trial-profile
          (a read error other than not-found fails the request)
       3. TxRunner.RunInTx:
            TrialRepository.UpsertAssignment({...})
-           recordAudit(AL-5 config.trial_profile.set; reason, previous_profile on change)
+           recordAudit(AL-5 config.trial_assignment.set; reason, previous_profile on change)
            COMMIT
       4. EffectiveSetService.Recompute(ctx, tenantID, TrialChange)  [advisory; failure logged]
 ```

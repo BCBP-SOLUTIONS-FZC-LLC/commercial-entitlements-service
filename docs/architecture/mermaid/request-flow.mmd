@@ -2,14 +2,14 @@ sequenceDiagram
     autonumber
     participant GW as Gateway / Caller
     participant H as HTTP Handler<br/>(http/handlers.go)
-    participant MW as Middleware<br/>(BindPathTenant + Auth)
+    participant MW as Middleware<br/>(tenantIDGate + tenantAdminRequired)
     participant SVC as EntitlementsService
     participant REPO as EntitlementRepository<br/>(postgres)
     participant CACHE as ValkeyCache
     participant DB as PostgreSQL
 
-    GW->>H: GET /api/v1/tenants/:id/effective-set
-    H->>MW: BindPathTenant → set tenant_id in ctx
+    GW->>H: GET /api/v1/tenants/:id/entitlements
+    H->>MW: tenantIDGate → port.WithTenantID(ctx, :id)
     MW->>H: ctx with tenant_id + auth claims
     H->>SVC: GetEffectiveSet(ctx, tenantID)
 

@@ -242,7 +242,7 @@ func TestGetEntitlements_StaleRecordVersion_ComputeSkipped(t *testing.T) {
 func TestBillingReadOnly_AllowedRoute_200(t *testing.T) {
 	r := gin.New()
 	allowedPath := "/api/v1/internal/tenants/:id/entitlements"
-	r.Use(billingReadOnly(""))
+	r.Use(readOnlyCallers(""))
 	r.GET(allowedPath, func(c *gin.Context) { c.Status(http.StatusOK) })
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/abc/entitlements", nil)
@@ -253,7 +253,7 @@ func TestBillingReadOnly_AllowedRoute_200(t *testing.T) {
 
 func TestBillingReadOnly_RecomputeDenied_403(t *testing.T) {
 	r := gin.New()
-	r.Use(billingReadOnly(""))
+	r.Use(readOnlyCallers(""))
 	r.POST("/api/v1/internal/tenants/:id/entitlements/recompute", func(c *gin.Context) { c.Status(http.StatusOK) })
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/internal/tenants/abc/entitlements/recompute", nil)
@@ -264,7 +264,7 @@ func TestBillingReadOnly_RecomputeDenied_403(t *testing.T) {
 
 func TestBillingReadOnly_NonBillingCaller_NotRestricted(t *testing.T) {
 	r := gin.New()
-	r.Use(billingReadOnly(""))
+	r.Use(readOnlyCallers(""))
 	r.POST("/api/v1/internal/tenants/:id/entitlements/drawdown", func(c *gin.Context) { c.Status(http.StatusCreated) })
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/internal/tenants/abc/entitlements/drawdown", nil)
@@ -449,7 +449,7 @@ func TestGetCurrentPlan_NoServiceToken_401(t *testing.T) {
 
 func TestBillingReadOnly_PlansDenied_403(t *testing.T) {
 	r := gin.New()
-	r.Use(billingReadOnly(""))
+	r.Use(readOnlyCallers(""))
 	r.GET("/api/v1/internal/tenants/:id/plans/current", func(c *gin.Context) { c.Status(http.StatusOK) })
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/abc/plans/current", nil)
@@ -621,7 +621,7 @@ func TestDrawdown_SumConstraint_SatisfiedAlways(t *testing.T) {
 
 func TestBillingReadOnly_DrawdownDenied_403(t *testing.T) {
 	r := gin.New()
-	r.Use(billingReadOnly(""))
+	r.Use(readOnlyCallers(""))
 	r.POST("/api/v1/internal/tenants/:id/entitlements/drawdown", func(c *gin.Context) { c.Status(http.StatusCreated) })
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/internal/tenants/abc/entitlements/drawdown", nil)
@@ -795,7 +795,7 @@ func TestSetOverride_EmptyReason_400(t *testing.T) {
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Set(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Equal(t, "reason_required", problemErrorCode(t, w))
+	assert.Equal(t, "BAD_REQUEST", problemErrorCode(t, w), "the service's reason check, not the binding's VALIDATION_FAILED")
 }
 
 func TestSetOverride_ExpiresAtInPast_400(t *testing.T) {
@@ -1310,7 +1310,7 @@ func TestAddAddon_ZeroTokens_400(t *testing.T) {
 func TestAddAddon_MissingReason_400(t *testing.T) {
 	tenantID := uuid.New()
 	// D-012: reason is no longer a binding rule; the request reaches the service,
-	// which returns ErrReasonRequired (AddonService.AddAddon) → 400 reason_required.
+	// which returns ErrReasonRequired (AddonService.AddAddon) → 400.
 	h := NewAddonHandler(&fakeAddonSvc{addErr: domain.NewError(domain.ErrReasonRequired, "reason is required")})
 	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{
 		"limit_key": "llm_token_quota_monthly", "total_tokens": int64(100_000),
@@ -1318,7 +1318,7 @@ func TestAddAddon_MissingReason_400(t *testing.T) {
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Add(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Equal(t, "reason_required", problemErrorCode(t, w))
+	assert.Equal(t, "BAD_REQUEST", problemErrorCode(t, w), "the service's reason check, not the binding's VALIDATION_FAILED")
 }
 
 func TestRemoveAddon_Unused_StatusRevoked(t *testing.T) {

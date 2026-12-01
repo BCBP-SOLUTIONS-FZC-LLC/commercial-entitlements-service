@@ -89,10 +89,6 @@ type TrialService interface {
 	GetTrialAssignment(ctx context.Context, tenantID uuid.UUID) (*domain.TenantTrialAssignment, error)
 	ListTrialOverrides(ctx context.Context, tenantID uuid.UUID) ([]domain.TrialEntitlementOverride, error)
 	PurgeTrialForTenant(ctx context.Context, tenantID uuid.UUID) error
-	// ConvertTrialForTenant deletes the tenant's trial data on TenantConverted
-	// and writes one AL-5 entry per deleted trial override (LLD §7.2, D-044).
-	// eventID is the TenantConverted envelope id (audit idempotency).
-	ConvertTrialForTenant(ctx context.Context, tenantID uuid.UUID, eventID string) error
 }
 
 // ── Request types ──────────────────────────────────────────────────────────
@@ -193,10 +189,13 @@ type SetTrialOverrideRequest struct {
 	LimitKey domain.LimitKey
 	Value    *int64 // nil = unlimited
 	SetBy    uuid.UUID
+	// Reason is optional; recorded on the AL-5 entry when given.
+	Reason string
 }
 
 // RemoveTrialOverrideRequest removes a trial-scoped limit override.
 type RemoveTrialOverrideRequest struct {
-	TenantID uuid.UUID
-	LimitKey domain.LimitKey
+	TenantID  uuid.UUID
+	LimitKey  domain.LimitKey
+	RemovedBy uuid.UUID
 }

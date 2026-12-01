@@ -24,23 +24,6 @@ import (
 // ErrNoTransaction is returned when Record is called outside TxRunner.RunInTx.
 var ErrNoTransaction = errors.New("auditrecorder: no transaction in context (call inside TxRunner.RunInTx)")
 
-// SourceService is the AL-5 source_service this service enqueues with (LLD §7.5).
-const SourceService = "commercial-entitlements"
-
-// ValidateEntry runs e through the same mapping (toEntry) and the same
-// platform-audit structural rules (audit.Validate, default metadata cap) that
-// the Enqueuer applies before writing a row. The Enqueuer fills SourceService
-// from its config, so it is set here too. Used by the audit contract tests; an
-// entry that fails here would be logged, counted and dropped in production.
-func ValidateEntry(e port.AuditEntry) error {
-	entry, err := toEntry(e)
-	if err != nil {
-		return err
-	}
-	entry.SourceService = SourceService
-	return audit.Validate(entry, e.IdempotencyKey, 0)
-}
-
 // AuditRecorder implements port.AuditRecorder.
 type AuditRecorder struct {
 	enq *auditoutbox.Enqueuer
@@ -84,6 +67,21 @@ func (r *AuditRecorder) RecordBatch(ctx context.Context, entries []port.AuditEnt
 		items = append(items, auditoutbox.Item{Entry: entry, Key: e.IdempotencyKey})
 	}
 	return r.enq.EnqueueBatch(ctx, tx, items)
+}
+
+// ValidateEntry applies platform-audit's enqueue-time checks (audit.Validate,
+// the same structural rules Audit Log applies to AL-5) to e as Record would
+// map it, with sourceService as the enqueuer sets it. An entry that fails is
+// dropped at enqueue (PA-INV-1), so tests run every entry the services build
+// through this. It does not check the entry type against Audit Log's
+// taxonomy, which Audit Log owns.
+func ValidateEntry(e port.AuditEntry, sourceService string) error {
+	entry, err := toEntry(e)
+	if err != nil {
+		return err
+	}
+	entry.SourceService = sourceService
+	return audit.Validate(entry, e.IdempotencyKey, audit.DefaultMaxMetadataBytes)
 }
 
 // toEntry maps the port entry onto audit.Entry.
@@ -135,7 +133,7 @@ func LoadConfig() (Config, error) {
 // EnqueueConfig returns auditoutbox.EnqueueConfig.
 func (c Config) EnqueueConfig(log port.Logger) auditoutbox.EnqueueConfig {
 	return auditoutbox.EnqueueConfig{
-		SourceService: SourceService,
+		SourceService: "commercial-entitlements",
 		Logger:        auditLogger{log},
 	}
 }

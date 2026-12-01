@@ -1,6 +1,7 @@
 # Auto-registers JSON schemas in AWS Glue Schema Registry.
 # commercial-entitlements produces one event type registered in a single registry:
-#   commercial-entitlements-events (1 schema: TenantEntitlementsChanged)
+#   commercial-entitlements-events (1 schema: tenant_entitlements_changed,
+#   the TenantEntitlementsChanged event, named by its event type)
 #
 # Source of truth for schemas
 # ────────────────────────────
@@ -264,4 +265,4 @@ jobs:
         run: |
           echo "Schema registration completed for commercial-entitlements-events (production)"
           echo "Registry: ${GLUE_REGISTRY_ENTITLEMENTS_NAME}"
-          echo "Schemas: TenantEntitlementsChanged"
+          echo "Schemas: tenant_entitlements_changed"

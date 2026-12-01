@@ -1235,7 +1235,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "state": {
-                    "type": "string"
+                    "description": "State is the tenant's entitlement state (LLD §5.4, EC-4). Information\nonly: no state changes a limit. read_only is never emitted.",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "trial",
+                        "grace_period",
+                        "suspended",
+                        "offboarded",
+                        "provisioning"
+                    ]
                 },
                 "tenant_id": {
                     "type": "string"
@@ -1422,6 +1431,11 @@ const docTemplate = `{
         "http.SetTrialOverrideBody": {
             "type": "object",
             "properties": {
+                "reason": {
+                    "description": "Reason is optional; recorded on the AL-5 audit entry when given.",
+                    "type": "string",
+                    "example": "Partner evaluation needs a higher token quota"
+                },
                 "value": {
                     "description": "null = unlimited",
                     "type": "integer"

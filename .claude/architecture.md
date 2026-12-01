@@ -9,7 +9,7 @@ commercial-entitlements/
 ├── cmd/
 │   ├── server/
 │   │   ├── main.go           # HTTP + SQS + outbox runner + audit runner; wires all adapters;
-│   │   │                     # pool setup with GUCProvider = GUCSetFromContext (RLS-1)
+│   │   │                     # pool setup with GUCProvider = pgadapter.TenantGUCProvider (RLS-1)
 │   │   ├── wiring.go         # buildTopicPublisher / buildTopicCodec (SNS + Glue codec per topic)
 │   │   ├── config.go         # resolveAppEnv, isDevLikeAppEnv, envOr, envInt, loggerEnv
 │   │   ├── identity.go       # APP_ENV/ENVIRONMENT resolution helper
@@ -125,7 +125,7 @@ commercial-entitlements/
 │           ├── catalog_fanout_workflow.go # Temporal workflow for plan-catalog change fan-out
 │           └── starter.go                # TemporalStarter adapter
 ├── api/
-│   ├── asyncapi.yaml                      # AsyncAPI 3.0 — commercial.entitlements.events channel
+│   ├── asyncapi.yaml                      # AsyncAPI 3.0 — entitlement-events channel
 │   └── embed.go
 ├── deploy/
 │   └── helm/
@@ -156,13 +156,13 @@ require (
 
 **`platform-audit` (outbox mode):** AL-5 Audit Log entries are enqueued by `auditoutbox.Enqueuer` into `pending_audit_entries` on the business transaction (`port.AuditRecorder`, injected by `postgres.TxRunner.WithAuditRecorder`) and delivered at-least-once by `auditoutbox.Runner` on the sysPool. `postgres.MigrateSchema` runs `auditoutbox.ApplySchema` after `outbox.ApplySchema`.
 
-**`platform-gincommon` integration:** `NewRouter` chains `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s). `gincommon.ProtectedMiddlewares` requires the `x-user-id` / `x-tenant-id` identity headers on the `/api/v1/internal`, `/api/v1/tenants` and `/api/v1/operator` groups. `ServiceName` from `APP_NAME` (default `commercial-entitlements`). `/metrics` on `METRICS_PORT` via `gincommon.MetricsHandler()`.
+**`platform-gincommon` integration:** `NewRouter` chains `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s). `gincommon.ProtectedMiddlewares` requires the `x-user-id` / `x-tenant-id` identity headers on the `/api/v1/tenants` and `/api/v1/operator` groups; `/api/v1/internal` is gated by `internalServiceRequired` and `readOnlyCallers`. `ServiceName` from `APP_NAME` (default `commercial-entitlements`). `/metrics` on `METRICS_PORT` via `gincommon.MetricsHandler()`.
 
 **`platform-pgcommon` integration:**
-- `NewPool` + `ConfigFromEnv`. `GUCProvider = GUCSetFromContext` — binds `app.tenant_id` **transaction-locally** (`SET LOCAL`) on every checkout. Never session-scoped (RLS-1/RLS-6).
+- `NewPool` + `ConfigFromEnv`. `GUCProvider = postgres.TenantGUCProvider` — binds the tenant recorded by `port.WithTenantID` as `app.tenant_id` **transaction-locally** (`SET LOCAL`) on every checkout; `tenantIDGate` and every tenant-taking service method record it; `RunInTx`/repositories bind a joined inbox tx. The worker uses the BYPASSRLS system pool. Never session-scoped (RLS-1/RLS-6).
 - Writes in `pgcommon.RunInTx` via `TxRunner`; consumer dedup in `inbox.Store.Process`'s own tx.
 - Error mapping: `IsUniqueViolation`, `IsDeadlock`, `IsSerializationFailure`, `IsPoolClosed`.
-- System pool (`SYSTEM_DATABASE_URL`) used by reconciler's cross-tenant sweeps (BYPASSRLS).
+- System pool (`SYSTEM_DATABASE_URL`) used by `cmd/reconciler` and `cmd/worker` (BYPASSRLS).
 
 **`platform-events` integration:**
 - **Publish:** single-topic `events.Publisher` via `events.NewSNSPublisher` wired to `SNS_TOPIC_ENTITLEMENTS_ARN` (`SQS_*_ENTITLEMENTS_QUEUE_URL` for each consumer).

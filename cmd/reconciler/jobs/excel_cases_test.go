@@ -4,128 +4,15 @@ package jobs
 
 import (
 	"context"
-	"fmt"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/auditrecorder"
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
 )
 
-// commercialSystemActor is the AL-5 actor of the expiry sweeps
-// (service.commercialSystemAuditActor, test/unit/audit_contract_test.go:26).
-var commercialSystemActor = port.AuditActor{Type: "service_account", ID: "00000000-0000-0000-0000-0000000000c1"}
-
-// expiryAuditKey recomputes the idempotency key seeds of
-// service.overrideAuditKey and service.addonAuditKey, so a change to the key a
-// job writes is caught here.
-func expiryAuditKey(seed string) string {
-	return uuid.NewSHA1(uuid.NameSpaceDNS, []byte(seed)).String()
-}
-
-// requireOneValidEntry asserts exactly one entry was recorded and that it
-// passes platform-audit validation (as test/unit/audit_contract_test.go:62).
-func requireOneValidEntry(t *testing.T, rec *auditCapture) port.AuditEntry {
-	t.Helper()
-	got := rec.all()
-	require.Len(t, got, 1, "want exactly one audit entry")
-	require.NoError(t, auditrecorder.ValidateEntry(got[0]), "the entry must pass platform-audit validation")
-	return got[0]
-}
-
-// ── RJ-01 to RJ-04: OverrideExpiry ───────────────────────────────────────
-
-func TestOverrideExpiry_ExpiredOverridesSwept(t *testing.T) {
-	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Overrides = &stubOverrideRepo{
-		expired: []domain.Override{
-			{TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit, SetBy: uuid.New(), CreatedAt: now, UpdatedAt: now},
-		},
-	}
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, res.Attempted)
-	assert.Equal(t, 1, res.Succeeded)
-	assert.Equal(t, 0, res.Failed)
-}
-
-// D-042: the job writes the override-expired AL-5 entry (LLD §8.7) in the
-// expiry transaction, the same entry OverrideService.ExpireOverrides writes.
-func TestOverrideExpiry_WritesExpiredAuditEntry(t *testing.T) {
-	rec := &auditCapture{}
-	jctx := newJobContext()
-	jctx.TxRunner = &stubTxRunner{rec: rec}
-	jctx.ExpiryAudit = service.ExpiryAuditEntries{}
-	past := time.Now().UTC().Add(-time.Hour)
-	v := int64(80)
-	ov := domain.Override{
-		TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit, Value: &v, SetBy: uuid.New(),
-		ExpiresAt: &past, RecordVersion: 3, CreatedAt: past, UpdatedAt: past,
-	}
-	jctx.Overrides = &stubOverrideRepo{expired: []domain.Override{ov}}
-
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	require.Equal(t, 1, res.Succeeded)
-
-	e := requireOneValidEntry(t, rec)
-	assert.Equal(t, "config.entitlement_override.expired", e.EntryType)
-	assert.Equal(t, "expire", e.Action)
-	assert.Equal(t, "EntitlementOverrideExpired", e.SourceEventType)
-	assert.Equal(t, commercialSystemActor, e.Actor)
-	assert.Equal(t, &port.AuditTarget{Type: "entitlement_override", ID: "tender_limit"}, e.Target)
-	assert.Equal(t, &ov.TenantID, e.TenantID)
-	assert.Equal(t, expiryAuditKey(fmt.Sprintf("entitlement_overrides:expired:%s:%s:%d:%s",
-		ov.TenantID, ov.LimitKey, ov.RecordVersion, ov.UpdatedAt.UTC().Format(time.RFC3339Nano))), e.IdempotencyKey)
-
-	// A run that finds nothing due records nothing.
-	rec2 := &auditCapture{}
-	jctx.TxRunner = &stubTxRunner{rec: rec2}
-	jctx.Overrides = &stubOverrideRepo{expired: []domain.Override{}}
-	_, err = OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Empty(t, rec2.all())
-}
-
-func TestOverrideExpiry_NoExpiredOverrides_Noop(t *testing.T) {
-	jctx := newJobContext()
-	jctx.Overrides = &stubOverrideRepo{expired: []domain.Override{}}
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 0, res.Attempted)
-	assert.Equal(t, 0, res.Succeeded)
-}
-
-func TestOverrideExpiry_ListExpiredDBError_ReturnsError(t *testing.T) {
-	jctx := newJobContext()
-	jctx.Overrides = &stubOverrideRepo{listErr: errJobStorage}
-	_, err := OverrideExpiry(context.Background(), jctx)
-	require.Error(t, err)
-}
-
-func TestOverrideExpiry_PartialFailure_ContinueLoop(t *testing.T) {
-	jctx := newJobContext()
-	now := time.Now().UTC()
-	jctx.Overrides = &stubOverrideRepo{
-		expired: []domain.Override{
-			{TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit, SetBy: uuid.New(), CreatedAt: now, UpdatedAt: now},
-			{TenantID: uuid.New(), LimitKey: domain.LimitKeyWorkflowTemplateLimit, SetBy: uuid.New(), CreatedAt: now, UpdatedAt: now},
-		},
-		deleteErr: errJobStorage,
-	}
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 2, res.Attempted)
-	assert.Equal(t, 2, res.Failed)
-	assert.Equal(t, 0, res.Succeeded)
-}
+// RJ-01 to RJ-04 (OverrideExpiry) moved to the service with the AL-5
+// override entries: see test/unit (ExpireDueOverrides); the job only maps the
+// result (jobs_test.go TestOverrideExpiry_*).
 
 // RJ-05 to RJ-07 (AddonExpiry) moved to the service with ENT-D8: see
 // test/unit/addon_expiry_settlement_test.go; the job only maps the result

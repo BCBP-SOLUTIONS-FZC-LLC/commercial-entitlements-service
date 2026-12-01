@@ -5,7 +5,6 @@ package jobs
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -104,46 +103,13 @@ func (s *stubEffectSvc) Recompute(_ context.Context, tenantID uuid.UUID, _ domai
 	return &domain.EffectiveSet{TenantID: tenantID}, s.recomputeErr
 }
 
-type stubTxRunner struct {
-	err error
-	rec port.AuditRecorder
-}
+type stubTxRunner struct{ err error }
 
 func (r *stubTxRunner) RunInTx(_ context.Context, fn func(context.Context) error) error {
 	if r.err != nil {
 		return r.err
 	}
-	txCtx := context.Background()
-	if r.rec != nil {
-		txCtx = port.WithAuditRecorder(txCtx, r.rec)
-	}
-	return fn(txCtx)
-}
-
-// auditCapture keeps every entry it is given (as test/unit/audit_contract_test.go).
-type auditCapture struct {
-	mu      sync.Mutex
-	entries []port.AuditEntry
-}
-
-func (r *auditCapture) Record(_ context.Context, e port.AuditEntry) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.entries = append(r.entries, e)
-	return nil
-}
-
-func (r *auditCapture) RecordBatch(_ context.Context, es []port.AuditEntry) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.entries = append(r.entries, es...)
-	return nil
-}
-
-func (r *auditCapture) all() []port.AuditEntry {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]port.AuditEntry(nil), r.entries...)
+	return fn(context.Background())
 }
 
 type stubInbox struct {
@@ -281,57 +247,36 @@ func TestAddonExpiry_DeferralStatsRead(t *testing.T) {
 }
 
 // ── OverrideExpiry ────────────────────────────────────────────────────────
+// The expiry logic (history, AL-5 entry, recompute) is in
+// OverrideService.ExpireDueOverrides (test/unit); the job maps its result.
 
-func TestOverrideExpiry_NoExpired(t *testing.T) {
-	jctx := newJobContext()
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 0, res.Attempted)
+type stubOverrideExpirer struct {
+	res domain.OverrideExpiryResult
+	err error
 }
 
-func TestOverrideExpiry_ExpiresOne(t *testing.T) {
-	jctx := newJobContext()
-	past := time.Now().UTC().Add(-time.Hour)
-	jctx.Overrides.(*stubOverrideRepo).expired = []domain.Override{
-		{TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit,
-			Value: nil, Reason: "expired", SetBy: uuid.New(), ExpiresAt: &past},
-	}
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, res.Succeeded)
+func (e *stubOverrideExpirer) ExpireDueOverrides(_ context.Context) (domain.OverrideExpiryResult, error) {
+	return e.res, e.err
 }
 
-func TestOverrideExpiry_DeleteError_Logged(t *testing.T) {
+func TestOverrideExpiry_MapsServiceResult(t *testing.T) {
 	jctx := newJobContext()
-	past := time.Now().UTC().Add(-time.Hour)
-	jctx.Overrides.(*stubOverrideRepo).expired = []domain.Override{
-		{TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit,
-			Reason: "expired", SetBy: uuid.New(), ExpiresAt: &past},
-	}
-	jctx.Overrides.(*stubOverrideRepo).deleteErr = errJobStorage
+	jctx.OverrideExpirer = &stubOverrideExpirer{res: domain.OverrideExpiryResult{Due: 4, Expired: 3, Failed: 1, RecomputeFailed: 1}}
 	res, err := OverrideExpiry(context.Background(), jctx)
 	require.NoError(t, err)
-	assert.Equal(t, 1, res.Failed)
+	assert.Equal(t, Result{Attempted: 4, Succeeded: 3, Failed: 2}, res)
 }
 
-func TestOverrideExpiry_ListError(t *testing.T) {
+func TestOverrideExpiry_ServiceError(t *testing.T) {
 	jctx := newJobContext()
-	jctx.Overrides.(*stubOverrideRepo).listErr = errJobStorage
+	jctx.OverrideExpirer = &stubOverrideExpirer{err: errJobStorage}
 	_, err := OverrideExpiry(context.Background(), jctx)
 	require.Error(t, err)
 }
 
-func TestOverrideExpiry_NilEffectSvc_NoRecompute(t *testing.T) {
-	jctx := newJobContext()
-	jctx.EffectSvc = nil
-	past := time.Now().UTC().Add(-time.Hour)
-	jctx.Overrides.(*stubOverrideRepo).expired = []domain.Override{
-		{TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit,
-			Reason: "expired", SetBy: uuid.New(), ExpiresAt: &past},
-	}
-	res, err := OverrideExpiry(context.Background(), jctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, res.Succeeded)
+func TestOverrideExpiry_NotWired(t *testing.T) {
+	_, err := OverrideExpiry(context.Background(), newJobContext())
+	require.Error(t, err)
 }
 
 // ── OutboxPrune ───────────────────────────────────────────────────────────

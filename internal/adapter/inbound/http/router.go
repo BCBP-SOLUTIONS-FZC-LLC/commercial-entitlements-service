@@ -52,6 +52,12 @@ type RouterConfig struct {
 	// any admitted internal caller (local dev without a mesh).
 	UsageMeteringPrincipal string
 
+	// ReadPrincipals are the mTLS principals of the other callers admitted to
+	// read ENT-I1 only (Helm readCallers: the AI team's Retrieval and
+	// Generation API, C-1; Workflow Definition W-3 and Execution W-4). Each is
+	// admitted to the internal group and confined to GET ENT-I1, like Billing.
+	ReadPrincipals []string
+
 	Postgres  Pinger
 	Cache     Pinger
 	Outbox    Pinger
@@ -171,21 +177,17 @@ func NewRouter(cfg RouterConfig) *Router {
 	api := engine.Group("/api/v1")
 
 	// Internal service-to-service routes (ENT-I1, ENT-I2, ENT-I3).
-	// internalServiceRequired admits x-service-token callers and Billing and
-	// Usage & Metering by their mTLS principals; billingReadOnly confines
-	// Billing to GET ENT-I1; drawdownCallerRequired confines ENT-I3 to Usage &
-	// Metering's principal (UM-OQ-3).
+	// internalServiceRequired admits x-service-token callers, and Billing,
+	// Usage & Metering and the ENT-I1 read callers by their mTLS principals;
+	// readOnlyCallers confines Billing and the read callers to GET ENT-I1;
+	// drawdownCallerRequired confines ENT-I3 to Usage & Metering's principal
+	// (UM-OQ-3).
 	internal := api.Group("/internal")
-	// D-016: gateway identity (x-user-id + x-tenant-id) is required first, so a
-	// bare x-service-token (or Billing principal) without identity headers is a
-	// 401 before anything is processed (LLD §5.2).
-	internal.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
-	internal.Use(internalServiceRequired(cfg.BillingPrincipal, cfg.UsageMeteringPrincipal))
-	internal.Use(billingReadOnly(cfg.BillingPrincipal))
+	internal.Use(internalServiceRequired(cfg.BillingPrincipal, append([]string{cfg.UsageMeteringPrincipal}, cfg.ReadPrincipals...)...))
+	internal.Use(readOnlyCallers(cfg.BillingPrincipal, cfg.ReadPrincipals...))
 	{
 		internalTenant := internal.Group("/tenants/:id")
 		internalTenant.Use(tenantIDGate())
-		internalTenant.Use(tenantRLSContext())                                                                                                     // D-013: RLS tenant = path :id
 		internalTenant.GET("/entitlements", cfg.EntitlementHandler.GetEffectiveSetInternal)                                                        // ENT-I1
 		internalTenant.POST("/entitlements/recompute", cfg.EntitlementHandler.Recompute)                                                           // ENT-I1b
 		internalTenant.GET("/plans/current", cfg.PlansHandler.GetCurrentPlan)                                                                      // ENT-I2
@@ -196,9 +198,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	// (x-user-id, x-tenant-id, x-tenant-roles; LLD §5.1/§5.2); no JWT is verified.
 	tenantRoutes := api.Group("/tenants/:id")
 	tenantRoutes.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
-	tenantRoutes.Use(tenantIDGate())
-	tenantRoutes.Use(tenantAccessRequired()) // D-015: x-tenant-id == :id and tenant_owner/tenant_admin
-	tenantRoutes.Use(tenantRLSContext())     // D-013: RLS tenant = path :id
+	tenantRoutes.Use(tenantIDGate(), tenantAdminRequired())
 	{
 		tenantRoutes.GET("/entitlements", cfg.EntitlementHandler.GetEffectiveSetTenant) // ENT-T1
 	}
@@ -211,7 +211,6 @@ func NewRouter(cfg RouterConfig) *Router {
 	{
 		opTenant := operator.Group("/tenants/:id")
 		opTenant.Use(tenantIDGate())
-		opTenant.Use(tenantRLSContext()) // D-013: RLS tenant = path :id
 
 		// Overrides (ENT-O1, ENT-O2).
 		opOverrides := opTenant.Group("/entitlements/overrides")

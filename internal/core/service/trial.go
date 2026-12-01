@@ -48,6 +48,7 @@ func (s *TrialService) logger() port.Logger {
 
 // AssignTrialProfile sets or replaces a tenant's trial profile (ENT-O3).
 func (s *TrialService) AssignTrialProfile(ctx context.Context, req port.AssignTrialProfileRequest) (*domain.TenantTrialAssignment, error) {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if !domain.ValidTrialProfiles[req.Profile] {
 		return nil, domain.NewError(domain.ErrInvalidProfile, fmt.Sprintf("unknown trial profile %q", req.Profile))
 	}
@@ -96,14 +97,19 @@ func (s *TrialService) AssignTrialProfile(ctx context.Context, req port.AssignTr
 		if existing != nil {
 			meta["previous_profile"] = string(existing.Profile)
 		}
-		recordAudit(txCtx, s.log, "trial", port.AuditEntry{
-			TenantID:       &req.TenantID,
-			EntryType:      "config.trial_profile.set",
-			Actor:          port.AuditActor{Type: "platform_operator", ID: req.SetBy.String()},
-			Target:         &port.AuditTarget{Type: "tenant_trial_assignment", ID: req.TenantID.String()},
-			OccurredAt:     now,
-			Metadata:       meta,
-			IdempotencyKey: trialAssignmentAuditKey(req.TenantID, version, now),
+		recordAudit(txCtx, s.log, port.AuditEntry{
+			TenantID: &req.TenantID,
+			// Agreed with Audit Log (D-32), ships in iam-audit-log v0.6.0;
+			// until that release is deployed AL-5 answers 422 and
+			// platform-audit parks the row for requeue.
+			EntryType:       "config.trial_assignment.set",
+			Action:          "set",
+			SourceEventType: "TrialAssignmentSet",
+			Actor:           port.OperatorActor(req.SetBy),
+			Target:          &port.AuditTarget{Type: "tenant_trial_assignment", ID: req.TenantID.String()},
+			OccurredAt:      now,
+			Metadata:        meta,
+			IdempotencyKey:  trialAssignmentAuditKey(req.TenantID, version, now),
 		})
 		final = assignment
 		return nil
@@ -121,6 +127,7 @@ func (s *TrialService) AssignTrialProfile(ctx context.Context, req port.AssignTr
 
 // GetTrialAssignment returns the current trial assignment for a tenant.
 func (s *TrialService) GetTrialAssignment(ctx context.Context, tenantID uuid.UUID) (*domain.TenantTrialAssignment, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	ta, err := s.trials.GetAssignment(ctx, tenantID)
 	if err != nil {
 		if errors.Is(err, domain.ErrTrialAssignmentNotFound) {
@@ -133,6 +140,7 @@ func (s *TrialService) GetTrialAssignment(ctx context.Context, tenantID uuid.UUI
 
 // SetTrialOverride creates or replaces a trial-scoped limit override (ENT-O4).
 func (s *TrialService) SetTrialOverride(ctx context.Context, req port.SetTrialOverrideRequest) (*domain.TrialEntitlementOverride, error) {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return nil, err
 	}
@@ -155,6 +163,15 @@ func (s *TrialService) SetTrialOverride(ctx context.Context, req port.SetTrialOv
 		if err := s.trials.UpsertOverride(txCtx, ov); err != nil {
 			return fmt.Errorf("upsert trial override: %w", err)
 		}
+		// Trial overrides are audited as overrides with scope "trial"
+		// (Audit Log D-32); their automatic deletion at conversion or purge
+		// is not (the conversion or purge is its own audited event).
+		recordAudit(txCtx, s.log, overrideAudit{
+			tenantID: req.TenantID, limitKey: req.LimitKey, scope: overrideScopeTrial,
+			action: domain.ActionSet, actor: port.OperatorActor(req.SetBy),
+			value: req.Value, reason: req.Reason, at: now,
+			version: now.Format(time.RFC3339Nano),
+		}.entry())
 		final = ov
 		return nil
 	})
@@ -171,12 +188,22 @@ func (s *TrialService) SetTrialOverride(ctx context.Context, req port.SetTrialOv
 
 // RemoveTrialOverride deletes a trial-scoped limit override.
 func (s *TrialService) RemoveTrialOverride(ctx context.Context, req port.RemoveTrialOverrideRequest) error {
+	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return err
 	}
 
+	now := time.Now().UTC()
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
-		return s.trials.DeleteOverride(txCtx, req.TenantID, req.LimitKey)
+		if err := s.trials.DeleteOverride(txCtx, req.TenantID, req.LimitKey); err != nil {
+			return err
+		}
+		recordAudit(txCtx, s.log, overrideAudit{
+			tenantID: req.TenantID, limitKey: req.LimitKey, scope: overrideScopeTrial,
+			action: domain.ActionRemoved, actor: port.OperatorActor(req.RemovedBy),
+			at: now, version: now.Format(time.RFC3339Nano),
+		}.entry())
+		return nil
 	})
 	if errors.Is(txErr, domain.ErrTrialOverrideNotFound) {
 		// LLD ENT-O4 DELETE / §17: no trial override for (tenant_id, key) → 404 override_not_found.
@@ -195,51 +222,19 @@ func (s *TrialService) RemoveTrialOverride(ctx context.Context, req port.RemoveT
 
 // ListTrialOverrides returns all trial overrides for a tenant.
 func (s *TrialService) ListTrialOverrides(ctx context.Context, tenantID uuid.UUID) ([]domain.TrialEntitlementOverride, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	return s.trials.ListOverrides(ctx, tenantID)
 }
 
-// PurgeTrialForTenant removes all trial data without audit entries (called on
-// TenantOffboarded / TenantMembershipsPurged and by the operator purge route).
-// TenantConverted uses ConvertTrialForTenant, which also audits (D-044).
+// PurgeTrialForTenant removes all trial data (called on TenantConverted / TenantOffboarded).
 func (s *TrialService) PurgeTrialForTenant(ctx context.Context, tenantID uuid.UUID) error {
-	return s.purgeTrial(ctx, tenantID, nil)
-}
-
-// ConvertTrialForTenant deletes the tenant's trial assignment and trial
-// overrides on TenantConverted and, in the same transaction, writes one AL-5
-// entry per deleted trial override, reason trial_conversion (LLD §7.2
-// tenant-entitlements-q TenantConverted, ENT-D7, ENT-INV-7; D-044). eventID is
-// the TenantConverted envelope id: a redelivered event reuses the same audit
-// idempotency keys. Subscription-scoped entitlement_overrides are untouched.
-func (s *TrialService) ConvertTrialForTenant(ctx context.Context, tenantID uuid.UUID, eventID string) error {
-	return s.purgeTrial(ctx, tenantID, &trialConversion{eventID: eventID})
-}
-
-// trialConversion marks a purge caused by TenantConverted.
-type trialConversion struct{ eventID string }
-
-// purgeTrial deletes all trial data in one transaction and recomputes. With
-// conv set it first reads the trial overrides it is about to delete and audits
-// each one inside the same transaction.
-func (s *TrialService) purgeTrial(ctx context.Context, tenantID uuid.UUID, conv *trialConversion) error {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
-		var deleted []domain.TrialEntitlementOverride
-		if conv != nil {
-			ovs, err := s.trials.ListOverrides(txCtx, tenantID)
-			if err != nil {
-				return fmt.Errorf("list trial overrides: %w", err)
-			}
-			deleted = ovs
-		}
 		if err := s.trials.DeleteAllOverrides(txCtx, tenantID); err != nil {
 			return fmt.Errorf("delete trial overrides: %w", err)
 		}
 		if err := s.trials.DeleteAssignment(txCtx, tenantID); err != nil {
 			return fmt.Errorf("delete trial assignment: %w", err)
-		}
-		now := time.Now().UTC()
-		for i := range deleted {
-			recordAudit(txCtx, s.log, "trial", trialConversionAuditEntry(&deleted[i], conv.eventID, now))
 		}
 		return nil
 	})

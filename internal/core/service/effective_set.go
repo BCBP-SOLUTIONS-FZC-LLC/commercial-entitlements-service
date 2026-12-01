@@ -102,6 +102,7 @@ func (s *EffectiveSetService) logger() port.Logger {
 // tenant and upstream_unavailable when I-17 cannot be reached; nothing is
 // written then. A stored set is never recomputed here; use Recompute.
 func (s *EffectiveSetService) GetEffectiveSet(ctx context.Context, tenantID uuid.UUID) (*domain.EffectiveSet, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	// Advisory cache first.
 	if s.cache != nil {
 		if es, err := s.cache.GetEffectiveSet(ctx, tenantID); err == nil && es != nil {
@@ -145,6 +146,7 @@ func (s *EffectiveSetService) GetEffectiveSet(ctx context.Context, tenantID uuid
 // token ceiling (V + Sc, ENT-D13a/b); this service is its only writer and the
 // Rate Limit Service enforces against it (UM-OQ-1).
 func (s *EffectiveSetService) Recompute(ctx context.Context, tenantID uuid.UUID, cause domain.EffectiveSetCause) (*domain.EffectiveSet, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	if s.onRecompute == nil {
 		return s.recomputeCore(ctx, tenantID, cause, nil)
 	}
@@ -431,6 +433,7 @@ func limitValEqual(a, b domain.LimitValue) bool {
 // redelivers the event, and Core still answers TENANT_NOT_FOUND. No event is
 // emitted for a gone tenant.
 func (s *EffectiveSetService) ForgetTenant(ctx context.Context, tenantID uuid.UUID) error {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	if err := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		return s.snapshots.Delete(txCtx, tenantID)
 	}); err != nil {

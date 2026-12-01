@@ -10,7 +10,7 @@
 //
 //   - Istio AuthorizationPolicy (L7): one ALLOW policy with the billing
 //     principal restricted to GET on the internal tenant prefix
-//     (/api/v1/internal/tenants/*); the app's billingReadOnly narrows it to
+//     (/api/v1/internal/tenants/*); the app's readOnlyCallers narrows it to
 //     ENT-I1 (B-2). The billing namespace is never in the namespace-wide rule.
 //   - NetworkPolicy (L4): billing namespace pods are admitted on the API
 //     port only; no rule admits every namespace unconditionally.
@@ -123,7 +123,7 @@ func findResource(docs []map[string]any, kind, name string) []map[string]any {
 // TestHelmAuthzPolicy_BillingAllowedRoutesOnly asserts the Istio
 // AuthorizationPolicy limits billing to GET on /api/v1/internal/tenants/*
 // (B-2): ENT-I1 is reachable, every non-GET and every non-internal route is
-// not. billingReadOnly narrows the GET prefix to ENT-I1 in the app.
+// not. readOnlyCallers narrows the GET prefix to ENT-I1 in the app.
 func TestHelmAuthzPolicy_BillingAllowedRoutesOnly(t *testing.T) {
 	docs := renderChart(t, stagingSets...)
 	policies := findResource(docs, "AuthorizationPolicy", "callers")

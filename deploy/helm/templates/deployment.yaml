@@ -64,6 +64,19 @@ spec:
             - name: BILLING_CALLER_PRINCIPAL
               value: {{ printf "%s/ns/%s/sa/%s" .Values.callers.istio.trustDomain .Values.billingCaller.namespace .Values.billingCaller.serviceAccountName | quote }}
             {{- end }}
+            {{- $readPrincipals := list }}
+            {{- if and .Values.callers.enabled .Values.callers.istio.enabled }}
+            {{- range $name, $c := .Values.readCallers }}
+            {{- if $c.enabled }}
+            {{- $readPrincipals = append $readPrincipals (printf "%s/ns/%s/sa/%s" $.Values.callers.istio.trustDomain (required (printf "readCallers.%s.namespace is required" $name) $c.namespace) (required (printf "readCallers.%s.serviceAccountName is required" $name) $c.serviceAccountName)) }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $readPrincipals }}
+            # C-1, W-3, W-4: mTLS principals of the readCallers, admitted to GET ENT-I1 only.
+            - name: ENT_I1_READ_PRINCIPALS
+              value: {{ join "," $readPrincipals | quote }}
+            {{- end }}
             {{- if and .Values.usageMeteringCaller.enabled .Values.callers.enabled .Values.callers.istio.enabled }}
             # UM-OQ-3: Usage & Metering's mTLS principal — the only caller admitted to ENT-I3.
             - name: USAGE_METERING_CALLER_PRINCIPAL

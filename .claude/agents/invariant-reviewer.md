@@ -59,7 +59,12 @@ Ground truth — read the relevant parts before judging:
    `AddonService.RecordDrawdown` must check `DrawdownRepository.GetByRequestID`
    before inserting. A duplicate `request_id` must return the existing drawdown
    without decrementing `remaining_tokens` again. Flag any path that skips this
-   check.
+   check. Idempotency lives on `quota_addon_drawdown_requests`
+   (unique `(tenant_id, request_id)`); `quota_addon_drawdowns` is the per-pack
+   ledger (several rows per request, `request_id` not unique). A concurrent
+   replay that loses on the unique index must return the recorded request
+   (`ErrDrawdownAlreadyRecorded` → re-read), never a 5xx. Several requests per
+   tenant and period are valid (UM-OQ-2): flag any per-period uniqueness.
 
 7. **Trial guard (ENT-INV-5).**
    Trial entitlement overrides and trial assignments must only be applied during
@@ -67,14 +72,21 @@ Ground truth — read the relevant parts before judging:
    check, and any `EffectiveSetService.Recompute` path that applies
    `trialOvs` when `state != domain.EntitlementStateTrial`.
 
-8. **Addon expiry (ENT-INV-4).**
-   The reconciler's `AddonExpiry` job and `EffectiveSetService.Recompute` must
-   skip addons where `status != 'active'` or `expires_at <= now`. Flag any
-   `SumRemainingByTenantAndKey` query that includes non-active rows.
+8. **Addon expiry (ENT-INV-4, ENT-D8).**
+   `EffectiveSetService.Recompute` counts only packs with `status = 'active'`.
+   It must **not** filter on `expires_at`: a pack past `expires_at` whose
+   expiry is deferred (ENT-D8, LLD §8.8) is still `active` and keeps counting
+   until `addon-expiry` (`AddonService.ExpireDueAddons`) expires it. Flag:
+   - any `SumRemainingByTenantAndKey` query that includes non-active rows;
+   - any `expires_at` filter added to `SumRemainingByTenantAndKey` or
+     `ListActiveByTenantAndKey`;
+   - any path that expires (forfeits) a due pack without first settling it
+     through the `port.AddonSettler` when one is wired, or that expires the
+     listed row instead of re-reading it after a settlement.
 
 9. **RLS tenant scoping (RLS-1).**
    All Postgres queries on tenant-scoped tables must be executed on the
-   app pool (which requires `app.tenant_id` to be set via `pgcommon.GUCSetFromContext`
+   app pool (which requires `app.tenant_id` to be set via `postgres.TenantGUCProvider (tenant from port.WithTenantID)`
    in a `RunInTx`). The reconciler uses `BYPASSRLS` via the system pool for
    cross-tenant sweeps (`ListExpired`, `ListActive`). Flag any new query on a
    tenant-scoped table that uses a sysPool or omits the GUC injection.

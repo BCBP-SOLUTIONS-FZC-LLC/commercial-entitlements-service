@@ -195,22 +195,6 @@ func run() int {
 	}
 
 	txRunner := pgadapter.NewTxRunner(pool, outboxPublisher)
-	// D-042: the expiry jobs write their AL-5 entries in the expiry transaction.
-	auditCfg, err := auditrecorderadapter.LoadConfig()
-	if err != nil {
-		log.Error("audit config", "error", err.Error())
-		return 1
-	}
-	if err := auditoutbox.CheckEnqueueAccess(ctx, pool); err != nil {
-		log.Error("audit enqueue access check", "error", err.Error())
-		return 1
-	}
-	auditEnq, err := auditoutbox.NewEnqueuer(auditCfg.EnqueueConfig(rawLog))
-	if err != nil {
-		log.Error("audit enqueuer", "error", err.Error())
-		return 1
-	}
-	txRunner.WithAuditRecorder(auditrecorderadapter.New(auditEnq))
 	overrideRepo := pgadapter.NewOverrideRepository(pool)
 	addonRepo := pgadapter.NewAddonRepository(pool)
 	shortfallRepo := pgadapter.NewShortfallRepository(pool)
@@ -278,13 +262,24 @@ func run() int {
 	// FEATURE_ADDON_EXPIRY_SETTLEMENT is on. Its billing.token_addon.expired
 	// entries are enqueued to pending_audit_entries and delivered by the
 	// server's audit runner.
+	// addon-expiry and override-expiry write AL-5 entries (expired packs and
+	// overrides); wire the audit outbox for them.
+	if jobName == "addon-expiry" || jobName == "override-expiry" {
+		if !wireAuditRecorder(ctx, pool, txRunner, log, rawLog) {
+			log.Warn(jobName + ": audit recorder not wired; expiries run without AL-5 entries")
+		}
+	}
+	var overrideExpirer jobs.OverrideExpirer
+	if jobName == "override-expiry" {
+		overrideExpirer = service.NewOverrideService(overrideRepo, effectSvc, txRunner).WithLogger(rawLog)
+	}
 	var addonExpirer jobs.AddonExpirer
 	if jobName == "addon-expiry" {
-		if !wireAuditRecorder(ctx, pool, txRunner, log, rawLog) {
-			log.Warn("addon-expiry: audit recorder not wired; expiries run without AL-5 entries")
-		}
 		addonSvc := service.NewAddonService(addonRepo, pgadapter.NewDrawdownRepository(pool), shortfallRepo,
 			effectSvc, txRunner).WithLogger(rawLog)
+		// AL-5 billing.token_addon.expiry_deferred: on only once iam-audit-log
+		// v0.6.0 (which adds the type) is deployed in the environment.
+		addonSvc.WithDeferralAudit(envBool("FEATURE_AUDIT_EXPIRY_DEFERRED", false))
 		if envBool("FEATURE_ADDON_EXPIRY_SETTLEMENT", false) {
 			baseURL := os.Getenv("USAGE_METERING_BASE_URL")
 			if baseURL == "" {
@@ -308,8 +303,8 @@ func run() int {
 		Snapshots:              snapshotRepo,
 		Ceiling:                ceilingSrc,
 		EffectSvc:              effectSvc,
-		ExpiryAudit:            service.ExpiryAuditEntries{},
 		AddonExpirer:           addonExpirer,
+		OverrideExpirer:        overrideExpirer,
 		Plans:                  iamClient,
 		PlanRefresh:            catalogSvc,
 		AppliedPlans:           catalogCacheRepo,
@@ -336,7 +331,9 @@ func pushMetrics(ctx context.Context, jobName string, log port.SlogStyleLogger) 
 	if url == "" {
 		return
 	}
-	pushCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// Detached from the run's context: a run that used up its deadline must
+	// still push its metrics (e.g. the ENT-D8 deferral gauges).
+	pushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := push.New(url, "commercial-entitlements-reconciler").
 		Grouping("cronjob", jobName).

@@ -64,9 +64,7 @@ func TestForfeitAddonsAtPurge_ForfeitsActivePacksOnly(t *testing.T) {
 	forfeitedTokens := map[int64]bool{}
 	for _, en := range rec.entries {
 		assert.Equal(t, "billing.token_addon.revoked", en.EntryType)
-		// D-036: platform-audit accepts only user/service_account/iam_system/anonymous
-		// actors with a UUID id; the purge runs as commercial-system.
-		assert.Equal(t, port.AuditActor{Type: "service_account", ID: "00000000-0000-0000-0000-0000000000c1"}, en.Actor)
+		assert.Equal(t, port.CommercialSystemActor, en.Actor)
 		assert.Equal(t, "tenant_purged", en.Metadata["reason"])
 		forfeitedTokens[en.Metadata["forfeited_tokens"].(int64)] = true
 	}

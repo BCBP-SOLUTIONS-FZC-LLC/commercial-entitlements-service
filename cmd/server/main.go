@@ -368,9 +368,10 @@ func main() {
 	tenantConsumer := consumeradapter.NewTenantEventConsumer(
 		mustInbox(consumeradapter.TenantConsumerName),
 		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc).WithTenantForgetter(effectSvc)
-	// ENT-D13e: conversion resets the token counter only once Product decides
-	// so (E-7 / P-6). Off by default.
-	if envBool("FEATURE_CONVERSION_RESET", false) {
+	// ENT-D13e: conversion resets the token counter (Product, P-6 Option B,
+	// 30 Nov 2026). On by default; false is the rollback state, and only
+	// together with Usage & Metering, which must hold the same value (its §8.8).
+	if envBool("FEATURE_CONVERSION_RESET", true) {
 		tenantConsumer = tenantConsumer.WithConversionCounterReset(effectSvc)
 	}
 	catalogConsumer := consumeradapter.NewCatalogConsumer(

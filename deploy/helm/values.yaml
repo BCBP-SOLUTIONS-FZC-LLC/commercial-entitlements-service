@@ -122,8 +122,10 @@ env:
   SHORTFALL_REPEAT_WINDOW_MONTHS: "3"
 
   # ENT-D13e: conversion resets the token counter and restarts the ceiling's
-  # add-back. Off until Product decides conversion resets counters (E-7 / P-6).
-  FEATURE_CONVERSION_RESET: "false"
+  # add-back. Product decided P-6 Option B (reset at conversion), 30 Nov 2026.
+  # Must equal Usage & Metering's value in every environment; "false" is the
+  # rollback state and is set in both services together.
+  FEATURE_CONVERSION_RESET: "true"
 
   # ENT-D8 / UM-OQ-5: settle each due add-on pack through Usage & Metering
   # (UM-I2) before addon-expiry expires it, deferring the expiry when that

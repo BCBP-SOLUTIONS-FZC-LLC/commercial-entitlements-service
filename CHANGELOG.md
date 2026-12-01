@@ -6,6 +6,11 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — event type name and conversion reset (Usage & Metering E-1, E-2)
+
+- **E-1:** the AsyncAPI message is named `tenant_entitlements_changed`, the type on the wire (envelope `type`, SNS `EventType`, Glue schema). It was named `TenantEntitlementsChanged`, which never appears on the wire, so filters and type mappings written from the contract missed every event. AsyncAPI 1.7.0 also documents the `EventType` attribute and the subscription filter. No wire change.
+- **E-2:** `FEATURE_CONVERSION_RESET` is on (Helm `"true"`, code default `true`): Product decided P-6 Option B (reset at conversion). It must equal Usage & Metering's value in every environment; `false` is the joint rollback.
+
 ### Fixed — Usage & Metering contract-test findings (EC-1 to EC-4)
 
 - **EC-1: RLS now admits the tenant's rows.** Nothing bound `app.tenant_id`, so every server transaction ran as the app role with no tenant: ENT-I1 answered `404` on a Valkey miss, ENT-I3 answered `500`, and consumer writes failed the policy. `port.WithTenantID` records the tenant; `postgres.TenantGUCProvider` (the server pool's `GUCProvider`) binds it when a transaction opens; `tenantIDGate` binds the path tenant; every service method that takes a tenant binds it (the consumers); `RunInTx` and the repositories bind an inbox transaction they join with `set_config('app.tenant_id', $1, true)`. A transaction already bound to one tenant refuses another. `cmd/worker`, which lists tenants across tenants, uses the BYPASSRLS system pool (`SYSTEM_DATABASE_URL`, required outside dev), as the reconciler does; `cmd/catalog-refresh` binds the tenant like the server. Compose now sets `IAM_ORG_BASE_URL`, which the server requires at startup. New `test/postgres/tenant_binding_test.go` runs the router and an inbox transaction with the production provider.

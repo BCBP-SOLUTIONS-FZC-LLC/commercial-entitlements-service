@@ -235,9 +235,10 @@ func NewRouter(cfg RouterConfig) *Router {
 		opAddons.DELETE("/:addonId", cfg.AddonHandler.Remove) // ENT-O5 remove
 		opAddons.GET("/drawdowns", cfg.AddonHandler.ListDrawdowns)
 
-		// Shortfalls (ENT-O6, ENT-O7).
-		opAddons.GET("/shortfalls", cfg.ShortfallHandler.List)                          // ENT-O6
-		opAddons.POST("/shortfalls/:shortfallId/resolve", cfg.ShortfallHandler.Resolve) // ENT-O7
+		// Shortfalls (ENT-O6, ENT-O7; ENT-D11, HLD §11.4).
+		opAddons.GET("/shortfalls", cfg.ShortfallHandler.List)                                // ENT-O6, one tenant
+		opTenant.PATCH("/quota-addon-shortfalls/:shortfall_id", cfg.ShortfallHandler.Resolve) // ENT-O7
+		operator.GET("/quota-addon-shortfalls", cfg.ShortfallHandler.ListAllTenants)          // ENT-O6, all tenants
 
 		// Plan catalog (operator visibility).
 		opPlans := operator.Group("/plans")

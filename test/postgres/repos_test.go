@@ -457,7 +457,7 @@ func TestP5Sf001_InsertAndGetByDrawdownID(t *testing.T) {
 		ID: uuid.New(), TenantID: tenantID, DrawdownID: ddID,
 		LimitKey:  domain.LimitKeyLLMTokenQuotaMonthly,
 		Requested: 500, Available: 100, Shortfall: 400,
-		Status:    domain.ShortfallStatusPending,
+		Status:    domain.ShortfallStatusOpen,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	require.NoError(t, sfRepo.Insert(ctx, sf))
@@ -466,7 +466,7 @@ func TestP5Sf001_InsertAndGetByDrawdownID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, sf.ID, got.ID)
 	assert.Equal(t, int64(400), got.Shortfall)
-	assert.Equal(t, domain.ShortfallStatusPending, got.Status)
+	assert.Equal(t, domain.ShortfallStatusOpen, got.Status)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -562,7 +562,7 @@ func insertShortfall(t *testing.T, ctx context.Context, appPool *pgcommon.Pool, 
 		ID: uuid.New(), TenantID: tenantID, DrawdownID: ddID,
 		LimitKey:  domain.LimitKeyLLMTokenQuotaMonthly,
 		Requested: 200, Available: 50, Shortfall: 150,
-		Status:    domain.ShortfallStatusPending,
+		Status:    domain.ShortfallStatusOpen,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	require.NoError(t, sfRepo.Insert(ctx, sf))
@@ -584,14 +584,14 @@ func TestP5Sf002_Update(t *testing.T) {
 	sf := insertShortfall(t, ctx, appPool, tenantID, ddID)
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	sf.Status = domain.ShortfallStatusApproved
+	sf.Status = domain.ShortfallStatusUnderReview
 	sf.UpdatedAt = now
 	sf.ResolvedAt = &now
 	require.NoError(t, sfRepo.Update(ctx, sf))
 
 	got, err := sfRepo.GetByID(ctx, sf.ID)
 	require.NoError(t, err)
-	assert.Equal(t, domain.ShortfallStatusApproved, got.Status)
+	assert.Equal(t, domain.ShortfallStatusUnderReview, got.Status)
 	require.NotNil(t, got.ResolvedAt)
 }
 
@@ -672,15 +672,15 @@ func TestP5Sf006_ListByTenantWithStatusFilter(t *testing.T) {
 	dd2 := insertDrawdown(t, ctx, appPool, tenantID)
 	sf2 := insertShortfall(t, ctx, appPool, tenantID, dd2)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	sf2.Status = domain.ShortfallStatusApproved
+	sf2.Status = domain.ShortfallStatusUnderReview
 	sf2.UpdatedAt = now
 	sf2.ResolvedAt = &now
 	require.NoError(t, sfRepo.Update(ctx, sf2))
 
-	pending, err := sfRepo.ListByTenant(ctx, tenantID, []domain.ShortfallStatus{domain.ShortfallStatusPending})
+	pending, err := sfRepo.ListByTenant(ctx, tenantID, []domain.ShortfallStatus{domain.ShortfallStatusOpen})
 	require.NoError(t, err)
 	assert.Len(t, pending, 1)
-	assert.Equal(t, domain.ShortfallStatusPending, pending[0].Status)
+	assert.Equal(t, domain.ShortfallStatusOpen, pending[0].Status)
 }
 
 // Test Case ID:      P5-SF-007
@@ -1380,7 +1380,7 @@ func TestP5Sf008_UpdateOptimisticLockConflict(t *testing.T) {
 
 	// Update once successfully.
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	sf.Status = domain.ShortfallStatusApproved
+	sf.Status = domain.ShortfallStatusUnderReview
 	sf.UpdatedAt = now
 	sf.ResolvedAt = &now
 	require.NoError(t, sfRepo.Update(ctx, sf))
@@ -1513,16 +1513,16 @@ func TestP5Sf007_Update_NonExistentID(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	ghost := &domain.QuotaAddonShortfall{
 		ID: uuid.New(), TenantID: tenantID,
-		Status: domain.ShortfallStatusApproved, UpdatedAt: now,
+		Status: domain.ShortfallStatusUnderReview, UpdatedAt: now,
 	}
 	err := sfRepo.Update(ctx, ghost)
 	assert.ErrorIs(t, err, domain.ErrOptimisticLockConflict,
 		"Update with non-existent ID must return ErrOptimisticLockConflict")
 }
 
-// TestP5Sf008_GetByID_WithDisposition covers the disp != nil branch in
-// scanShortfallRow by updating a shortfall with a non-nil Disposition.
-func TestP5Sf008_GetByID_WithDisposition(t *testing.T) {
+// TestP5Sf008_GetByID_WithResolution covers the resolution/owner branches in
+// scanShortfallRow and the record_version lock in Update.
+func TestP5Sf008_GetByID_WithResolution(t *testing.T) {
 	t.Parallel()
 	appPool, _, _, tenantID := setupTestDB(t)
 	ctx := withTenant(context.Background(), tenantID)
@@ -1532,17 +1532,28 @@ func TestP5Sf008_GetByID_WithDisposition(t *testing.T) {
 	sf := insertShortfall(t, ctx, appPool, tenantID, ddID)
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	disp := domain.DispositionApprove
-	sf.Status = domain.ShortfallStatusApproved
-	sf.Disposition = &disp
+	res, owner := domain.ResolutionMeteringCorrection, domain.OwnerUsageMetering
+	ref, reason, by := uuid.NewString(), "UM corrected the period", uuid.New()
+	sf.Status = domain.ShortfallStatusResolved
+	sf.Resolution, sf.DispositionOwner = &res, &owner
+	sf.DispositionRef, sf.Reason, sf.DispositionBy = &ref, &reason, &by
 	sf.UpdatedAt = now
 	sf.ResolvedAt = &now
 	require.NoError(t, sfRepo.Update(ctx, sf))
+	assert.Equal(t, int64(2), sf.RecordVersion)
 
 	got, err := sfRepo.GetByID(ctx, sf.ID)
 	require.NoError(t, err)
-	require.NotNil(t, got.Disposition, "Disposition must be non-nil after Update")
-	assert.Equal(t, disp, *got.Disposition)
+	require.NotNil(t, got.Resolution, "Resolution must be non-nil after Update")
+	assert.Equal(t, res, *got.Resolution)
+	assert.Equal(t, owner, *got.DispositionOwner)
+	assert.Equal(t, ref, *got.DispositionRef)
+	assert.Equal(t, reason, *got.Reason)
+	assert.Equal(t, int64(2), got.RecordVersion)
+
+	// A stale version is refused (CONC-1, ENT-O7 If-Match).
+	got.RecordVersion = 1
+	assert.ErrorIs(t, sfRepo.Update(ctx, got), domain.ErrOptimisticLockConflict)
 }
 
 // TestP5Snap005_GetLatest_IncompatibleLimitsJSON covers the json.Unmarshal
@@ -1603,7 +1614,7 @@ func TestP5Sf009_Update_CancelledContext(t *testing.T) {
 
 	ghost := &domain.QuotaAddonShortfall{
 		ID: uuid.New(), TenantID: tenantID,
-		Status: domain.ShortfallStatusApproved,
+		Status: domain.ShortfallStatusUnderReview,
 	}
 	err := sfRepo.Update(ctx, ghost)
 	// A cancelled context returns a context error (not ErrOptimisticLockConflict).

@@ -16,7 +16,7 @@ Go service for the XpertPMS Commercial domain. Resolves each tenant's **effectiv
 | `entitlement_overrides` — operator-set per-tenant, per-limit-key value overrides with optional expiry | Subscription lifecycle, seat counts, feature-flag deltas (IAM Org Membership) |
 | `quota_addons` — quota addon packs with per-pack remaining tokens and FIFO drawdown | Raw usage event ingestion (Usage & Metering) |
 | `quota_addon_drawdown_requests` + `quota_addon_drawdowns` — ENT-I3 requests (idempotent, ENT-INV-3) and their per-pack ledger | Billing plan changes / payment events (Billing Service) |
-| `quota_shortfalls` — raised when packs are exhausted; operator resolves approve/reject | Tenant provisioning, realm management (Realm Provisioner) |
+| `quota_shortfalls` — raised when packs are exhausted; auto-accepted within tolerance or resolved by an operator with an ENT-D11 resolution | Tenant provisioning, realm management (Realm Provisioner) |
 | `tenant_trial_assignments` / `trial_entitlement_overrides` — trial profile bundles applied only while `state == trial` | Display identity, membership roles (IAM Org Membership) |
 | `plan_definitions` (Postgres cache + Valkey) — read-through over IAM plan catalog | Workflow execution or tender ACL (Workflow Service / Tender ACL) |
 | Quota ceiling keys in Valkey (`quota:tenant:{id}:{key}`) — sub-millisecond quota gate for the enforcer | Audit delivery of quota events (Audit Log Service subscribes to `tenant_entitlements_changed`) |
@@ -57,7 +57,7 @@ See `Makefile` for the complete target list (`make help`).
 | Capability | Description |
 |---|---|
 | Effective set | Merges plan limits + trial overrides + manual overrides + addon balances into a single snapshot; published as `tenant_entitlements_changed` |
-| Quota enforcement | Records drawdowns against addon packs (ENT-I3); raises shortfalls when packs are exhausted; operator resolves via approve/reject |
+| Quota enforcement | Records drawdowns against addon packs (ENT-I3); raises shortfalls when packs are exhausted; operator resolves with an ENT-D11 resolution (ENT-O7) |
 | Overrides | Operator-set per-tenant, per-limit-key value overrides with optional expiry |
 | Trial profiles | Plan-override bundles applied only while `state == trial`; purged on offboarding |
 | Catalog | Read-through over IAM plan definitions (Postgres cache + Valkey; Temporal fan-out on change) |
@@ -181,8 +181,9 @@ Operator tooling (in-mesh mTLS). All mutations recorded in `override_history`.
 | `POST /entitlements/addons` | ENT-O5 | Grant a new quota addon pack; `expires_at` defaults to created_at + 12 months |
 | `DELETE /entitlements/addons/:addonId` | ENT-O5 | Revoke an addon pack |
 | `GET /entitlements/addons/drawdowns` | ENT-O5 | List drawdown records |
-| `GET /entitlements/addons/shortfalls` | ENT-O6 | List shortfalls (optionally by `status`) |
-| `POST /entitlements/addons/shortfalls/:shortfallId/resolve` | ENT-O7 | Approve or reject a pending shortfall |
+| `GET /entitlements/addons/shortfalls` | ENT-O6 | One tenant's shortfalls (optionally by `status`: `open`, `under_review`, `resolved`) |
+| `PATCH /quota-addon-shortfalls/:shortfall_id` | ENT-O7 | Mark `under_review`, or resolve with `resolution` (`accepted_loss`, `entitlement_correction`, `metering_correction`, `billing_escalation`), `disposition_ref` and `reason`; `If-Match: <record_version>` |
+| `GET /api/v1/operator/quota-addon-shortfalls` | ENT-O6 | Shortfalls across tenants (`status`, default `open`; `limit` ≤ 200; `cursor`), through a `SECURITY DEFINER` read |
 | `GET /api/v1/operator/plans` | — | List all cached plan codes |
 | `POST /api/v1/operator/plans/:planCode/refresh` | — | Trigger manual catalog refresh for a plan |
 
@@ -467,6 +468,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to `/api/v1/internal`, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
 | `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it and defers on failure. Requires `USAGE_METERING_BASE_URL` |
 | `FEATURE_CONVERSION_RESET` | `true` | ENT-D13e (P-6 Option B): on `TenantConverted`, record the reset, delete the month's token counter and rewrite the ceiling with `S = 0`. Must equal Usage & Metering's value in every environment; `false` is the joint rollback state |
+| `FEATURE_AUDIT_SHORTFALL_RESOLVED` | `false` | Write AL-5 `billing.token_addon.shortfall_resolved` on every shortfall disposition (ENT-D11). On once `iam-audit-log` v0.6.0 is deployed in the environment |
 | `FEATURE_AUDIT_EXPIRY_DEFERRED` | `false` | Write AL-5 `billing.token_addon.expiry_deferred` on a pack's first deferral (reconciler `addon-expiry`). On once `iam-audit-log` v0.6.0 is deployed in the environment |
 | `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL for UM-I2 (reconciler `addon-expiry` only) |
 | `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout |

@@ -1,4 +1,5 @@
--- Grant DELETE on entitlement_snapshots to the app role (D-043).
+-- Grant DELETE on entitlement_snapshots to the app role (D-043). Numbered 000012
+-- after main's 000011_shortfall_resolution_ent_d11 (MIG-1: main's migrations are immutable).
 -- 000004 mirrored 000001's grant block, which gave the snapshot table only
 -- SELECT, INSERT, UPDATE. F1 (gone-tenant cleanup) later added
 -- EffectiveSetService.ForgetTenant, which the server's tenant and membership

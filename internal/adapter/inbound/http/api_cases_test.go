@@ -1406,7 +1406,7 @@ func TestRemoveAddon_InvalidUUID_400(t *testing.T) {
 func TestListShortfalls_OpenOnes_200(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{shortfallsRes: []domain.QuotaAddonShortfall{}})
-	c, w := newHandlerCtx(http.MethodGet, "/?status=pending", tenantID, nil)
+	c, w := newHandlerCtx(http.MethodGet, "/?status=open", tenantID, nil)
 	h.List(c)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -1419,10 +1419,10 @@ func TestListShortfalls_None_EmptyList(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestListShortfalls_PendingApprovalFilter_200(t *testing.T) {
+func TestListShortfalls_UnderReviewFilter_200(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{shortfallsRes: []domain.QuotaAddonShortfall{}})
-	c, w := newHandlerCtx(http.MethodGet, "/?status=pending_approval", tenantID, nil)
+	c, w := newHandlerCtx(http.MethodGet, "/?status=under_review", tenantID, nil)
 	h.List(c)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -1437,37 +1437,38 @@ func TestListShortfalls_NoFilter_AllStatuses_200(t *testing.T) {
 
 // ── O7-01 to O7-11: ResolveShortfall ─────────────────────────────────────
 
-func TestResolveShortfall_ApproveWithAudit_200(t *testing.T) {
-	// Tests the "approve" disposition happy path (previously tested as "accepted_loss",
-	// which is not a valid ShortfallDisposition; the domain uses "approve"/"reject").
+func TestResolveShortfall_AcceptedLoss_200(t *testing.T) {
+	// ENT-D11: resolved as an accepted loss (no disposition_ref needed).
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{resolveRes: &domain.QuotaAddonShortfall{ID: uuid.New(), TenantID: tenantID}})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "approve"})
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "resolved", "resolution": "accepted_loss", "reason": "r"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.New().String()}}
+	c.Request.Header.Set("If-Match", "1")
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestResolveShortfall_ApproveWithDispositionRef_200(t *testing.T) {
+func TestResolveShortfall_MeteringCorrectionWithRef_200(t *testing.T) {
 	// Tests approval with an optional disposition_ref.
 	tenantID := uuid.New()
 	ref := "ticket-123"
 	h := NewShortfallHandler(&fakeAddonSvc{resolveRes: &domain.QuotaAddonShortfall{ID: uuid.New(), TenantID: tenantID}})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "approve", "disposition_ref": ref})
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "resolved", "resolution": "metering_correction", "disposition_ref": ref, "reason": "r"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.New().String()}}
+	c.Request.Header.Set("If-Match", "1")
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestResolveShortfall_InvalidDisposition_400(t *testing.T) {
-	// "accepted_loss", "entitlement_correction" etc. are resolution *types*, not
-	// valid ShortfallDisposition values — only "approve" and "reject" are valid.
+func TestResolveShortfall_MissingReason_400(t *testing.T) {
+	// reason is required on every ENT-O7 change.
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "accepted_loss"})
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "resolved", "resolution": "accepted_loss"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.New().String()}}
+	c.Request.Header.Set("If-Match", "1")
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -1476,8 +1477,9 @@ func TestResolveShortfall_InvalidDisposition_400(t *testing.T) {
 func TestResolveShortfall_MissingDispositionRef_400(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{resolveErr: domain.NewError(domain.ErrDispositionRefRequired, "ref required")})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "approve"})
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "resolved", "resolution": "accepted_loss", "reason": "r"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.New().String()}}
+	c.Request.Header.Set("If-Match", "1")
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -1486,8 +1488,9 @@ func TestResolveShortfall_MissingDispositionRef_400(t *testing.T) {
 func TestResolveShortfall_AlreadyResolved_409(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{resolveErr: domain.NewError(domain.ErrShortfallAlreadyResolved, "already resolved")})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "approve"})
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "resolved", "resolution": "accepted_loss", "reason": "r"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.New().String()}}
+	c.Request.Header.Set("If-Match", "1")
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
 	assert.Equal(t, http.StatusConflict, w.Code)
@@ -1496,8 +1499,9 @@ func TestResolveShortfall_AlreadyResolved_409(t *testing.T) {
 func TestResolveShortfall_Escalated_RequiresOperator(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{resolveErr: domain.NewError(domain.ErrShortfallAlreadyResolved, "escalated shortfall")})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "approve"})
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "resolved", "resolution": "accepted_loss", "reason": "r"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.New().String()}}
+	c.Request.Header.Set("If-Match", "1")
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
 	assert.Equal(t, http.StatusConflict, w.Code)
@@ -1506,8 +1510,9 @@ func TestResolveShortfall_Escalated_RequiresOperator(t *testing.T) {
 func TestResolveShortfall_NotFound_404(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{resolveErr: domain.NewError(domain.ErrShortfallNotFound, "not found")})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "approve"})
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "resolved", "resolution": "accepted_loss", "reason": "r"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.New().String()}}
+	c.Request.Header.Set("If-Match", "1")
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -1667,21 +1672,23 @@ func TestShortfallList_ServiceError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
 
-func TestResolveShortfall_Approve_200(t *testing.T) {
+func TestResolveShortfall_Resolved_200(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{resolveRes: &domain.QuotaAddonShortfall{ID: uuid.New(), TenantID: tenantID}})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "approve"})
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "resolved", "resolution": "accepted_loss", "reason": "r"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.New().String()}}
+	c.Request.Header.Set("If-Match", "1")
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestResolveShortfall_Reject_200(t *testing.T) {
+func TestResolveShortfall_UnderReview_200(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{resolveRes: &domain.QuotaAddonShortfall{ID: uuid.New(), TenantID: tenantID}})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "reject"})
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "under_review", "reason": "r"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.New().String()}}
+	c.Request.Header.Set("If-Match", "1")
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -1690,8 +1697,9 @@ func TestResolveShortfall_Reject_200(t *testing.T) {
 func TestResolveShortfall_InvalidUUID_400(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{"disposition": "approve"})
-	c.Params = gin.Params{{Key: "shortfallId", Value: "not-a-uuid"}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{"status": "resolved", "resolution": "accepted_loss", "reason": "r"})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: "not-a-uuid"}}
+	c.Request.Header.Set("If-Match", "1")
 	h.Resolve(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }

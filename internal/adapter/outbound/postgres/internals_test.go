@@ -385,7 +385,7 @@ func TestShortfallRepository_Update_ExecError(t *testing.T) {
 	now := time.Now().UTC()
 	err := repo.Update(ctx, &domain.QuotaAddonShortfall{
 		ID: domain.UUID{}, TenantID: domain.UUID{},
-		Status: domain.ShortfallStatusApproved, UpdatedAt: now,
+		Status: domain.ShortfallStatusResolved, UpdatedAt: now,
 	})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, domain.ErrDBUnavailable)

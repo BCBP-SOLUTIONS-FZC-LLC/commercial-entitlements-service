@@ -52,8 +52,8 @@ All metrics are Tier 3 service-specific (`commercial_entitlements_*`). Required 
 | `commercial_entitlements_addon_expiry_deferred_packs` | Gauge | — | Packs past `expires_at` still active awaiting settlement; set on each `addon-expiry` run that lists due packs, pushed via the Pushgateway (`PROMETHEUS_PUSHGATEWAY_URL`) |
 | `commercial_entitlements_addon_expiry_deferred_max_age_seconds` | Gauge | — | Age of the oldest deferral; alert `CommercialEntitlementsAddonExpiryDeferred` above Helm `addonExpiryDeferAlert` (6 h / 50 packs) |
 | `commercial_entitlements_drawdown_total` | Counter | `limit_key`, `shortfall` | Drawdown requests; `shortfall` ∈ `yes`\|`no` |
-| `commercial_entitlements_shortfall_raised_total` | Counter | `limit_key`, `status` | Shortfalls raised; `status` ∈ `auto_accepted`\|`pending_approval` |
-| `commercial_entitlements_shortfall_resolve_total` | Counter | `disposition` | Shortfalls resolved by operators; `disposition` ∈ `approve`\|`reject` |
+| `commercial_entitlements_shortfall_raised_total` | Counter | `limit_key`, `status` | Shortfalls raised; `status` ∈ `auto_accepted`\|`open` |
+| `commercial_entitlements_shortfall_resolve_total` | Counter | `disposition` | Operator ENT-O7 changes; `disposition` ∈ `accepted_loss`\|`entitlement_correction`\|`metering_correction`\|`billing_escalation`\|`under_review` |
 | `commercial_entitlements_cache_hit_total` | Counter | `kind` | Valkey advisory cache hits |
 | `commercial_entitlements_cache_miss_total` | Counter | `kind` | Valkey advisory cache misses (fell through to Postgres/IAM) |
 | `commercial_entitlements_trial_assignment_total` | Counter | `profile` | Trial profile assignments/updates by operator (ENT-O3); `profile` ∈ trial_specific\|reduced_plan\|full_plan\|custom |
@@ -153,6 +153,7 @@ See `.env-example` for the full list. Key env vars:
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to the internal group, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
 | `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it; requires `USAGE_METERING_BASE_URL` |
 | `FEATURE_CONVERSION_RESET` | `true` | ENT-D13e (P-6 Option B): on `TenantConverted`, record the reset, delete the month's token counter and rewrite the ceiling with `S = 0`. Must equal Usage & Metering's value in every environment; `false` is the joint rollback state |
+| `FEATURE_AUDIT_SHORTFALL_RESOLVED` | `false` | Write AL-5 `billing.token_addon.shortfall_resolved` on every shortfall disposition (ENT-D11). On once `iam-audit-log` v0.6.0 is deployed in the environment |
 | `FEATURE_AUDIT_EXPIRY_DEFERRED` | `false` | Write AL-5 `billing.token_addon.expiry_deferred` on a pack's first deferral (reconciler `addon-expiry`). On once `iam-audit-log` v0.6.0 is deployed in the environment |
 | `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL (UM-I2; reconciler only) |
 | `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout |

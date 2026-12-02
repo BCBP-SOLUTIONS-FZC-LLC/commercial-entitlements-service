@@ -49,8 +49,8 @@ This service has **no Tier 2 domain-shared metrics** (no `commercial_*` shared c
 - `cause` ∈ `domain.EffectiveSetCause` values (string enum defined in `domain/entitlement.go`)
 - `outcome` ∈ `computed`, `noop`, `error`
 - `limit_key` ∈ bounded set of `domain.LimitKey` values
-- `disposition` ∈ `domain.ShortfallDisposition` string values
-- `status` ∈ `auto_accepted`, `pending_approval`
+- `disposition` ∈ `domain.ShortfallResolution` string values, or `under_review`
+- `status` ∈ `auto_accepted`, `open`
 - `shortfall` ∈ `yes`, `no`
 - `kind` ∈ `effective_set`, `plan`
 - `consumer` ∈ stable queue-name strings (`billing-entitlements-q`, `tenant-entitlements-q`, etc.)

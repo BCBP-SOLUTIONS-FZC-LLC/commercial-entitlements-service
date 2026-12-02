@@ -238,14 +238,31 @@ definitions:
     type: object
   http.ResolveShortfallBody:
     properties:
-      disposition:
-        type: string
       disposition_ref:
+        description: |-
+          DispositionRef is required for every resolution but accepted_loss: the
+          ENT-O5 correction, Usage & Metering's correction_id (a UUID), or the
+          Billing case.
         type: string
-      note:
+      reason:
+        type: string
+      resolution:
+        description: Resolution is required when status is resolved.
+        enum:
+        - accepted_loss
+        - entitlement_correction
+        - metering_correction
+        - billing_escalation
+        type: string
+      status:
+        description: Status is under_review or resolved.
+        enum:
+        - under_review
+        - resolved
         type: string
     required:
-    - disposition
+    - reason
+    - status
     type: object
   http.SetOverrideBody:
     properties:
@@ -278,33 +295,63 @@ definitions:
         description: null = unlimited
         type: integer
     type: object
+  http.ShortfallPageResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/http.ShortfallResponse'
+        type: array
+      next_cursor:
+        type: string
+    type: object
   http.ShortfallResponse:
     properties:
+      auto_accepted:
+        type: boolean
       available:
         type: integer
       created_at:
         type: string
-      disposition:
-        type: string
       disposition_by:
         type: string
-      disposition_note:
+      disposition_owner:
+        enum:
+        - commercial
+        - entitlements
+        - usage_metering
         type: string
       disposition_ref:
         type: string
       drawdown_id:
         type: string
+      escalated:
+        type: boolean
       id:
         type: string
       limit_key:
         type: string
+      reason:
+        type: string
+      record_version:
+        type: integer
       requested:
         type: integer
+      resolution:
+        enum:
+        - accepted_loss
+        - entitlement_correction
+        - metering_correction
+        - billing_escalation
+        type: string
       resolved_at:
         type: string
       shortfall:
         type: integer
       status:
+        enum:
+        - open
+        - under_review
+        - resolved
         type: string
       tenant_id:
         type: string
@@ -517,6 +564,36 @@ paths:
       summary: Refresh a plan definition from IAM and warm local cache
       tags:
       - plans
+  /api/v1/operator/quota-addon-shortfalls:
+    get:
+      parameters:
+      - description: open (default), under_review or resolved
+        in: query
+        name: status
+        type: string
+      - description: Page size, 1..200 (default 50)
+        in: query
+        name: limit
+        type: integer
+      - description: next_cursor from the previous page
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.ShortfallPageResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+      summary: List quota shortfalls across tenants (ENT-O6)
+      tags:
+      - shortfalls
   /api/v1/operator/tenants/{id}/entitlements/addons:
     get:
       parameters:
@@ -657,8 +734,7 @@ paths:
         name: id
         required: true
         type: string
-      - description: Filter by status (pending_approval, auto_accepted, approved,
-          rejected, expired)
+      - description: Filter by status (open, under_review, resolved)
         in: query
         name: status
         type: string
@@ -676,53 +752,7 @@ paths:
           schema:
             additionalProperties: true
             type: object
-      summary: List quota shortfalls
-      tags:
-      - shortfalls
-  /api/v1/operator/tenants/{id}/entitlements/addons/shortfalls/{shortfallId}/resolve:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Shortfall UUID
-        in: path
-        name: shortfallId
-        required: true
-        type: string
-      - description: Resolution (approve or reject)
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/http.ResolveShortfallBody'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.ShortfallResponse'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "404":
-          description: Not Found
-          schema:
-            additionalProperties: true
-            type: object
-        "413":
-          description: Request Entity Too Large
-          schema:
-            additionalProperties: true
-            type: object
-      summary: Approve or reject a pending shortfall
+      summary: List one tenant's quota shortfalls
       tags:
       - shortfalls
   /api/v1/operator/tenants/{id}/entitlements/overrides:
@@ -1036,6 +1066,62 @@ paths:
       summary: Assign or update a trial profile
       tags:
       - trial
+  /api/v1/operator/tenants/{id}/quota-addon-shortfalls/{shortfall_id}:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Shortfall UUID
+        in: path
+        name: shortfall_id
+        required: true
+        type: string
+      - description: record_version the operator read
+        in: header
+        name: If-Match
+        required: true
+        type: string
+      - description: under_review, or resolved with a resolution
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.ResolveShortfallBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.ShortfallResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties: true
+            type: object
+        "413":
+          description: Request Entity Too Large
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Review or resolve a quota shortfall (ENT-O7)
+      tags:
+      - shortfalls
   /api/v1/tenants/{id}/entitlements:
     get:
       parameters:
@@ -1065,7 +1151,7 @@ tags:
   name: overrides
 - description: 'Quota addon pack management. ENT-O5: GET/POST/DELETE /api/v1/operator/tenants/:id/entitlements/addons.'
   name: addons
-- description: 'Quota shortfall resolution. ENT-O6: GET .../shortfalls, ENT-O7: POST .../shortfalls/:shortfallId/resolve.'
+- description: 'Quota shortfalls (ENT-D11). ENT-O6: GET /operator/quota-addon-shortfalls (all tenants) and GET .../entitlements/addons/shortfalls (one tenant); ENT-O7: PATCH .../quota-addon-shortfalls/:shortfall_id.'
   name: shortfalls
 - description: 'Trial profile and override management. ENT-O3: PUT/GET/DELETE .../trial-profile, ENT-O4: PUT/GET/DELETE .../trial-overrides/:limitKey.'
   name: trial

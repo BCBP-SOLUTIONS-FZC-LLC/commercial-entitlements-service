@@ -252,52 +252,77 @@ func drawdownToResponse(d *domain.QuotaAddonDrawdown) DrawdownResponse {
 // ── Shortfall ─────────────────────────────────────────────────────────────
 
 type ShortfallResponse struct {
-	ID              uuid.UUID  `json:"id"`
-	TenantID        uuid.UUID  `json:"tenant_id"`
-	DrawdownID      uuid.UUID  `json:"drawdown_id"`
-	LimitKey        string     `json:"limit_key"`
-	Requested       int64      `json:"requested"`
-	Available       int64      `json:"available"`
-	Shortfall       int64      `json:"shortfall"`
-	Status          string     `json:"status"`
-	Disposition     *string    `json:"disposition,omitempty"`
-	DispositionBy   *uuid.UUID `json:"disposition_by,omitempty"`
-	DispositionRef  *string    `json:"disposition_ref,omitempty"`
-	DispositionNote *string    `json:"disposition_note,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
-	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
+	ID               uuid.UUID  `json:"id"`
+	TenantID         uuid.UUID  `json:"tenant_id"`
+	DrawdownID       uuid.UUID  `json:"drawdown_id"`
+	LimitKey         string     `json:"limit_key"`
+	Requested        int64      `json:"requested"`
+	Available        int64      `json:"available"`
+	Shortfall        int64      `json:"shortfall"`
+	Status           string     `json:"status" enums:"open,under_review,resolved"`
+	Resolution       *string    `json:"resolution,omitempty" enums:"accepted_loss,entitlement_correction,metering_correction,billing_escalation"`
+	DispositionOwner *string    `json:"disposition_owner,omitempty" enums:"commercial,entitlements,usage_metering"`
+	DispositionBy    *uuid.UUID `json:"disposition_by,omitempty"`
+	DispositionRef   *string    `json:"disposition_ref,omitempty"`
+	Reason           *string    `json:"reason,omitempty"`
+	AutoAccepted     bool       `json:"auto_accepted"`
+	Escalated        bool       `json:"escalated"`
+	RecordVersion    int64      `json:"record_version"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	ResolvedAt       *time.Time `json:"resolved_at,omitempty"`
 }
 
+// ShortfallPageResponse is one ENT-O6 page across tenants.
+type ShortfallPageResponse struct {
+	Items      []ShortfallResponse `json:"items"`
+	NextCursor *string             `json:"next_cursor"`
+}
+
+// ResolveShortfallBody is the ENT-O7 body (ENT-D11).
 type ResolveShortfallBody struct {
-	Disposition    string  `json:"disposition" binding:"required"`
+	// Status is under_review or resolved.
+	Status string `json:"status" binding:"required" enums:"under_review,resolved"`
+	// Resolution is required when status is resolved.
+	Resolution *string `json:"resolution,omitempty" enums:"accepted_loss,entitlement_correction,metering_correction,billing_escalation"`
+	// DispositionRef is required for every resolution but accepted_loss: the
+	// ENT-O5 correction, Usage & Metering's correction_id (a UUID), or the
+	// Billing case.
 	DispositionRef *string `json:"disposition_ref,omitempty"`
-	Note           *string `json:"note,omitempty"`
+	Reason         string  `json:"reason" binding:"required"`
 }
 
 func shortfallToResponse(s *domain.QuotaAddonShortfall) ShortfallResponse {
-	var disp *string
-	if s.Disposition != nil {
-		d := string(*s.Disposition)
-		disp = &d
-	}
 	return ShortfallResponse{
-		ID:              s.ID,
-		TenantID:        s.TenantID,
-		DrawdownID:      s.DrawdownID,
-		LimitKey:        string(s.LimitKey),
-		Requested:       s.Requested,
-		Available:       s.Available,
-		Shortfall:       s.Shortfall,
-		Status:          string(s.Status),
-		Disposition:     disp,
-		DispositionBy:   s.DispositionBy,
-		DispositionRef:  s.DispositionRef,
-		DispositionNote: s.DispositionNote,
-		CreatedAt:       s.CreatedAt,
-		UpdatedAt:       s.UpdatedAt,
-		ResolvedAt:      s.ResolvedAt,
+		ID:               s.ID,
+		TenantID:         s.TenantID,
+		DrawdownID:       s.DrawdownID,
+		LimitKey:         string(s.LimitKey),
+		Requested:        s.Requested,
+		Available:        s.Available,
+		Shortfall:        s.Shortfall,
+		Status:           string(s.Status),
+		Resolution:       optEnum(s.Resolution),
+		DispositionOwner: optEnum(s.DispositionOwner),
+		DispositionBy:    s.DispositionBy,
+		DispositionRef:   s.DispositionRef,
+		Reason:           s.Reason,
+		AutoAccepted:     s.AutoAccepted,
+		Escalated:        s.Escalated,
+		RecordVersion:    s.RecordVersion,
+		CreatedAt:        s.CreatedAt,
+		UpdatedAt:        s.UpdatedAt,
+		ResolvedAt:       s.ResolvedAt,
 	}
+}
+
+// optEnum renders an optional enum value.
+func optEnum[T ~string](v *T) *string {
+	if v == nil {
+		return nil
+	}
+	s := string(*v)
+	return &s
 }
 
 // ── Trial ─────────────────────────────────────────────────────────────────

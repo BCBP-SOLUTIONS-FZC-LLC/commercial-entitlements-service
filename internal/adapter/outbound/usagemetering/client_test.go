@@ -77,6 +77,7 @@ func TestSettleBeforeExpiry_ErrorsDefer(t *testing.T) {
 	}{
 		"ingest behind":            {http.StatusServiceUnavailable, `{"errorCode":"INGEST_BEHIND"}`},
 		"entitlements unavailable": {http.StatusServiceUnavailable, `{"errorCode":"ENTITLEMENTS_UNAVAILABLE"}`},
+		"settlement disabled":      {http.StatusServiceUnavailable, `{"errorCode":"SETTLEMENT_DISABLED"}`},
 		"caller not admitted":      {http.StatusForbidden, `{"errorCode":"CALLER_NOT_ADMITTED"}`},
 		"key reused":               {http.StatusConflict, `{"errorCode":"IDEMPOTENCY_KEY_REUSED"}`},
 		"404 without code":         {http.StatusNotFound, `not found`},

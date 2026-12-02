@@ -29,13 +29,17 @@ CREATE TYPE override_action AS ENUM (
     'set', 'removed', 'expired'
 );
 
-CREATE TYPE shortfall_status AS ENUM (
-    'pending', 'auto_accepted', 'pending_approval', 'approved', 'rejected', 'expired'
+-- 000011 (ENT-D11) replaced 000001's approve/reject model:
+CREATE TYPE shortfall_status AS ENUM ('open', 'under_review', 'resolved');
+CREATE TYPE shortfall_resolution AS ENUM (
+    'accepted_loss', 'entitlement_correction', 'metering_correction', 'billing_escalation'
 );
-
-CREATE TYPE shortfall_disposition AS ENUM (
-    'approve', 'reject'
-);
+CREATE TYPE shortfall_disposition_owner AS ENUM ('commercial', 'entitlements', 'usage_metering');
+-- quota_addon_shortfalls gains resolution, disposition_owner, auto_accepted,
+-- escalated, record_version; disposition_note → reason. CHECKs: resolved ⇔
+-- resolution + owner + resolved_at; linked resolutions need disposition_ref.
+-- list_shortfalls_all_tenants(...) SECURITY DEFINER: the app role's only
+-- cross-tenant read (ENT-O6).
 
 CREATE TYPE trial_profile AS ENUM (
     'trial_specific', 'reduced_plan', 'full_plan', 'custom'
@@ -53,7 +57,7 @@ CREATE TYPE trial_profile AS ENUM (
 | `quota_addon_refunds` | Append-only ledger of applied Billing add-on refunds (F-3). `billing_ref UUID PK` (Billing `refund_id`), `tenant_id`, `addon_id` FK, `purchase_ref UUID`, `tokens_removed BIGINT >= 0` (0 when nothing was unused), `applied_at`. RLS forced; app role SELECT, INSERT. Claimed with `ON CONFLICT DO NOTHING` in the refund's transaction → refunds idempotent on `refund_id` beyond the `processed_events` TTL. |
 | `quota_addon_drawdown_requests` | One row per ENT-I3 request (000010). `id`, `tenant_id`, `limit_key`, `period_start TIMESTAMPTZ`, `request_id UUID` (idempotency key), `tokens_requested > 0`, `tokens_covered`, `shortfall_tokens` (CHECK covered + shortfall = requested), `recorded_at`. Unique on `(tenant_id, request_id)` (ENT-INV-3, QAD-1); several per tenant and period (UM-OQ-2). App role: SELECT, INSERT only. Shortfalls reference it (`drawdown_id`). |
 | `quota_addon_drawdowns` | Per-pack ledger: one row per pack a request drew from. `id`, `addon_id` (FK `quota_addons`, RESTRICT), `drawdown_request_id` (FK, 000010), `tenant_id`, `limit_key`, `tokens_consumed > 0`, `period_start TIMESTAMPTZ`, `request_id` (copied, not unique), `recorded_at`. A shortfall-only request has none. |
-| `addon_shortfalls` | Shortfall lifecycle. `id`, `tenant_id`, `limit_key`, `requested BIGINT`, `available BIGINT`, `deficit BIGINT`. `status shortfall_status`. `auto_threshold TEXT`, `disposition shortfall_disposition`. `created_at`, `updated_at`. `record_version`. |
+| `quota_addon_shortfalls` | Shortfall lifecycle (ENT-D9/D11). `id`, `tenant_id`, `drawdown_id`, `limit_key`, `requested`, `available`, `shortfall` (BIGINT). `status` (`open`/`under_review`/`resolved`), `resolution`, `disposition_owner`, `disposition_by`, `disposition_ref`, `reason`, `auto_accepted`, `escalated`, `record_version` (ENT-O7 If-Match), `created_at`, `updated_at`, `resolved_at`. |
 | `tenant_trial_assignments` | PK `tenant_id`. One trial assignment per tenant at a time. `plan_code TEXT`, `profile trial_profile`, `starts_at`, `ends_at`, `set_by`. `record_version`. Upserted on conflict. |
 | `trial_entitlement_overrides` | Trial-scoped per-key limit overrides. PK `(tenant_id, limit_key)`. `value BIGINT`, `set_by TEXT`. Only applied when `state = trial` (ENT-INV-5) and the tenant's trial profile is `custom` (LLD TTA-4, D-047); rows stay stored under other profiles but are ignored. |
 | `plan_catalog_cache` | Local cache of plan definitions fetched from IAM catalog. PK `plan_code TEXT`. `display_name`, `definition JSONB`, `record_version`, `cached_at`. Invalidated by `PlanCatalogChanged` events and `catalog-refresh` job. |
@@ -64,7 +68,7 @@ CREATE TYPE trial_profile AS ENUM (
 
 ## Row-Level Security
 
-Every tenant-scoped table (`entitlement_snapshots`, `entitlement_overrides`, `quota_addons`, `quota_addon_drawdown_requests`, `quota_addon_drawdowns`, `quota_addon_refunds`, `addon_shortfalls`, `tenant_trial_assignments`, `trial_entitlement_overrides`, `quota_counter_resets`) has:
+Every tenant-scoped table (`entitlement_snapshots`, `entitlement_overrides`, `quota_addons`, `quota_addon_drawdown_requests`, `quota_addon_drawdowns`, `quota_addon_refunds`, `quota_addon_shortfalls`, `tenant_trial_assignments`, `trial_entitlement_overrides`, `quota_counter_resets`) has:
 
 ```sql
 ENABLE ROW LEVEL SECURITY;
@@ -117,7 +121,8 @@ Current migrations in `internal/adapter/outbound/postgres/migrations/`:
 - **`000008_quota_counter_resets`** — table `quota_counter_resets` (ENT-D13e, UM-OQ-1): one row per tenant, limit key and month with the latest conversion counter reset; RLS + `tenant_isolation_quota_counter_resets`; app role `SELECT, INSERT, UPDATE`.
 - **`000009_quota_addon_expiry_deferral`** — `quota_addons.expiry_deferred_since`, `expiry_attempts` (CHECK ≥ 0) and partial index `idx_quota_addons_expiry_deferred` (ENT-D8 deferred pack expiry, UM-OQ-5).
 - **`000010_quota_addon_drawdown_requests`** — `quota_addon_drawdown_requests` (one row per ENT-I3 request; unique `(tenant_id, request_id)`; RLS; SELECT/INSERT grant) and `quota_addon_drawdowns.drawdown_request_id` + `seq` (FIFO order; `NOT VALID` CHECK requires both on new rows); the `request_id` unique index moves from the ledger to the request table. Fixes ENT-I3, which failed the ledger's `addon_id` FK and `tokens_consumed > 0` CHECK on every call.
-- **`000011_grant_snapshot_delete`** — grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app` (D-043; numbered after main's 000009/000010, MIG-1): the server's gone-tenant cleanup (`ForgetTenant`, F1) deletes snapshots on the app pool.
+- **`000011_shortfall_resolution_ent_d11`** — ENT-D11 shortfall dispositions (rev 1.45, UM S-2/S-5): statuses `open` / `under_review` / `resolved`, `resolution` with derived `disposition_owner`, `disposition_ref` required for all but `accepted_loss`, `reason`, `auto_accepted`, `escalated`, `record_version`; `list_shortfalls_all_tenants` (`SECURITY DEFINER`) for the cross-tenant ENT-O6 list.
+- **`000012_grant_snapshot_delete`** — grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app` (D-043; first numbered 000009, then 000011, renumbered after main's 000009/000010/000011, MIG-1): the server's gone-tenant cleanup (`ForgetTenant`, F1) deletes snapshots on the app pool.
 
 `postgres.MigrateSchema` runs `outbox.ApplySchema` then `auditoutbox.ApplySchema` **then** domain migrations (MIG-2). Runs once per release via the Helm pre-install/pre-upgrade hook Job (`cmd/migrate`); server runs at startup only when `RUN_MIGRATIONS` is unset or true.
 
@@ -138,6 +143,6 @@ Uses `MIGRATION_DATABASE_URL` (direct Postgres, **bypasses PgBouncer** — CONFI
 
 ## Concurrency Invariants (CONC-1..3)
 
-- **CONC-1** — All 7 `record_version`-carrying tables use optimistic locking: `entitlement_overrides`, `quota_addons`, `addon_shortfalls`, `entitlement_snapshots`, `tenant_trial_assignments`, `trial_entitlement_overrides`, `plan_catalog_cache`. `processed_events` and `quota_addon_drawdowns` excluded.
+- **CONC-1** — All 7 `record_version`-carrying tables use optimistic locking: `entitlement_overrides`, `quota_addons`, `quota_addon_shortfalls`, `entitlement_snapshots`, `tenant_trial_assignments`, `trial_entitlement_overrides`, `plan_catalog_cache`. `processed_events` and `quota_addon_drawdowns` excluded.
 - **CONC-2** — `UPDATE ... WHERE id=$1 AND record_version=$2`: `RowsAffected() == 0` → `domain.ErrOptimisticLockConflict`.
 - **CONC-3** — Override PUT 409 detail reads "record_version N does not match current record_version M" (lost concurrent write: "override was changed concurrently; re-read record_version and retry"); no structured version field.

@@ -6,6 +6,19 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — ENT-D11 shortfall dispositions (Usage & Metering S-1 to S-5)
+
+- **ENT-O7 is `PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id`** (HLD §11.4), with `If-Match: <record_version>`. The old `POST …/entitlements/addons/shortfalls/:shortfallId/resolve` (approve/reject) is removed.
+- **Migration 000011:** statuses `open`, `under_review`, `resolved`; a resolved shortfall has a `resolution` (`accepted_loss`, `entitlement_correction`, `metering_correction`, `billing_escalation`) and a derived `disposition_owner` (`commercial`, `entitlements`, `usage_metering`); every resolution but `accepted_loss` needs `disposition_ref`; `reason` is required; `record_version` locks ENT-O7. Auto-acceptance within tolerance is `resolved` / `accepted_loss` by the commercial system.
+- **ENT-O6 across tenants:** `GET /api/v1/operator/quota-addon-shortfalls` (`status`, `limit`, `cursor`) reads through `list_shortfalls_all_tenants`, a `SECURITY DEFINER` function, so the server holds no BYPASSRLS pool. The per-tenant list stays.
+- **Only `entitlement_correction` recomputes** (S-3). AL-5 `billing.token_addon.shortfall_resolved` on every disposition behind `FEATURE_AUDIT_SHORTFALL_RESOLVED` (off until `iam-audit-log` v0.6.0 is deployed; Audit Log accepted the shape). ENT-O7 answers `403` without the operator's `sub`, the audit actor.
+- Metric label values: `shortfall_raised_total{status}` ∈ `auto_accepted`, `open`; `shortfall_resolve_total{disposition}` is the resolution or `under_review`. The business-health dashboard panel queried a label and metric that did not exist; fixed.
+
+### Changed — UM-I2 answers and ENT-I3 latency (Usage & Metering U-1 to U-5)
+
+- **ENT-I3 answers without waiting on IAM (U-3).** The advisory recompute after a drawdown runs in the background in the server (bounded at 30 s, detached from the request); inside a caller's transaction it stays inline. A drawdown leaves the ENT-D13 ceiling unchanged, so only `addon_balance` on ENT-I1 waits for it.
+- **`503 SETTLEMENT_DISABLED` (U-1)** and the month-boundary `503 INGEST_BEHIND` (U-2) are named in the client, the `CommercialEntitlementsAddonExpiryDeferred` alert text, the observability runbook and LLD §8.8/§20.7. Both already defer the expiry.
+
 ### Changed — event type name and conversion reset (Usage & Metering E-1, E-2)
 
 - **E-1:** the AsyncAPI message is named `tenant_entitlements_changed`, the type on the wire (envelope `type`, SNS `EventType`, Glue schema). It was named `TenantEntitlementsChanged`, which never appears on the wire, so filters and type mappings written from the contract missed every event. AsyncAPI 1.7.0 also documents the `EventType` attribute and the subscription filter. No wire change.
@@ -79,7 +92,7 @@ D-001, D-002, D-012 (error codes), D-013, D-015, D-016, D-042 and D-044 were sup
 - **D-025 `IAM_ORG_BASE_URL`.** Added to `docker-compose.yml`, `.env-example` and Helm `values.yaml`.
 - **D-040 PgBouncer `jsonb` parameters.** `jsonb` parameters are sent as strings so snapshot and plan cache writes work under PgBouncer.
 - **D-041 empty `changed_keys`.** `changed_keys` is an empty array, not null, when only state, trial profile or feature flags change; previously such recomputes failed with 500 and rolled back.
-- **D-043 snapshot `DELETE` grant.** Migration `000011_grant_snapshot_delete` (first numbered `000009`; renumbered after `main`'s `000009`/`000010`, MIG-1) grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app`, so gone-tenant cleanup (`ForgetTenant`, F1) works on the server; before, `TenantOffboarded` and `TenantMembershipsPurged` for a tenant Core no longer knows failed with `42501`, were retried and dead-lettered.
+- **D-043 snapshot `DELETE` grant.** Migration `000012_grant_snapshot_delete` (first numbered `000009`, then `000011`; renumbered after `main`'s `000009`/`000010`/`000011`, MIG-1) grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app`, so gone-tenant cleanup (`ForgetTenant`, F1) works on the server; before, `TenantOffboarded` and `TenantMembershipsPurged` for a tenant Core no longer knows failed with `42501`, were retried and dead-lettered.
 - **D-047 trial overrides only for the `custom` profile.** Recompute applies `trial_entitlement_overrides` only when the tenant's trial profile is `custom` (LLD §4.2 TTA-4); before, any trial tenant got them, so rows left from an earlier `custom` assignment changed the limits of `trial_specific`, `reduced_plan` and `full_plan`. The rows stay stored and apply again if the profile goes back to `custom`.
 - **D-011 first-ever ENT-I1 / ENT-T1 read computes the set.** With no Valkey entry and no snapshot, the read now runs one synchronous recompute (I-17 + plan cache, cause `plan_change`): the first snapshot is written, `TenantEntitlementsChanged` is published and the set is returned with `200` (LLD §5.4, §8.1c). I-17 `TENANT_NOT_FOUND` → `404`; I-17 unreachable → `503`; nothing is written on either. Before, every such read was `404` and I-17 was never called.
 - **D-028 ENT-O1 returns the effective set.** `PUT …/entitlements/overrides/:limitKey` answers `200` with the tenant's updated effective set (ENT-I1 shape) instead of the override record (LLD §5.4 ENT-O1). If the post-commit recompute fails, the body is the set still in force (its `version` shows it). The override record stays available from `GET …/overrides/:limitKey`. Swagger regenerated.

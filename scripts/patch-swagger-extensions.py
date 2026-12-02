@@ -70,8 +70,9 @@ TAGS = [
     {
         "name": "shortfalls",
         "description": (
-            "Quota shortfall resolution. "
-            "ENT-O6: GET .../shortfalls, ENT-O7: POST .../shortfalls/:shortfallId/resolve."
+            "Quota shortfalls (ENT-D11). ENT-O6: GET /operator/quota-addon-shortfalls (all tenants) "
+            "and GET .../entitlements/addons/shortfalls (one tenant); "
+            "ENT-O7: PATCH .../quota-addon-shortfalls/:shortfall_id."
         ),
     },
     {

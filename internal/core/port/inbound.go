@@ -41,6 +41,7 @@ type AddonService interface {
 	ListDrawdowns(ctx context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) ([]domain.QuotaAddonDrawdown, error)
 	ResolveShortfall(ctx context.Context, req ResolveShortfallRequest) (*domain.QuotaAddonShortfall, error)
 	ListShortfalls(ctx context.Context, tenantID uuid.UUID, statusFilter []domain.ShortfallStatus) ([]domain.QuotaAddonShortfall, error)
+	ListShortfallsAllTenants(ctx context.Context, f ShortfallListFilter) ([]domain.QuotaAddonShortfall, error)
 	GetShortfall(ctx context.Context, id uuid.UUID) (*domain.QuotaAddonShortfall, error)
 	ExpireAddons(ctx context.Context) (int, error)
 	AddonForfeiter
@@ -67,6 +68,7 @@ type AddonForfeiter interface {
 // ShortfallService lists and resolves quota shortfalls.
 type ShortfallService interface {
 	ListShortfalls(ctx context.Context, tenantID uuid.UUID, statusFilter []domain.ShortfallStatus) ([]domain.QuotaAddonShortfall, error)
+	ListShortfallsAllTenants(ctx context.Context, f ShortfallListFilter) ([]domain.QuotaAddonShortfall, error)
 	GetShortfall(ctx context.Context, id uuid.UUID) (*domain.QuotaAddonShortfall, error)
 	ResolveShortfall(ctx context.Context, req ResolveShortfallRequest) (*domain.QuotaAddonShortfall, error)
 }
@@ -162,13 +164,32 @@ type RecordDrawdownRequest struct {
 	RequestID      *uuid.UUID // idempotency key (ENT-D11)
 }
 
-// ResolveShortfallRequest contains the operator's resolution decision.
+// ResolveShortfallRequest is an operator's ENT-O7 change to a shortfall
+// (ENT-D11): move it to under_review, or resolve it.
 type ResolveShortfallRequest struct {
-	ShortfallID    uuid.UUID
-	Disposition    domain.ShortfallDisposition
-	DispositionBy  uuid.UUID
+	TenantID    uuid.UUID
+	ShortfallID uuid.UUID
+	// Status is under_review or resolved.
+	Status domain.ShortfallStatus
+	// Resolution is required when Status is resolved.
+	Resolution *domain.ShortfallResolution
+	// DispositionRef links the correction or case; required for every
+	// resolution but accepted_loss (QAS-6).
 	DispositionRef *string
-	Note           *string
+	Reason         string
+	ResolvedBy     uuid.UUID
+	// IfMatch is the record_version the operator read (If-Match); 0 skips the
+	// check.
+	IfMatch int64
+}
+
+// ShortfallListFilter pages the ENT-O6 list across tenants: newest first,
+// keyset on (created_at, id).
+type ShortfallListFilter struct {
+	Statuses []domain.ShortfallStatus
+	BeforeAt *time.Time
+	BeforeID *uuid.UUID
+	Limit    int
 }
 
 // AssignTrialProfileRequest creates or replaces the trial assignment for a tenant.

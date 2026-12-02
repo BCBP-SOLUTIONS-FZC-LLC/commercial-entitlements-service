@@ -932,31 +932,6 @@ func TestApplyBillingPurchase_RecomputeFailsPropagates(t *testing.T) {
 	assert.Contains(t, err.Error(), "recompute failed")
 }
 
-// ── ResolveShortfall: update error propagates ─────────────────────────────
-
-func TestResolveShortfall_UpdateError(t *testing.T) {
-	snaps := newSnapshotRepo()
-	overrides := newOverrideRepo()
-	addons := newAddonRepo()
-	trials := newTrialRepo()
-	tx := newTxRunner()
-	effectSvc := service.NewEffectiveSetService(snaps, overrides, addons, trials, &fakeCatalogSvc{}, &fakeIAMClient{}, nil, tx).WithLogger(port.NopLogger{})
-	shortfalls := newShortfallRepo()
-	svc := service.NewAddonService(addons, newDrawdownRepo(), shortfalls, effectSvc, tx).WithLogger(port.NopLogger{})
-
-	sfID := uuid.New()
-	shortfalls.shortfalls[sfID] = &domain.QuotaAddonShortfall{
-		ID: sfID, TenantID: uuid.New(), Status: domain.ShortfallStatusPendingApproval,
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-	shortfalls.updateErr = errStorage
-
-	_, err := svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
-		ShortfallID: sfID, Disposition: domain.DispositionReject, DispositionBy: uuid.New(),
-	})
-	require.Error(t, err)
-}
-
 // ── port/context.go: NopLogger Info/Warn/Error/Debug are empty ────────────
 // These single-line no-op functions have no coverable statements in Go
 // coverage, but we call them here to show they don't panic.
@@ -1016,41 +991,6 @@ func TestRecordDrawdown_AddonUpdateError_PropagatesTxError(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "update addon")
-}
-
-// ── ResolveShortfall: recompute failure is a warning (non-fatal) ──────────
-
-func TestResolveShortfall_RecomputeFailsNonFatal_Approve(t *testing.T) {
-	snaps := newSnapshotRepo()
-	overrides := newOverrideRepo()
-	addons := newAddonRepo()
-	trials := newTrialRepo()
-	tx := newTxRunner()
-	// Use a catalog service that fails so recompute fails.
-	catalog := &fakeCatalogSvc{
-		getPlanFn: func(_ context.Context, _ string) (*domain.Plan, error) {
-			return nil, errors.New("catalog down")
-		},
-	}
-	effectSvc := service.NewEffectiveSetService(snaps, overrides, addons, trials, catalog, &fakeIAMClient{}, nil, tx).WithLogger(port.NopLogger{})
-	shortfalls := newShortfallRepo()
-	svc := service.NewAddonService(addons, newDrawdownRepo(), shortfalls, effectSvc, tx).WithLogger(port.NopLogger{})
-
-	sfID := uuid.New()
-	now := time.Now().UTC()
-	shortfalls.shortfalls[sfID] = &domain.QuotaAddonShortfall{
-		ID: sfID, TenantID: uuid.New(), Status: domain.ShortfallStatusPendingApproval,
-		CreatedAt: now, UpdatedAt: now,
-	}
-
-	dispRef := "ref-approval-123"
-	// Approve disposition triggers recompute which fails → warning logged, success returned.
-	sf, err := svc.ResolveShortfall(context.Background(), port.ResolveShortfallRequest{
-		ShortfallID: sfID, Disposition: domain.DispositionApprove, DispositionBy: uuid.New(),
-		DispositionRef: &dispRef,
-	})
-	require.NoError(t, err, "recompute failure must not propagate to caller")
-	assert.NotNil(t, sf)
 }
 
 // ── RemoveOverride: recompute failure logs warning (non-fatal) ───────────

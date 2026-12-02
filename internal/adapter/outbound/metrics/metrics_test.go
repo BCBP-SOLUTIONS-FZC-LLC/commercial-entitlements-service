@@ -241,14 +241,14 @@ func TestIncDrawdown_NilGuard(t *testing.T) {
 func TestIncShortfallRaised_NilGuard(t *testing.T) {
 	saved := ShortfallRaisedTotal
 	ShortfallRaisedTotal = nil
-	assert.NotPanics(t, func() { IncShortfallRaised(domain.LimitKeyTenderLimit, domain.ShortfallStatusPendingApproval) })
+	assert.NotPanics(t, func() { IncShortfallRaised(domain.LimitKeyTenderLimit, false) })
 	ShortfallRaisedTotal = saved
 }
 
 func TestIncShortfallResolve_NilGuard(t *testing.T) {
 	saved := ShortfallResolveTotal
 	ShortfallResolveTotal = nil
-	assert.NotPanics(t, func() { IncShortfallResolve(domain.DispositionApprove) })
+	assert.NotPanics(t, func() { IncShortfallResolve(&domain.QuotaAddonShortfall{}) })
 	ShortfallResolveTotal = saved
 }
 
@@ -324,8 +324,8 @@ func TestIncDrawdown_HadShortfall(t *testing.T) {
 
 func TestIncShortfallRaised_Registered(t *testing.T) {
 	ensureRegistered(t)
-	assert.NotPanics(t, func() { IncShortfallRaised(domain.LimitKeyTenderLimit, domain.ShortfallStatusAutoAccepted) })
-	assert.NotPanics(t, func() { IncShortfallRaised(domain.LimitKeyTenderLimit, domain.ShortfallStatusPendingApproval) })
+	assert.NotPanics(t, func() { IncShortfallRaised(domain.LimitKeyTenderLimit, true) })
+	assert.NotPanics(t, func() { IncShortfallRaised(domain.LimitKeyTenderLimit, false) })
 }
 
 // ── Registered tests for all remaining Inc* helpers ───────────────────────
@@ -342,8 +342,10 @@ func TestAllRemainingInc_Registered(t *testing.T) {
 	assert.NotPanics(t, func() { IncAddonRemove() })
 	assert.NotPanics(t, func() { IncAddonExpire() })
 	assert.NotPanics(t, func() { IncTrialAssignment("trial_specific") })
-	assert.NotPanics(t, func() { IncShortfallResolve(domain.DispositionApprove) })
-	assert.NotPanics(t, func() { IncShortfallResolve(domain.DispositionReject) })
+	loss := domain.ResolutionMeteringCorrection
+	assert.NotPanics(t, func() { IncShortfallResolve(&domain.QuotaAddonShortfall{Resolution: &loss}) })
+	assert.NotPanics(t, func() { IncShortfallResolve(&domain.QuotaAddonShortfall{Status: domain.ShortfallStatusUnderReview}) })
+	assert.NotPanics(t, func() { IncShortfallResolve(nil) })
 	assert.NotPanics(t, func() { IncCacheHit("effective_set") })
 	assert.NotPanics(t, func() { IncCacheHit("plan") })
 	assert.NotPanics(t, func() { IncCacheMiss("effective_set") })

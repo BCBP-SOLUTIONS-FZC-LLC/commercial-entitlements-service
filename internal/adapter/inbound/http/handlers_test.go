@@ -333,46 +333,155 @@ func TestShortfallHandler_List_200(t *testing.T) {
 func TestShortfallHandler_List_WithStatus_200(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{shortfallsRes: []domain.QuotaAddonShortfall{}})
-	c, w := newHandlerCtx(http.MethodGet, "/?status=pending_approval", tenantID, nil)
+	c, w := newHandlerCtx(http.MethodGet, "/?status=under_review", tenantID, nil)
 	h.List(c)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestShortfallHandler_Resolve_200(t *testing.T) {
-	tenantID := uuid.New()
-	now := time.Now().UTC()
-	sfID := uuid.New()
-	disp := domain.DispositionApprove
-	ref := "PO-123"
-	h := NewShortfallHandler(&fakeAddonSvc{resolveRes: &domain.QuotaAddonShortfall{
-		ID: sfID, TenantID: tenantID, Status: domain.ShortfallStatusApproved,
-		Disposition: &disp, DispositionRef: &ref, CreatedAt: now, UpdatedAt: now,
-	}})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{
-		"disposition": "approve", "disposition_ref": &ref,
-	})
-	c.Params = gin.Params{{Key: "shortfallId", Value: sfID.String()}}
+func TestShortfallHandler_List_OldStatus_400(t *testing.T) {
+	h := NewShortfallHandler(&fakeAddonSvc{})
+	c, w := newHandlerCtx(http.MethodGet, "/?status=pending_approval", uuid.New(), nil)
+	h.List(c)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func resolveCtx(t *testing.T, h *ShortfallHandler, tenantID, sfID uuid.UUID, ifMatch string, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, body)
+	c.Params = gin.Params{{Key: "shortfall_id", Value: sfID.String()}}
+	if ifMatch != "" {
+		c.Request.Header.Set("If-Match", ifMatch)
+	}
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Resolve(c)
-	assert.Equal(t, http.StatusOK, w.Code)
+	return w
+}
+
+// ENT-O7 (ENT-D11): a metering correction resolved with Usage & Metering's
+// correction_id; the owner is derived, If-Match carries the version read.
+func TestShortfallHandler_Resolve_MeteringCorrection_200(t *testing.T) {
+	tenantID, sfID := uuid.New(), uuid.New()
+	now := time.Now().UTC()
+	res, owner := domain.ResolutionMeteringCorrection, domain.OwnerUsageMetering
+	ref := uuid.NewString()
+	svc := &fakeAddonSvc{resolveRes: &domain.QuotaAddonShortfall{
+		ID: sfID, TenantID: tenantID, Status: domain.ShortfallStatusResolved,
+		Resolution: &res, DispositionOwner: &owner, DispositionRef: &ref,
+		RecordVersion: 4, CreatedAt: now, UpdatedAt: now, ResolvedAt: &now,
+	}}
+	w := resolveCtx(t, NewShortfallHandler(svc), tenantID, sfID, `"3"`, map[string]any{
+		"status": "resolved", "resolution": "metering_correction", "disposition_ref": ref,
+		"reason": "late records double-counted; Usage & Metering corrected the period",
+	})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, `"4"`, w.Header().Get("ETag"))
+	assert.Contains(t, w.Body.String(), `"disposition_owner":"usage_metering"`)
+
+	req := svc.lastResolve
+	require.NotNil(t, req)
+	assert.Equal(t, tenantID, req.TenantID)
+	assert.Equal(t, domain.ShortfallStatusResolved, req.Status)
+	assert.Equal(t, domain.ResolutionMeteringCorrection, *req.Resolution)
+	assert.Equal(t, int64(3), req.IfMatch)
+	assert.Equal(t, ref, *req.DispositionRef)
+}
+
+func TestShortfallHandler_Resolve_IfMatchForms(t *testing.T) {
+	for _, h := range []string{`3`, `"3"`, `W/"3"`} {
+		v, ok := parseIfMatch(h)
+		assert.True(t, ok, h)
+		assert.Equal(t, int64(3), v, h)
+	}
+	for _, h := range []string{``, `*`, `"0"`, `abc`} {
+		_, ok := parseIfMatch(h)
+		assert.False(t, ok, h)
+	}
+}
+
+func TestShortfallHandler_Resolve_MissingIfMatch_400(t *testing.T) {
+	w := resolveCtx(t, NewShortfallHandler(&fakeAddonSvc{}), uuid.New(), uuid.New(), "", map[string]any{
+		"status": "under_review", "reason": "looking",
+	})
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestShortfallHandler_Resolve_InvalidShortfallID(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewShortfallHandler(&fakeAddonSvc{})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, nil)
-	c.Params = gin.Params{{Key: "shortfallId", Value: "not-a-uuid"}}
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, nil)
+	c.Params = gin.Params{{Key: "shortfall_id", Value: "not-a-uuid"}}
 	h.Resolve(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestShortfallHandler_Resolve_BindError(t *testing.T) {
-	tenantID := uuid.New()
-	h := NewShortfallHandler(&fakeAddonSvc{})
-	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, nil)
-	c.Params = gin.Params{{Key: "shortfallId", Value: uuid.New().String()}}
-	h.Resolve(c)
+	w := resolveCtx(t, NewShortfallHandler(&fakeAddonSvc{}), uuid.New(), uuid.New(), `"1"`, nil)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestShortfallHandler_Resolve_ServiceErrors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want int
+	}{
+		"ref required":     {domain.NewError(domain.ErrDispositionRefRequired, "x"), http.StatusBadRequest},
+		"already resolved": {domain.NewError(domain.ErrShortfallAlreadyResolved, "x"), http.StatusConflict},
+		"stale If-Match":   {domain.NewError(domain.ErrOptimisticLockConflict, "x"), http.StatusConflict},
+		"not found":        {domain.NewError(domain.ErrShortfallNotFound, "x"), http.StatusNotFound},
+	} {
+		w := resolveCtx(t, NewShortfallHandler(&fakeAddonSvc{resolveErr: tc.err}), uuid.New(), uuid.New(), `"1"`,
+			map[string]any{"status": "resolved", "resolution": "accepted_loss", "reason": "r"})
+		assert.Equal(t, tc.want, w.Code, name)
+	}
+}
+
+// ENT-O6 across tenants: default status open, keyset cursor round-trips.
+func TestShortfallHandler_ListAllTenants(t *testing.T) {
+	now := time.Now().UTC()
+	items := []domain.QuotaAddonShortfall{
+		{ID: uuid.New(), TenantID: uuid.New(), Status: domain.ShortfallStatusOpen, CreatedAt: now},
+		{ID: uuid.New(), TenantID: uuid.New(), Status: domain.ShortfallStatusOpen, CreatedAt: now.Add(-time.Minute)},
+	}
+	svc := &fakeAddonSvc{shortfallsRes: items}
+	h := NewShortfallHandler(svc)
+
+	c, w := newHandlerCtx(http.MethodGet, "/?limit=2", uuid.Nil, nil)
+	h.ListAllTenants(c)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []domain.ShortfallStatus{domain.ShortfallStatusOpen}, svc.lastShortfallFilter.Statuses)
+	assert.Equal(t, 2, svc.lastShortfallFilter.Limit)
+	var page ShortfallPageResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	require.Len(t, page.Items, 2)
+	require.NotNil(t, page.NextCursor, "a full page has a next cursor")
+
+	c, w = newHandlerCtx(http.MethodGet, "/?status=resolved&cursor="+*page.NextCursor, uuid.Nil, nil)
+	svc.shortfallsRes = items[:1]
+	h.ListAllTenants(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	f := svc.lastShortfallFilter
+	assert.Equal(t, []domain.ShortfallStatus{domain.ShortfallStatusResolved}, f.Statuses)
+	assert.Equal(t, 50, f.Limit)
+	require.NotNil(t, f.BeforeAt)
+	assert.True(t, items[1].CreatedAt.Equal(*f.BeforeAt))
+	assert.Equal(t, items[1].ID, *f.BeforeID)
+	page = ShortfallPageResponse{}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	assert.Nil(t, page.NextCursor, "a short page is the last")
+}
+
+func TestShortfallHandler_ListAllTenants_BadInput_400(t *testing.T) {
+	for _, q := range []string{"?limit=0", "?limit=201", "?limit=x", "?cursor=!!!", "?cursor=bm9waXBl", "?status=approved"} {
+		c, w := newHandlerCtx(http.MethodGet, "/"+q, uuid.Nil, nil)
+		NewShortfallHandler(&fakeAddonSvc{}).ListAllTenants(c)
+		assert.Equal(t, http.StatusBadRequest, w.Code, q)
+	}
+}
+
+func TestShortfallHandler_ListAllTenants_ServiceError(t *testing.T) {
+	c, w := newHandlerCtx(http.MethodGet, "/", uuid.Nil, nil)
+	NewShortfallHandler(&fakeAddonSvc{shortfallsErr: domain.NewError(domain.ErrDBUnavailable, "x")}).ListAllTenants(c)
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
 
 // ── TrialHandler ──────────────────────────────────────────────────────────
@@ -568,4 +677,32 @@ func TestPlansHandler_RefreshCatalog_ServiceError(t *testing.T) {
 	c.Params = gin.Params{{Key: "planCode", Value: "starter"}}
 	h.RefreshCatalog(c)
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+// The resolver is the operator's sub; without it ENT-O7 refuses (Audit Log
+// reply, 1 Dec 2026: the actor must be the operator's Keycloak sub).
+func TestShortfallHandler_Resolve_NoOperatorID_403(t *testing.T) {
+	svc := &fakeAddonSvc{}
+	c, w := newHandlerCtx(http.MethodPatch, "/", uuid.New(), map[string]any{
+		"status": "resolved", "resolution": "accepted_loss", "reason": "r",
+	})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.NewString()}}
+	c.Request.Header.Set("If-Match", "1")
+	NewShortfallHandler(svc).Resolve(c)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Nil(t, svc.lastResolve, "service not called")
+}
+
+func TestShortfallHandler_Resolve_ResolverIsOperatorSub(t *testing.T) {
+	svc := &fakeAddonSvc{resolveRes: &domain.QuotaAddonShortfall{ID: uuid.New(), RecordVersion: 2}}
+	tenantID, sub := uuid.New(), uuid.New()
+	c, w := newHandlerCtx(http.MethodPatch, "/", tenantID, map[string]any{
+		"status": "resolved", "resolution": "accepted_loss", "reason": "r",
+	})
+	c.Params = gin.Params{{Key: "shortfall_id", Value: uuid.NewString()}}
+	c.Request.Header.Set("If-Match", "1")
+	withOperatorRole(c, tenantID, sub.String())
+	NewShortfallHandler(svc).Resolve(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, sub, svc.lastResolve.ResolvedBy)
 }

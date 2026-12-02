@@ -18,7 +18,7 @@ callers:
     existingCallerNamespaces:
       - commercial      # commercial namespace: same-namespace services
       - gateway         # Ingress controller / Envoy Gateway data plane
-      - observability   # Prometheus scrape (port 9090 only)
+      - monitoring      # Prometheus scrape (port 9090 only; HLD §3.3)
 
 resources:
   requests:

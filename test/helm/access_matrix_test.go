@@ -56,7 +56,7 @@ var stagingSets = append(sharedSets,
 	"--set", fmt.Sprintf("callers.istio.trustDomain=%s", trustDomain),
 	"--set", "callers.istio.existingCallerNamespaces[0]=commercial",
 	"--set", "callers.istio.existingCallerNamespaces[1]=gateway",
-	"--set", "callers.istio.existingCallerNamespaces[2]=monitoring",
+	"--set", "callers.istio.existingCallerNamespaces[2]=observability",
 	"--set", "billingCaller.enabled=true",
 	"--set", "networkPolicy.enabled=true",
 )
@@ -226,7 +226,7 @@ func TestHelmDeployment_BillingCallerPrincipalEnv(t *testing.T) {
 
 // TestHelmAuthzPolicy_ExistingNamespacesAdmitted asserts the
 // AuthorizationPolicy admits at least the commercial, gateway, and
-// monitoring namespaces via a namespace-level rule.
+// observability namespaces via a namespace-level rule.
 func TestHelmAuthzPolicy_ExistingNamespacesAdmitted(t *testing.T) {
 	docs := renderChart(t, stagingSets...)
 	policies := findResource(docs, "AuthorizationPolicy", "callers")
@@ -251,7 +251,7 @@ func TestHelmAuthzPolicy_ExistingNamespacesAdmitted(t *testing.T) {
 		}
 	}
 
-	for _, must := range []string{"commercial", "gateway", "monitoring"} {
+	for _, must := range []string{"commercial", "gateway", "observability"} {
 		found := false
 		for _, ns := range admittedNamespaces {
 			if ns == must {

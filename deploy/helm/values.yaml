@@ -307,10 +307,8 @@ networkPolicy:
   ingressControllerPodSelector: {}
   metricsIngress:
     enabled: true
-    # Prometheus runs in monitoring (HLD §3.3; Billing and Usage & Metering
-    # charts). The Pushgateway and OTel collector are in observability.
     namespaceSelector:
-      kubernetes.io/metadata.name: monitoring
+      kubernetes.io/metadata.name: observability
     podSelector:
       app.kubernetes.io/name: prometheus
   additionalIngressRules: []

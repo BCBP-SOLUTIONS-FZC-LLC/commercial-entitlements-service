@@ -8,7 +8,7 @@ This service has never been deployed to any environment — there is no released
 
 ### Changed — Usage & Metering compatibility check
 
-- **Prometheus scrapes are admitted from namespace `monitoring`** (HLD §3.3; Billing and Usage & Metering use it), not `observability`, in the NetworkPolicy and the Istio ALLOW list in every environment. The Pushgateway and OTel collector stay in `observability`.
+- **Prometheus namespace is `observability`** (with the Pushgateway and OTel collector), as the chart already admits; LLD §2 and §10 said `monitoring`. HLD §3.3 and the Billing and Usage & Metering charts say `monitoring` and should align.
 - **LLD:** the SNS filter value is the wire type `tenant_entitlements_changed`, not `TenantEntitlementsChanged` (a subscription provisioned from the old text would receive nothing); the ENT-I3 error list adds `503` and the router's `404`/`405`.
 - The gateway namespace stays `gateway` until Platform edge answers HLD D-H2.
 

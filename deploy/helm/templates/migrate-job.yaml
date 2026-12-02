@@ -25,6 +25,11 @@ spec:
       labels:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: migrate
+      # cmd/migrate talks only to Postgres, outside the mesh. An injected
+      # classic sidecar would keep this hook pod running, so the release
+      # would hang on its pre-install / pre-upgrade hook.
+      annotations:
+        sidecar.istio.io/inject: "false"
     spec:
       restartPolicy: Never
       {{- with .Values.imagePullSecrets }}

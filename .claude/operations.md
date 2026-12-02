@@ -116,7 +116,7 @@ All reconciler jobs use the **system pool** (`SYSTEM_DATABASE_URL`, `BYPASSRLS`)
 **Binaries per Helm release:**
 - `Deployment` — `cmd/server` (HTTP + SQS + outbox)
 - `Job` (pre-upgrade hook) — `cmd/migrate` (runs `postgres.MigrateSchema` once per release)
-- 5 `CronJob`s — `cmd/reconciler --job=<name>` (see table above)
+- `CronJob`s — `cmd/reconciler --job=<name>` (see table above). Where Istio is enforced (`callers.istio.enabled`) their pods carry `sidecar.istio.io/inject: "true"` and `sidecar.istio.io/nativeSidecar: "true"` (mTLS identity for UM-I2/CAT-I2/I-17; the native sidecar exits with the job). The migrate Job sets `sidecar.istio.io/inject: "false"`
 
 **Schema migration:**
 - `Deployment` sets `RUN_MIGRATIONS=false` to skip auto-migration in replicas.

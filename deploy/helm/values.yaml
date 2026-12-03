@@ -336,8 +336,8 @@ billingCaller:
 #   - its principal goes into ENT_I1_READ_PRINCIPALS, and the app's
 #     readOnlyCallers confines it to GET ENT-I1 (403 on any other route).
 # Match by service account and pod labels, never by namespace alone: a
-# namespace may hold other workloads (tender-app holds Tender and Domain
-# Profile too); namespace, serviceAccountName and podSelector are required.
+# namespace may hold other workloads (llm-rag will hold Ingestion too);
+# namespace, serviceAccountName and podSelector are required.
 # Rendered only where Istio is enforced (callers.enabled and
 # callers.istio.enabled: staging, prod). The app confines these callers by
 # their verified principal, so without a mesh (dev) they are not admitted.
@@ -347,9 +347,14 @@ readCallers:
   # (dedicated_workflow_queue) at run start (C-1, AI team reply 2026-11-30).
   # Only the API pods carry this name label; its migrate and sweep jobs share
   # the service account but not the label, and don't call ENT-I1.
+  # Namespace PENDING Platform (AI team PL-11, Tender TND-Q66): llm-rag is the
+  # AI team's proposal of 2026-12-03, shared with Ingestion. tender-app (our
+  # 2026-11-30 value) is Tender's namespace and was withdrawn. Change this one
+  # value if Platform assigns another; nothing calls ENT-I1 from it until the
+  # AI team sets ENTITLEMENTS_BASE_URL (their OQ-118).
   llm-retrieval-generation:
     enabled: true
-    namespace: tender-app
+    namespace: llm-rag
     serviceAccountName: llm-retrieval-generation
     podSelector:
       app.kubernetes.io/name: llm-retrieval-generation

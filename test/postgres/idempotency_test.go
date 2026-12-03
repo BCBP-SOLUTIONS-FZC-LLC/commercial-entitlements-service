@@ -153,9 +153,11 @@ func TestP5Idemp004_DifferentConsumers_Independent(t *testing.T) {
 func TestP5Idemp005_Prune_RemovesOldKeepsRecent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	appPool, seedPool, _, _ := setupTestDB(t)
+	_, seedPool, sysPool, _ := setupTestDB(t)
+	// In production the reconciler's processed-events-prune runs on the
+	// system pool (the migrator, which owns the table), not the app role.
 
-	repo, err := pgadapter.NewIdempotencyRepository(appPool, idempotencyNoopPublisher{}, "membership-entitlements-q")
+	repo, err := pgadapter.NewIdempotencyRepository(sysPool, idempotencyNoopPublisher{}, "membership-entitlements-q")
 	require.NoError(t, err)
 
 	_, err = repo.ProcessOnce(ctx, "6921fac4-6076-516b-b1a6-6727bd1fe019", "TenantMembershipsPurged",

@@ -5,9 +5,11 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -589,3 +591,19 @@ func (c *trackingCache) Health(_ context.Context) error                         
 func (c *trackingCache) Close() error                                              { return nil }
 
 var _ port.Cache = (*trackingCache)(nil)
+
+// The expiry_deferred reason carries Usage & Metering's problem detail; it is
+// bounded so the entry's metadata stays under Audit Log's 8192 bytes.
+func TestTruncateReason(t *testing.T) {
+	if got := truncateReason("short"); got != "short" {
+		t.Fatalf("short reason changed: %q", got)
+	}
+	long := strings.Repeat("é", maxDeferReasonBytes) // 2 bytes per rune
+	got := truncateReason(long)
+	if len(got) > maxDeferReasonBytes {
+		t.Fatalf("len %d > %d", len(got), maxDeferReasonBytes)
+	}
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Fatalf("not a valid truncated string: %q", got[len(got)-8:])
+	}
+}

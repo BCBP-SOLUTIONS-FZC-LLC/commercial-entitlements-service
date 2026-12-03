@@ -367,14 +367,12 @@ func TestRecordBatch_BadMetadata_ReturnsError(t *testing.T) {
 
 // ── NewClient non-empty BaseURL path ─────────────────────────────────────
 
-// TestNewClient_ValidURL_ReachesAuditNewClient covers the return audit.NewClient(...)
-// branch in NewClient (recorder.go line 143). The Config.NewClient call does not
-// set SourceService in the ClientConfig, so audit.NewClient returns ErrConfig —
-// but the important thing is that the branch is reached and the error propagates.
-func TestNewClient_ValidURL_ReachesAuditNewClient(t *testing.T) {
+// TestNewClient_ValidURL_BuildsClient: with a base URL, NewClient builds a
+// client. It must set SourceService (audit.NewClient refuses an empty one,
+// which panicked cmd/server) and the commercial caller domain (D-25).
+func TestNewClient_ValidURL_BuildsClient(t *testing.T) {
 	cfg := Config{BaseURL: "https://audit.example.com", TimeoutMS: 1000}
-	_, err := cfg.NewClient(nopAuditLogger{})
-	// audit.NewClient fails because SourceService is not set in recorder.go's
-	// ClientConfig literal — the error is expected and covers the branch.
-	require.Error(t, err, "audit.NewClient must return ErrConfig when SourceService is unset")
+	client, err := cfg.NewClient(nopAuditLogger{})
+	require.NoError(t, err)
+	require.NotNil(t, client)
 }

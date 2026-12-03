@@ -108,9 +108,7 @@ func setupTestDBWithProvider(t *testing.T, provider func(uuid.UUID) func(context
 	err = seedPool.Exec(ctx, fmt.Sprintf(`
 		GRANT CONNECT ON DATABASE %s TO %s;
 		GRANT USAGE ON SCHEMA public TO %s;
-		GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %s;
-		GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO %s;
-	`, dbName, appRole, appRole, appRole, appRole))
+	`, dbName, appRole, appRole))
 	require.NoError(t, err)
 
 	// Build app DSN using the app role.

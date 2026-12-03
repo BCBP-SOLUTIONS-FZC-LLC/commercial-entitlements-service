@@ -116,6 +116,10 @@ func toEntry(e port.AuditEntry) (audit.Entry, error) {
 	return out, nil
 }
 
+// SourceService is this service's AL-5 source_service, on every entry and on
+// the client.
+const SourceService = "commercial-entitlements"
+
 // Config holds audit delivery configuration loaded from environment.
 type Config struct {
 	BaseURL   string
@@ -133,13 +137,15 @@ func LoadConfig() (Config, error) {
 // EnqueueConfig returns auditoutbox.EnqueueConfig.
 func (c Config) EnqueueConfig(log port.Logger) auditoutbox.EnqueueConfig {
 	return auditoutbox.EnqueueConfig{
-		SourceService: "commercial-entitlements",
+		SourceService: SourceService,
 		Logger:        auditLogger{log},
 	}
 }
 
 // RunnerConfig returns auditoutbox.Config.
-// pool is the BYPASSRLS *pgcommon.Pool so the runner can read all tenants' entries.
+// pool is the server's app pool: pending_audit_entries has no RLS, and the
+// app role holds SELECT, INSERT, UPDATE, DELETE on it (000012), which
+// NewRunner checks.
 func (c Config) RunnerConfig(pool *pgcommon.Pool, client *audit.Client, enq *auditoutbox.Enqueuer, log port.Logger) auditoutbox.Config {
 	return auditoutbox.Config{
 		Pool:        pool,
@@ -157,8 +163,11 @@ func (c Config) NewClient(log port.Logger) (*audit.Client, error) {
 		return nil, nil
 	}
 	return audit.NewClient(audit.ClientConfig{
-		BaseURL: c.BaseURL,
-		Timeout: time.Duration(c.TimeoutMS) * time.Millisecond,
+		BaseURL:       c.BaseURL,
+		Timeout:       time.Duration(c.TimeoutMS) * time.Millisecond,
+		SourceService: SourceService,
+		// commercial: x-tenant-roles commercial-system, x-user-id …00c1 (D-25).
+		CallerDomain: audit.CallerDomainCommercial,
 	})
 }
 

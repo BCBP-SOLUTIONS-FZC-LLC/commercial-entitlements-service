@@ -40,6 +40,6 @@ platform-gincommon obsregistry (via `ServicePrefix("commercial","commercial-enti
 When you rename or remove a metric:
 
 1. Add a row to the table above.
-2. Update every reference in `deploy/monitoring/app-alerts.yml`, `slo-rules.yml`, `deploy/monitoring/dashboards/*.json`, and `docs/observability/runbooks.md`.
+2. Update every reference in `deploy/observability/app-alerts.yml`, `slo-rules.yml`, `deploy/observability/dashboards/*.json`, and `docs/observability/runbooks.md`.
 3. Run `make metrics-inventory` to regenerate [`metric-registry.md`](metric-registry.md).
 4. CI's `metricslint refs` will fail on any dangling reference in `deploy/` or `docs/`.

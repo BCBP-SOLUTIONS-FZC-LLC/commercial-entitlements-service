@@ -52,6 +52,11 @@ type DomainEvent struct {
 	OccurredAt time.Time
 }
 
+// CommercialSystemActor is the envelope actor of events the commercial system
+// produces on its own (D-30). Audit Log records it as the service account
+// 00000000-0000-0000-0000-0000000000c1, not as an unattributed IAM event.
+const CommercialSystemActor = "commercial-system"
+
 // NewEvent constructs a DomainEvent with current time.
 func NewEvent(eventType string, payload any) *DomainEvent {
 	return &DomainEvent{

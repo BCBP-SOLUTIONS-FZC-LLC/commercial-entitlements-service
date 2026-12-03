@@ -6,6 +6,12 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — Usage & Metering compatibility check
+
+- **Prometheus namespace is `observability`** (with the Pushgateway and OTel collector), as the chart already admits; LLD §2 and §10 said `monitoring`. HLD §3.3 and the Billing and Usage & Metering charts say `monitoring` and should align.
+- **LLD:** the SNS filter value is the wire type `tenant_entitlements_changed`, not `TenantEntitlementsChanged` (a subscription provisioned from the old text would receive nothing); the ENT-I3 error list adds `503` and the router's `404`/`405`.
+- The gateway namespace stays `gateway` until Platform edge answers HLD D-H2.
+
 ### Changed — mesh enrollment of the reconciler (Usage & Metering P8 E-1, E-2)
 
 - **Reconciler CronJob pods get a native Istio sidecar** where Istio is enforced (`callers.istio.enabled`: staging, prod): `sidecar.istio.io/inject: "true"`, `sidecar.istio.io/nativeSidecar: "true"`. UM-I2, CAT-I2 and I-17 read our principal from mTLS; without injection the calls were refused under STRICT PeerAuthentication, and a classic sidecar would keep the Job pod alive so `addon-expiry` never ran again (`concurrencyPolicy: Forbid`). Needs Kubernetes 1.29+ and Istio 1.24+.

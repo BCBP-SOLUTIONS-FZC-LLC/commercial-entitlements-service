@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.46 |
+| Version | 1.47 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.47 | 2026-12-03 | **Usage & Metering compatibility check (all eight interfaces compatible in code).** (1) §7.1.2: SNS filter policies match the wire `EventType` `tenant_entitlements_changed` (`{"EventType":["tenant_entitlements_changed"]}`); the text named `TenantEntitlementsChanged`, which never appears on the wire, so a subscription provisioned from it (Usage & Metering's `entitlement-usage-q`, Tender's) would receive nothing. (2) §5.x ENT-I3 errors now list `503` (database unavailable; retry with the same `request_id`) and the router's `404 ROUTE_NOT_FOUND` / `405 METHOD_NOT_ALLOWED`. (3) Prometheus runs in namespace `observability`, with the Pushgateway and OTel collector; the chart admits scrapes from it (`networkPolicy.metricsIngress`, `callers.istio.existingCallerNamespaces`), and §2, §10 now say so instead of `monitoring`. HLD §3.3 and the Billing and Usage & Metering charts say `monitoring`; they should align on `observability`. The gateway namespace (`gateway` here and in Billing, `envoy-gateway-system` in the HLD and Usage & Metering) stays open as HLD D-H2, pending Platform edge |
 | 1.46 | 2026-12-01 | **Usage & Metering P8 mesh note (E-1, E-2).** (1) **E-1:** where Istio is enforced (`callers.istio.enabled`: staging, prod) the reconciler CronJob pods carry `sidecar.istio.io/inject: "true"` and `sidecar.istio.io/nativeSidecar: "true"` (Kubernetes 1.29+, Istio 1.24+). Injection had depended on the namespace label: without it the reconciler's UM-I2, CAT-I2 and I-17 calls go out in plaintext and STRICT PeerAuthentication refuses them (every expiring pack deferred); with it, a classic sidecar keeps the Job pod running and, under `concurrencyPolicy: Forbid`, the job never runs again. The migrate hook Job sets `sidecar.istio.io/inject: "false"`: it talks only to Postgres, and a classic sidecar would hang the release on the hook. (2) **E-2:** UM-I2 settlement runs in the reconciler's `addon-expiry` job. `cmd/worker` wires the settler under the same flag, but the worker is not deployed; before it is deployed with `FEATURE_ADDON_EXPIRY_SETTLEMENT` on, Usage & Metering must admit its label `commercial-entitlements-worker` (§8.8, §13.1) |
 | 1.45 | 2026-12-01 | **ENT-D11 shortfall dispositions built (Usage & Metering S-1 to S-5).** Numbered after 1.44 (UM-I2 U-1 to U-5, separate PR). The code had an approve/reject model on `POST …/entitlements/addons/shortfalls/:shortfallId/resolve`, no owner and no audit entry, so a metering correction could not be recorded as ENT-D11 and §5.4 specify, and the HLD §11.4 / gateway routes did not exist. (1) **S-1:** ENT-O7 is `PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id` with `If-Match`; the old route is removed. (2) **S-2:** migration **000011**: statuses `open` / `under_review` / `resolved`; `resolution` (`accepted_loss`, `entitlement_correction`, `metering_correction`, `billing_escalation`) with `disposition_owner` derived (`commercial`, `entitlements`, `usage_metering`), `disposition_ref` required for all but `accepted_loss` (also a DB constraint), `reason` required, `auto_accepted`, `escalated`, `record_version` (CONC-1); a resolved shortfall is never reopened. The auto-acceptance at ENT-I3 is `resolved` / `accepted_loss` by the commercial system. AL-5 `billing.token_addon.shortfall_resolved` on every disposition behind `FEATURE_AUDIT_SHORTFALL_RESOLVED` (off until `iam-audit-log` v0.6.0, which registers it at `security_3y` in its PR #37, is deployed; Audit Log accepted the shape on 1 Dec 2026). ENT-O7 refuses a request without the operator's `sub` (`403`), which is the audit actor. (3) **S-3:** only `entitlement_correction` recomputes. (4) **S-4:** the `disposition_ref` example is a UUID. (5) **S-5:** ENT-O6 `GET /api/v1/operator/quota-addon-shortfalls` lists across tenants (status, cursor, limit) through `list_shortfalls_all_tenants`, a `SECURITY DEFINER` function: the app role's only cross-tenant read, so the server still holds no BYPASSRLS pool; the per-tenant list stays. Metrics: `shortfall_raised_total{status}` is `auto_accepted`\|`open`; `shortfall_resolve_total{disposition}` is the resolution or `under_review`. §4 as-built note, §5.4 ENT-O6/ENT-O7, §12 |
 | 1.44 | 2026-12-01 | **Usage & Metering UM-I2 / P5 note (U-1 to U-5).** (1) **U-1:** UM-I2 answers `503 SETTLEMENT_DISABLED` while Usage & Metering's `FEATURE_ADDON_DRAWDOWN` is off; it defers like any non-`200` answer, and is now named, with its action, in §8.8, §20.7, the `CommercialEntitlementsAddonExpiryDeferred` alert text and the observability runbook (theirs goes on first, then `FEATURE_ADDON_EXPIRY_SETTLEMENT`). (2) **U-2:** `503 INGEST_BEHIND` is expected for about an hour around 00:00 UTC on the 1st and after a conversion (one deferral); runbooks say so. (3) **U-3:** the recompute after an ENT-I3 drawdown runs in the background in the server (`AddonService.WithAsyncDrawdownRecompute`, bounded at 30 s), so the `201` no longer waits on IAM; a synchronous recompute could exceed Usage & Metering's 12 s (I-17 10 s plus, on a plan-cache miss, Catalog 10 s and the 2 s bulk fallback). The drawdown leaves the ENT-D13 ceiling unchanged, so only `addon_balance` waits. (4) **U-4:** `tokens_settled` is what Usage & Metering reported to ENT-I3, not the covered amount. (5) **U-5:** UM-I2 is called by the reconciler pods and, on the Temporal path, `cmd/worker`; never the API pods (§8.8) |
@@ -333,7 +334,7 @@ The single outbound IAM client (`iamclient/client.go`) implements `port.IAMClien
 
 #### 3.3.1 `platform-gincommon` v1.6.0
 
-Runs `gincommon.ObservabilityMiddlewares(cfg)` (panic recovery, request ID, tracing, correlation, metrics, logging, 30 s request deadline) followed by this service's `NormalizeAuthErrors`. The `/api/v1/internal/*` group adds `gincommon.ProtectedMiddlewares` and `GUCBridgeMiddleware`. Operator and tenant routes add `RequireJSONContentType`. Also used: `gincommon.Config` (`ServiceName = "commercial-entitlements"`, `Domain = "commercial"`, resolved `Environment`, `BuildVersion`), `InitTracingWithConfig`, `MetricsRegisterer`, `MetricsHandler` (port 9090, `monitoring` namespace only), `NewShared*Vec`/`NewCounterVec`/`NewGauge`/`NewHistogramVec` (§11.2), `RequestContext`, `ErrorResponse`, `HeaderRequestID`, `Shutdown`. No gRPC server — Gin HTTP only.
+Runs `gincommon.ObservabilityMiddlewares(cfg)` (panic recovery, request ID, tracing, correlation, metrics, logging, 30 s request deadline) followed by this service's `NormalizeAuthErrors`. The `/api/v1/internal/*` group adds `gincommon.ProtectedMiddlewares` and `GUCBridgeMiddleware`. Operator and tenant routes add `RequireJSONContentType`. Also used: `gincommon.Config` (`ServiceName = "commercial-entitlements"`, `Domain = "commercial"`, resolved `Environment`, `BuildVersion`), `InitTracingWithConfig`, `MetricsRegisterer`, `MetricsHandler` (port 9090, `observability` namespace only), `NewShared*Vec`/`NewCounterVec`/`NewGauge`/`NewHistogramVec` (§11.2), `RequestContext`, `ErrorResponse`, `HeaderRequestID`, `Shutdown`. No gRPC server — Gin HTTP only.
 
 #### 3.3.2 `platform-pgcommon/v2` v2.0.x
 
@@ -1648,7 +1649,7 @@ Called by Usage & Metering to record add-on tokens a tenant consumed: at a mid-m
 }
 ```
 
-`tokens_consumed` in the response is the **covered** amount (drawn from packs); `id` is the request's id. Errors: `400` (validation, unknown `limit_key`, bad `request_id`), `401`/`403` (caller), `409 optimistic_lock_conflict` (a concurrent change to a pack; retry with the same `request_id`).
+`tokens_consumed` in the response is the **covered** amount (drawn from packs); `id` is the request's id. Errors: `400` (validation, unknown `limit_key`, bad `request_id`), `401`/`403` (caller), `409 optimistic_lock_conflict` (a concurrent change to a pack; retry with the same `request_id`), `503` (database unavailable; retry with the same `request_id`). Unknown paths answer `404 ROUTE_NOT_FOUND` and wrong methods `405 METHOD_NOT_ALLOWED`.
 
 #### ENT-O5 — `POST /api/v1/operator/tenants/:id/quota-addons` (CD-55)
 
@@ -1862,7 +1863,7 @@ The `entitlement-events` SNS topic fans out to the following downstream consumer
 | Usage & Metering | `entitlement-usage-q` | `TenantEntitlementsChanged` | Re-read ENT-I1; render the API budget / rate and the model allow-list; read back the token ceiling and compare it with `V + S` (no write). The Rate Limit Service does not consume this event: it reads `quota:tenant:{id}:llm_token_quota_monthly` from Valkey on every request (ENT-D13) |
 | Tender Service | `entitlements-tender-q` | `TenantEntitlementsChanged` | Re-check `concurrent_tender_limit` (CD-33) — **TBD: ENT-D2 open** |
 
-Each queue has a DLQ (`<queue>-dlq`, `maxReceiveCount: 5`). SNS filter policies are set to `TenantEntitlementsChanged` only — each consumer receives only this event type.
+Each queue has a DLQ (`<queue>-dlq`, `maxReceiveCount: 5`). SNS filter policies match the `EventType` message attribute `tenant_entitlements_changed` only (`{"EventType":["tenant_entitlements_changed"]}`), the type on the wire; `TenantEntitlementsChanged` never appears on the wire and would match nothing. Each consumer receives only this event type.
 
 > **Workflow subscriber queues (W-3/W-4):** not needed at Phase 1. The Workflow services refresh their local cache on TTL expiry (≤ 2 min) and do not subscribe to this SNS topic. If a subscriber queue is added in future, the Workflow team will request it; Commercial and Workflow will agree on a single name at that time.
 
@@ -2378,7 +2379,7 @@ If SNS publish fails after `OUTBOX_MAX_ATTEMPTS` (5):
 
 ### 10.1 Transport security
 
-All inbound traffic arrives over mTLS terminated by the Envoy sidecar. The service itself listens on plain HTTP (`0.0.0.0:8080`); it never accepts external connections directly. The `monitoring` port (9090) serves Prometheus metrics; it is reachable only from the `monitoring` namespace per NetworkPolicy.
+All inbound traffic arrives over mTLS terminated by the Envoy sidecar. The service itself listens on plain HTTP (`0.0.0.0:8080`); it never accepts external connections directly. The `monitoring` port (9090) serves Prometheus metrics; it is reachable only from the `observability` namespace per NetworkPolicy.
 
 ### 10.2 Admitted namespaces (NetworkPolicy ingress)
 
@@ -2391,7 +2392,7 @@ All inbound traffic arrives over mTLS terminated by the Envoy sidecar. The servi
 | Tender (identity unconfirmed) | — | Not admitted. ENT-I1 (CD-33) needs Tender's namespace, service account and pod labels |
 | `billing` | `commercial-billing` | `GET /api/v1/internal/tenants/:id/entitlements` (ENT-I1) only — mTLS principal `cluster.local/ns/billing/sa/commercial-billing`; Istio admits `GET /api/v1/internal/tenants/*` and `readOnlyCallers` narrows it to ENT-I1 (B-2). The `billing` namespace is never in `existingCallerNamespaces` (W-10). Billing also publishes to `billing-entitlements-q` |
 | `iam` | `iam-operator-portal` | `/api/v1/operator/*` |
-| `monitoring` | `prometheus` | `:9090/metrics` |
+| `observability` | `prometheus` | `:9090/metrics` |
 
 Egress is allowed to: `iam-org-membership` (I-17), `iam-catalog-admin` (CAT-I2), `iam-audit-log` (AL-5), `valkey`, `postgres`, `sns`, `sqs`.
 

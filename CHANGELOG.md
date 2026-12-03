@@ -6,6 +6,28 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — dependencies and images to latest (2026-12-03)
+
+- **Go 1.27.4** (`go.mod`, builder `golang:1.27.4-alpine`). Every module in `go.mod` is at its latest release (`go get -u -t ./...`, `go get -u tool`): platform-events v2.4.0, platform-gincommon v2.8.0, platform-pgcommon v2.1.0 (all additive, no behaviour change; OpenTelemetry 1.47.0 security fixes), AWS SDK v2 (core v1.49.0, Glue v1.178.1, SNS v1.48.3, SQS v1.53.3, STS v1.54.0), gopsutil v4.26.11 and the lint tooling. platform-audit v0.1.2, gin, pgx, go-redis, Temporal SDK, testcontainers and swag were already current.
+- **Runtime image on Debian 13:** `gcr.io/distroless/static-debian13:nonroot`, certs stage `debian:trixie-slim`; digests re-pinned (`make pin-base-images`, `.docker-digests`). A full Trivy scan of the image reports no findings, so the four debian12 suppressions in `.trivyignore` are removed.
+- **PostgreSQL 19** everywhere: docker-compose, the testcontainers suites (postgres, integration, e2e) and the CI service. The compose volume now mounts `/var/lib/postgresql` (Postgres 18+ images refuse the old `.../data` mount). **Local data:** an existing `postgres_data` volume from Postgres 17 cannot be opened by 19; recreate it (`docker compose down -v`) or `pg_upgrade` it.
+- **Local stack:** Valkey 9, PgBouncer v1.26.1-p0 (pinned, was `latest`), Floci 2.6.0, Floci UI 0.9.0, Temporal `auto-setup` 1.29.7 (the last release of that image).
+
+### Fixed — faults found while aligning the docs (LLD rev 1.50)
+
+- **Catalog recomputes failed.** `CatalogFanoutWorkflow` passed `"CatalogFanoutWorkflow"` as the recompute cause, which is not an `effective_set_cause` value, so every catalog-driven recompute that wrote a snapshot failed. It now passes `catalog_refresh`, and the activity refuses an unknown cause up front (non-retryable).
+- **Outbox tuning in Helm had no effect.** `OUTBOX_CONCURRENCY` and `OUTBOX_CLAIM_LEASE` are not read by platform-events v2.3.0; Helm, `.env-example` and docker-compose now set `OUTBOX_PUBLISH_CONCURRENCY` and `OUTBOX_CLAIM_LEASE_DURATION`.
+- **A stalled audit runner never restarted the pod.** The liveness probe hit `/healthz` (always 200); it now hits `/livez`, which fails only when the AL-5 runner's loop is dead or stuck, never during an Audit Log outage.
+- **DLQ forwarding never ran.** With `SQS_MAX_RECEIVE_COUNT` unset, the library's 5 equalled the queues' RedrivePolicy 5, so SQS redrove first. Helm now sets `4`.
+- **Tenant purge left overrides behind (LLD §15.2 step 1).** `TenantMembershipsPurged` now deletes the tenant's `entitlement_overrides` on both queues that deliver it, with a `removed` history row and a `config.entitlement_override.removed` AL-5 entry each (history is kept, B-2). The membership queue now also deletes trial rows, and a failed trial purge redelivers the event instead of only logging. Deletion uses `DELETE … RETURNING`, so when both queues purge at the same moment the history gets one `removed` row per override, not two; the trial rows are deleted without a nested recompute, so a purge makes one I-17 call.
+- **Catalog events were never schema-checked.** `PlanCatalogChanged` on `catalog-entitlements-q` is validated against a new consumed schema mirroring Catalog's (enums left open); AsyncAPI 1.8.0 lists the queue.
+- **Unused settings.** `IAM_CATALOG_API_KEY` removed from Helm and `.env-example`; `cmd/migrate` now honours `MIGRATE_TIMEOUT` (Helm `10m`, below the Job deadline).
+- **409 docs.** A version conflict is a plain `409 CONFLICT` with no version in the body; the LLD no longer promises one.
+
+### Changed — documentation aligned with the code (LLD rev 1.50)
+
+- **LLD, README, ARCHITECTURE, `docs/architecture` and `.claude/` now describe the service as built on `main`.** Docs only, no behaviour change. Corrected: routes and auth (gateway identity headers on tenant and operator routes; mTLS principal or `x-service-token` on internal routes), binaries and the six CronJobs, package tree, tables and grants (migrations 000001–000012), cache keys and TTLs, events and queues, env vars and defaults, metrics and alerts, Helm settings, library versions, and the local stack (Postgres 17, Valkey 8, Floci). Design the code doesn't implement (the Temporal fan-out, ENT-I2 whole catalogue, the ENT-O5 `action` enum, about 15 metrics, the shortfall alerts) is marked "as built" in the LLD and kept as the target until decided.
+
 ### Changed — AI team ENT-I1 admission namespace (Retrieval and Generation compatibility check)
 
 - **The AI team's Retrieval and Generation API is admitted from `llm-rag`, not `tender-app`.** `tender-app` is Tender's namespace and the AI team withdrew it; `llm-rag` is their proposal, pending Platform (their PL-11). Helm `readCallers.llm-retrieval-generation.namespace` and the admitted principal (`cluster.local/ns/llm-rag/sa/llm-retrieval-generation`) changed; ServiceAccount, pod label, port and the GET-ENT-I1-only confinement did not. If Platform assigns another namespace, only that value changes. The old `tender-app` principal is now refused (unit test). LLD rev 1.49.

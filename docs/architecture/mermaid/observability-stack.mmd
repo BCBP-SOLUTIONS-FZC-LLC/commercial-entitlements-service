@@ -11,13 +11,13 @@ flowchart TD
 
     subgraph reconciler["cmd/reconciler pod (CronJob)"]
         REC_APP["reconciler jobs\ncommercial_entitlements_* Tier 3 counters"]
-        PUSHGW["Prometheus Pushgateway\nPROMETHEUS_PUSHGATEWAY_URL\ngrouped by cronjob label"]
+        PUSHGW["Prometheus Pushgateway (namespace observability)\nPROMETHEUS_PUSHGATEWAY_URL\ngrouped by cronjob label"]
     end
 
     SCRAPE["Prometheus\n(ServiceMonitor → :9090/metrics)\nscrape interval 30s"]
-    RULES["PrometheusRule\napp-alerts.yml\nslo-rules.yml\nplatform-audit-rules.yml"]
-    AM["Alertmanager\nseverity: page → PagerDuty\nseverity: ticket/warning → Jira"]
-    GRAFANA["Grafana\nbusiness-health.json\ndata-integrity.json\nhttp-latency.json\nplatform-audit.json"]
+    RULES["PrometheusRule (Helm prometheusrule*.yaml)\ndeploy/observability/: app-alerts.yml\nslo-rules.yml · schema-registry-alerts.yml\nplatform-audit-rules.yml"]
+    AM["Alertmanager\nseverity: critical | warning"]
+    GRAFANA["Grafana (deploy/observability/dashboards/)\nbusiness-health.json\ndata-integrity.json\nhttp-latency.json\nplatform-audit.json"]
     TEMPO["Tempo\ntrace_id lookup"]
 
     APP --> GINCOMMON

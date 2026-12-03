@@ -16,10 +16,10 @@ Go service for the XpertPMS Commercial domain. Resolves each tenant's **effectiv
 | `entitlement_overrides` — operator-set per-tenant, per-limit-key value overrides with optional expiry | Subscription lifecycle, seat counts, feature-flag deltas (IAM Org Membership) |
 | `quota_addons` — quota addon packs with per-pack remaining tokens and FIFO drawdown | Raw usage event ingestion (Usage & Metering) |
 | `quota_addon_drawdown_requests` + `quota_addon_drawdowns` — ENT-I3 requests (idempotent, ENT-INV-3) and their per-pack ledger | Billing plan changes / payment events (Billing Service) |
-| `quota_shortfalls` — raised when packs are exhausted; auto-accepted within tolerance or resolved by an operator with an ENT-D11 resolution | Tenant provisioning, realm management (Realm Provisioner) |
+| `quota_addon_shortfalls` — raised when packs are exhausted; auto-accepted within tolerance or resolved by an operator with an ENT-D11 resolution | Tenant provisioning, realm management (Realm Provisioner) |
 | `tenant_trial_assignments` / `trial_entitlement_overrides` — trial profile bundles applied only while `state == trial` | Display identity, membership roles (IAM Org Membership) |
-| `plan_definitions` (Postgres cache + Valkey) — read-through over IAM plan catalog | Workflow execution or tender ACL (Workflow Service / Tender ACL) |
-| Quota ceiling keys in Valkey (`quota:tenant:{id}:{key}`) — sub-millisecond quota gate for the enforcer | Audit delivery of quota events (Audit Log Service subscribes to `tenant_entitlements_changed`) |
+| `plan_catalog_cache` (Postgres: last applied definition per plan) + Valkey `ent:plans:*` — read-through over the Catalog plan definitions (CAT-I2) | Workflow execution or tender ACL (Workflow Service / Tender ACL) |
+| Token ceiling key in Valkey (`quota:tenant:{id}:llm_token_quota_monthly`) — the only writer; the Rate Limit Service enforces against it | Audit records (Audit Log Service — receives this service's AL-5 entries and subscribes to `tenant_entitlements_changed`) |
 
 This service is **internal-only** — no public internet exposure. All routes are in-mesh mTLS only.
 
@@ -29,10 +29,10 @@ This service is **internal-only** — no public internet exposure. All routes ar
 
 Every quota-gated request in the platform needs one authoritative answer to "what are this tenant's current limits and how much quota remains?" Centralising that projection behind one service means:
 
-- The quota enforcer (`ENT-I3`) has exactly one place to deduct from, with one idempotency contract (`request_id`), instead of re-reading addons and overrides per request.
+- Usage & Metering (`ENT-I3`) has exactly one place to deduct from, with one idempotency contract (`request_id`), instead of re-reading addons and overrides per request.
 - Plan overrides, trial overrides, addon packs, and manual overrides are merged in one deterministic 5-step pipeline (Recompute) and published atomically — downstream consumers never see partial updates.
 - Trial profiles are enforced at the merge step (ENT-INV-5) so trial limits automatically disappear on conversion, without any downstream service needing to track trial state.
-- The catalog read-through (Valkey → Postgres → IAM) means a plan-definition change fans out to all affected tenants exactly once via Temporal, rather than each service re-fetching catalog definitions independently.
+- The catalog read-through (Valkey → Catalog CAT-I2) means a plan-definition change is applied to all affected tenants in one place — via Temporal when configured, otherwise by the hourly `catalog-refresh` reconciler job — rather than each service re-fetching catalog definitions independently.
 
 ---
 
@@ -40,7 +40,7 @@ Every quota-gated request in the platform needs one authoritative answer to "wha
 
 ```bash
 make setup        # copy .env-example → .env  (first time only)
-make docker-up    # start Postgres, Valkey, Temporal, LocalStack
+make docker-up    # start Postgres, PgBouncer, Valkey, Floci (SNS/SQS/Glue), Temporal
 make migrate      # apply pending schema migrations
 make run          # run cmd/server on :8080 (metrics on :9090)
 make test-unit    # unit tests — no Docker needed
@@ -60,8 +60,8 @@ See `Makefile` for the complete target list (`make help`).
 | Quota enforcement | Records drawdowns against addon packs (ENT-I3); raises shortfalls when packs are exhausted; operator resolves with an ENT-D11 resolution (ENT-O7) |
 | Overrides | Operator-set per-tenant, per-limit-key value overrides with optional expiry |
 | Trial profiles | Plan-override bundles applied only while `state == trial`; purged on offboarding |
-| Catalog | Read-through over IAM plan definitions (Postgres cache + Valkey; Temporal fan-out on change) |
-| Advisory cache | Valkey caches effective sets and plan definitions; quota ceilings and usage counters for sub-millisecond enforcement |
+| Catalog | Read-through over Catalog plan definitions (Valkey cache → CAT-I2 on miss); a change is applied by Temporal fan-out, or by the hourly `catalog-refresh` job |
+| Advisory cache | Valkey caches effective sets and plan definitions; this service writes the token ceiling the Rate Limit Service enforces against, and deletes old usage counters monthly |
 
 ---
 
@@ -71,10 +71,12 @@ See `Makefile` for the complete target list (`make help`).
 |--------|--------|---------|
 | `server` | `cmd/server` | HTTP API + 4 SQS consumers + transactional outbox runner + audit runner |
 | `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`) for expiry, pruning, catalog refresh, and quota-reset |
-| `worker` | `cmd/worker` | Temporal workflow worker for catalog fan-out |
-| `migrate` | `cmd/migrate` | Schema migration (Helm pre-upgrade Job) |
-| `expiry` | `cmd/expiry` | One-shot addon/override expiry sweep (can run standalone) |
-| `catalog-refresh` | `cmd/catalog-refresh` | Pull IAM plan catalog into Postgres + Valkey cache |
+| `worker` | `cmd/worker` | Temporal worker: `CatalogFanoutWorkflow` and `ExpiryFanoutWorkflow` |
+| `migrate` | `cmd/migrate` | Schema migration (Helm pre-install/pre-upgrade Job) |
+| `expiry` | `cmd/expiry` | Starts `ExpiryFanoutWorkflow` on Temporal (expire overrides and addon packs, recompute affected tenants); needs Temporal and `cmd/worker` |
+| `catalog-refresh` | `cmd/catalog-refresh` | Re-fetch every cached plan from Catalog into Postgres + Valkey and start `CatalogFanoutWorkflow` per plan; needs Temporal |
+
+Helm deploys `server`, `migrate` and the `reconciler` CronJobs; `worker`, `expiry` and `catalog-refresh` (the Temporal path) have no Helm manifest.
 
 ---
 
@@ -93,16 +95,17 @@ internal/
     inbound/
       http/       ← Gin handlers and DTOs
       consumer/   ← SQS event consumers (billing, tenant, catalog, membership)
-      sqspipeline/ ← platform-events SQS consumer wiring
+      sqspipeline/ ← platform-events SQS consumer wiring (Glue decode, DLQ, schema validation)
     outbound/
-      postgres/   ← repository implementations (pgcommon)
+      postgres/   ← repository implementations (pgcommon) + embedded migrations
       valkey/     ← advisory cache (go-redis)
-      eventbus/   ← transactional outbox publisher, Glue codec
-      iamclient/  ← IAM plan catalog + tenant subscription HTTP client
+      eventbus/   ← transactional outbox publisher, Glue codec, embedded JSON schemas
+      iamclient/  ← Catalog CAT-I2 plans + Core I-17 plan-context HTTP client
       usagemetering/ ← Usage & Metering UM-I2 settlement client (ENT-D8)
-      auditrecorder/ ← audit log via platform-audit outbox
+      auditrecorder/ ← AL-5 audit entries via platform-audit outbox
       metrics/    ← Prometheus Tier-3 collectors (gincommon)
-  temporal/       ← catalog fan-out workflow + activity + TemporalStarter adapter
+    temporal/     ← catalog + expiry fan-out workflows, activities, Temporal starter
+cmd/reconciler/jobs/ ← CronJob implementations
 ```
 
 Layer boundary rules are enforced at CI time by `make arch-lint` (`.go-arch-lint.yml`).
@@ -113,56 +116,59 @@ Full package tree and architectural decisions: `.claude/architecture.md`
 
 | Component | May depend on |
 |---|---|
-| `core_domain` | nothing |
-| `core_port` | `core_domain` |
-| `core_service` | `core_domain`, `core_port` |
-| `adapters_inbound_http` | `core_domain`, `core_port` |
-| `adapters_inbound_consumer` | `core_domain`, `core_port`, `adapters_outbound_metrics` |
-| `adapters_inbound_sqspipeline` | `core_port` |
-| `adapters_outbound_postgres/valkey/eventbus/iamclient/usagemetering/auditrecorder` | `core_domain`, `core_port` |
-| `adapters_outbound_metrics` | `core_domain` |
-| `adapters_temporal` | `core_domain`, `core_port`, `core_service` |
-| `cmd` | everything except cross-adapter imports |
+| `domain` | nothing |
+| `port` | `domain` |
+| `service` | `domain`, `port`, `observability` |
+| `observability` (`outbound/metrics`) | `domain` |
+| `adapters_inbound` (`http`, `consumer`) | `service`, `port`, `domain`, `observability`, `apispec` |
+| `inbound_pipeline` (`sqspipeline`) | `adapters_inbound`, `port`, `domain`, `observability` |
+| `adapters_outbound` (`postgres`, `valkey`, `eventbus`, `iamclient`, `usagemetering`, `auditrecorder`) | `port`, `domain`, `eventschema`, `observability` |
+| `temporal` | `domain`, `port`, `service` |
+| `reconciler_jobs` (`cmd/reconciler/jobs`) | `domain`, `port`, `observability` |
+| `eventschema`, `apispec`, `docs_swagger` | nothing (embedded assets) |
+| `cmd` (all six) | every component above |
 
 ---
 
 ## Infrastructure dependencies
 
-| Service | Port | Purpose |
+Local ports are the `docker-compose.yml` host ports.
+
+| Service | Port (local host) | Purpose |
 |---------|------|---------|
-| PostgreSQL 16 | 5432 | State, RLS, transactional outbox (`outbox_events`), audit (`pending_audit_entries`) |
-| Valkey 7 | 6379 | Advisory cache — effective sets, plan definitions, quota ceilings, usage counters |
-| Temporal | 7233 | Optional — catalog fan-out workflow; skipped when `TEMPORAL_HOST_PORT` is unset |
-| LocalStack / AWS | 4566 | SNS (produced events), SQS (consumed events), Glue schema registry |
+| PostgreSQL 19 (+ PgBouncer 1.26) | 5432 (host 5435 direct, 5434 PgBouncer) | State, RLS, transactional outbox (`outbox_events`), audit (`pending_audit_entries`) |
+| Valkey 9 | 6379 (host 6382) | Advisory cache — effective sets, plan definitions, token ceiling, usage counters |
+| Temporal | 7233 (host 7234) | Optional — catalog fan-out workflow; skipped when `TEMPORAL_HOST_PORT` is unset |
+| Floci (AWS emulator) / AWS | 4566 (host 4569) | SNS (produced events), SQS (consumed events), Glue schema registry |
 
 ---
 
 ## API surface
 
-Three route groups, all under `/api/v1/`. All routes are **internal-only** (in-mesh mTLS + NetworkPolicy). No JWT parsing — calling services are authenticated by the mesh.
+Three route groups, all under `/api/v1/`. All routes are **internal-only** (in-mesh mTLS + NetworkPolicy). No JWT parsing: internal routes admit a caller by `x-service-token` or its mTLS principal (`X-Forwarded-Client-Cert`); tenant and operator routes read the gateway-injected identity headers (`x-user-id`, `x-tenant-id`, `x-tenant-roles`, `401` when missing). Errors are RFC 9457 problems; the `errorCode` field separates `404 NOT_FOUND` (no such resource) from `404 ROUTE_NOT_FOUND` (unknown path).
 
 ### Internal routes — `/api/v1/internal/tenants/:id/`
 
-Called by in-mesh services that need raw entitlement data or quota enforcement.
+Called by in-mesh services that need raw entitlement data or quota enforcement. Billing and the ENT-I1 read callers are confined to GET ENT-I1 (`403` elsewhere); ENT-I3 admits only Usage & Metering's principal when `USAGE_METERING_CALLER_PRINCIPAL` is set.
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
-| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (cache → snapshot; no recompute); response `limits.llm_token_quota_monthly.addon_balance` = active add-on balance included in `value`, omitted when 0 (EN-4) |
-| `POST /api/v1/internal/tenants/:id/entitlements/recompute` | ENT-I1b | Trigger full 5-step recompute; body `{cause}` |
+| `GET /api/v1/internal/tenants/:id/entitlements` | ENT-I1 | Get latest effective set (Valkey → snapshot). A read never computes and calls nothing upstream: no snapshot → `404 NOT_FOUND`. Response `limits.llm_token_quota_monthly.addon_balance` = active add-on balance included in `value`, omitted when 0 (EN-4); `feature_flags` is never null |
+| `POST /api/v1/internal/tenants/:id/entitlements/recompute` | ENT-I1b | Trigger full 5-step recompute; no body, cause `manual_recompute` |
 | `GET /api/v1/internal/tenants/:id/plans/current` | ENT-I2 | Get the tenant's current plan definition |
 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | ENT-I3 | Record a quota drawdown (idempotent via `request_id`) |
 
 ### Tenant routes — `/api/v1/tenants/:id/`
 
-JWT-scoped — tenant sees only its own entitlements.
+Gateway identity headers — tenant sees only its own entitlements.
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
-| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (tenant-scoped JWT; `x-tenant-id` must equal `:id` and `x-tenant-roles` hold `tenant_owner` or `tenant_admin`, else `403`) |
+| `GET /api/v1/tenants/:id/entitlements` | ENT-T1 | Get latest effective set (gateway identity headers; `x-tenant-id` must equal `:id` and `x-tenant-roles` hold `tenant_owner` or `tenant_admin`, else `403`) |
 
 ### Operator routes — `/api/v1/operator/tenants/:id/`
 
-Operator tooling (in-mesh mTLS). All mutations recorded in `override_history`.
+Operator tooling through the gateway: `x-tenant-roles` must hold `platform_operator`, else `403`. Override mutations are recorded in `entitlement_override_history`.
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
@@ -188,7 +194,7 @@ Operator tooling (in-mesh mTLS). All mutations recorded in `override_history`.
 | `POST /api/v1/operator/plans/:planCode/refresh` | — | Trigger manual catalog refresh for a plan |
 
 Full route catalogue and Valkey key patterns: `.claude/api-caching-events.md`
-Swagger UI: `GET /swagger/index.html` (requires `DOCS_ENABLED=true`)
+Swagger UI: `GET /swagger/index.html`; AsyncAPI viewer: `GET /asyncapi` (both require `DOCS_ENABLED=true`, and `Authorization: Bearer $DOCS_AUTH_TOKEN` when the token is set). Raw spec: `GET /asyncapi.yaml` (always served).
 
 ### Input validation
 
@@ -196,11 +202,11 @@ Swagger UI: `GET /swagger/index.html` (requires `DOCS_ENABLED=true`)
 |---|---|
 | `tenant_id` on path and body | Validated as `uuid.UUID` at handler layer; RLS returns zero rows on any mismatch |
 | `limit_key` | Validated against `domain.KnownLimitKeys` map (`validateLimitKey` in `service/helpers.go`) |
-| `value` | Validated as non-negative `int64` for overrides and addon grants |
-| `expires_at` | Validated as a future timestamp when provided |
-| `profile` (trial) | Validated against `domain.TrialProfile` ENUM |
-| `cause` (recompute) | Validated against `domain.EffectiveSetCause` ENUM |
-| Drawdown `request_id` | Deduped at repository layer (ENT-INV-3) — a duplicate returns the existing drawdown with no double-deduction |
+| `value` | Override / trial-override value: `null` = unlimited, otherwise `> 0` (DB `CHECK`; `api_rate_limit_rps` never null). Addon `total_tokens` and drawdown `tokens_consumed` `> 0` |
+| `expires_at` | Validated as a future timestamp when provided (overrides) |
+| `reason` | Required for overrides and trial-profile assignment |
+| `profile` (trial) | Validated against `domain.ValidTrialProfiles` |
+| Drawdown `request_id` | Optional UUID; deduped per tenant at repository layer (ENT-INV-3) — a duplicate returns the existing drawdown with no double-deduction |
 
 ---
 
@@ -212,18 +218,18 @@ Swagger UI: `GET /swagger/index.html` (requires `DOCS_ENABLED=true`)
 |---|---|---|---|
 | `tenant_entitlements_changed` | `internal/adapter/outbound/eventbus/schemas/tenant_entitlements_changed.json` | Every successful `Recompute` that writes a new snapshot version | `SNS_TOPIC_ENTITLEMENTS_ARN` |
 
-Payload: `tenant_id`, `version`, `previous_version`, `cause`, `changed_keys`, `computed_at`. Full schema: `api/asyncapi.yaml` → `TenantEntitlementsChangedPayload`.
+Payload: `tenant_id`, `version`, `previous_version`, `cause`, `changed_keys`, `computed_at`; envelope actor `commercial-system`. The wire type (envelope `type`, SNS `EventType` attribute, Glue schema name) is `tenant_entitlements_changed`. Full schema: `api/asyncapi.yaml` → `TenantEntitlementsChangedPayload`.
 
 ### Consumed
 
 | Queue env var | Queue name | Producer | Event types |
 |---|---|---|---|
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | `billing-entitlements-q` | Billing Service | `TenantPlanChanged`, `TenantSubscriptionCancelled`, `TenantReactivated` → Recompute; `TenantQuotaAddOnChanged{reason:purchase}` → ApplyBillingPurchase (E-1); `TenantQuotaAddOnChanged{reason:refund}` → ApplyBillingRefund (C-5) |
-| `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | `tenant-entitlements-q` | Realm Provisioner (via `iam.tenant.events`) | `TenantIdentityProvisioned`, `TenantSubscriptionUpdated` → Recompute; `TenantMembershipsPurged`, `TenantConverted`, `TenantOffboarded` → handleOffboard (Recompute + optional PurgeTrial; `TenantMembershipsPurged` also forfeits add-on packs, E-9) |
-| `SQS_CATALOG_ENTITLEMENTS_QUEUE_URL` | `catalog-entitlements-q` | Catalog / Admin Config Service | `PlanCatalogChanged` → InvalidatePlan cache + Temporal fan-out |
-| `SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL` | `membership-entitlements-q` | IAM Org Membership (via `iam.membership.events`) | `TenantMembershipsPurged` → forfeit add-on packs (E-9) + Recompute; `TenantStateChanged` → Recompute when cause is `TrialReactivated` (E-3), a Billing subscription cause (`TenantPlanChanged`, `TenantSubscriptionCancelled`, `TenantReactivated`, `TenantPaymentPastDue`; B-3), or plan/status changed; otherwise ack |
+| `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | `tenant-entitlements-q` | Realm Provisioner (via `iam-tenant-events`) | `TenantIdentityProvisioned`, `TenantSubscriptionUpdated`, `TenantSuspended`, `TenantReactivated`, `TrialExpired` → Recompute; `TenantMembershipsPurged`, `TenantConverted`, `TenantOffboarded` → handleOffboard (Recompute + optional PurgeTrial; `TenantMembershipsPurged` also forfeits add-on packs, E-9) |
+| `SQS_CATALOG_ENTITLEMENTS_QUEUE_URL` | `catalog-entitlements-q` | Catalog / Admin Config Service (via `iam-catalog-events`) | `PlanCatalogChanged` → InvalidatePlan + RefreshPlan + Temporal fan-out (skipped without Temporal; the hourly `catalog-refresh` job applies it) |
+| `SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL` | `membership-entitlements-q` | IAM Org Membership (via `iam-membership-events`) | `TenantMembershipsPurged` → forfeit add-on packs (E-9) + Recompute; `TenantStateChanged` → Recompute when cause is `TrialReactivated` (E-3), a Billing subscription cause (`TenantPlanChanged`, `TenantSubscriptionCancelled`, `TenantReactivated`, `TenantPaymentPastDue`; B-3), or plan/status changed; otherwise ack |
 
-Each queue has a `-dlq` with `maxReceiveCount = 5` RedrivePolicy. `platform-events` forwards at `SQS_MAX_RECEIVE_COUNT` = 4 (one below the RedrivePolicy). Idempotency via `processed_events` / `inbox.Store.Process`.
+Each queue has a `-dlq` with `maxReceiveCount = 5` RedrivePolicy; the server refuses to start a consumer whose queue has none. `platform-events` forwards to the DLQ at `SQS_MAX_RECEIVE_COUNT` (Helm `4`, one below the RedrivePolicy, so the app forwards before SQS redrives). Idempotency via `processed_events` / `inbox.Store.Process`.
 
 Event contracts: `api/asyncapi.yaml` · JSON schemas: `internal/adapter/outbound/eventbus/schemas/`
 
@@ -233,8 +239,8 @@ Event contracts: `api/asyncapi.yaml` · JSON schemas: `internal/adapter/outbound
 
 ### Prerequisites
 
-- Go 1.23+
-- Docker (Postgres, Valkey, Temporal, LocalStack — `make docker-up`)
+- Go 1.27.4 (`go.mod`)
+- Docker (Postgres, PgBouncer, Valkey, Floci, Temporal — `make docker-up`)
 - `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC/*` and an SSH key registered with the BCBP org
 
 ### Setup
@@ -244,7 +250,7 @@ git clone https://github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements
 cd commercial-entitlements
 make setup       # copies .env-example → .env (run once)
 make tidy        # go mod tidy
-make docker-up   # start PostgreSQL + Valkey + LocalStack + Temporal
+make docker-up   # start PostgreSQL + PgBouncer + Valkey + Floci + Temporal
 make migrate     # apply schema migrations
 make run         # start the server on :8080 (metrics on :9090)
 ```
@@ -269,32 +275,32 @@ make run         # start the server on :8080 (metrics on :9090)
 ### Calling the API locally
 
 ```bash
-# After make docker-up and make run:
+# After make docker-up and make run. Internal routes need x-service-token (any
+# non-empty value locally). Recompute reads the tenant from Core I-17
+# (IAM_ORG_BASE_URL) and its plan from Catalog (IAM_CATALOG_BASE_URL).
 
 TENANT_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
 
 # ENT-I1b: trigger recompute
 curl -i -X POST http://localhost:8080/api/v1/internal/tenants/$TENANT_ID/entitlements/recompute \
-  -H "Content-Type: application/json" \
-  -H "x-tenant-id: $TENANT_ID" \
-  -d '{"cause":"manual_recompute"}'
+  -H "x-service-token: local"
 
-# ENT-I1: get effective set
+# ENT-I1: get effective set (404 NOT_FOUND until a snapshot exists)
 curl -i http://localhost:8080/api/v1/internal/tenants/$TENANT_ID/entitlements \
-  -H "x-tenant-id: $TENANT_ID"
+  -H "x-service-token: local"
 
-# ENT-I3: record a drawdown (quota enforcer path)
+# ENT-I3: record a drawdown (Usage & Metering path; open locally, no principal set)
 curl -i -X POST http://localhost:8080/api/v1/internal/tenants/$TENANT_ID/entitlements/drawdown \
   -H "Content-Type: application/json" \
-  -H "x-tenant-id: $TENANT_ID" \
-  -d '{"limit_key":"llm_token_quota_monthly","tokens_consumed":1000,"request_id":"req-abc123","period_start":"2026-11-01T00:00:00Z"}'
+  -H "x-service-token: local" \
+  -d '{"limit_key":"llm_token_quota_monthly","tokens_consumed":1000,"request_id":"'$(python3 -c 'import uuid; print(uuid.uuid4())')'","period_start":"2026-11-01T00:00:00Z"}'
 ```
 
 ---
 
 ## Testing domain events locally
 
-Every mutating write publishes a domain event through a **transactional outbox → SNS → SQS** pipeline.
+Every recompute that writes a new snapshot publishes `tenant_entitlements_changed` through a **transactional outbox → SNS → SQS** pipeline.
 
 ```
 HTTP write / reconciler job / SQS consumer
@@ -305,7 +311,7 @@ service layer  ──(same tx)──▶  outbox_events (Postgres)
                                outbox runner (OUTBOX_POLL_INTERVAL)
                                       │
                                       ▼
-                         SNS: entitlement-events   (LocalStack)
+                         SNS: entitlement-events   (Floci)
                                       │
                     SNS fan-out to downstream SQS queues
 ```
@@ -331,7 +337,7 @@ docker compose exec postgres psql -U commercial_entitlements_app -d commercial_e
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `outbox_events` row never gets `published_at` set | Topic ARN mismatch or outbox runner not started | Re-check `SNS_TOPIC_ENTITLEMENTS_ARN` in `.env` against `aws --endpoint-url http://localhost:4566 sns list-topics` |
+| `outbox_events` row never gets `published_at` set | Topic ARN mismatch or outbox runner not started | Re-check `SNS_TOPIC_ENTITLEMENTS_ARN` in `.env` against `aws --endpoint-url http://localhost:4569 sns list-topics` |
 | `outbox_events` empty after a write | Row was published and pruned, or the write never committed | Re-check the HTTP response code — a `2xx` guarantees the row was committed |
 | `make run` panics with `resolve glue schema ... by definition` | This build's schema definition is not registered in the Glue registry | `make docker-down && make docker-up`, or unset `GLUE_REGISTRY_ENTITLEMENTS_NAME` for plain JSON |
 | An inbound event lands in `*-entitlements-q-dlq` immediately | Permanent reject — check `DLQReason` attribute (`schema_violation`) | Fix the payload or `api/asyncapi.yaml` |
@@ -342,13 +348,13 @@ docker compose exec postgres psql -U commercial_entitlements_app -d commercial_e
 
 ### Coverage
 
-`.github/scripts/coverage-gate.sh` reads `go tool cover -func=coverage.out`'s total and fails below `COVERAGE_THRESHOLD` (default **95%**). Coverage is measured over `./internal/...`, merged across unit/postgres/integration suites. Run `make test-ci` to see the current merged total.
+`.github/scripts/coverage-gate.sh` reads `go tool cover -func=coverage.out`'s total and fails below `COVERAGE_THRESHOLD` (default **95%**). Coverage is measured over `./internal/...`, merged across the unit, postgres, integration and temporal suites (`test/unit` + white-box package tests, `test/postgres`, `test/integration`, `internal/adapter/temporal`; `test/e2e` and `test/helm` run separately via `make test-e2e` / `make test-helm`). Run `make test-ci` to see the current merged total.
 
 ### Running a single test
 
 ```bash
-go test ./test/unit/... -run TestRecompute_NoopGuard_ENT_INV_6 -v
-go test ./test/... -tags=integration -run TestRLS_CrossTenantLeak -v
+go test ./test/unit/... -run TestRecompute_ENT_INV6_Noop_SameSet -v
+go test ./test/postgres/... -tags=integration -run TestP5Rls001_SnapshotTenantIsolation -v
 ```
 
 ---
@@ -367,7 +373,7 @@ go test ./test/... -tags=integration -run TestRLS_CrossTenantLeak -v
 | `GET /entitlements` (cache hit) | 10 ms |
 | `GET /entitlements` (cache miss) | 30 ms |
 | `POST /entitlements/recompute` | 100 ms |
-| `POST /addons/drawdown` | 50 ms |
+| `POST /entitlements/drawdown` | 50 ms |
 
 Full metric inventory: `docs/observability/metric-registry.md` (`make check-metrics`)
 
@@ -382,7 +388,7 @@ Full metric inventory: `docs/observability/metric-registry.md` (`make check-metr
 | ENT-INV-4 | Expired overrides/addons excluded from effective set |
 | ENT-INV-5 | Trial overrides only applied when `state == trial` |
 | ENT-INV-6 | Recompute is a no-op when computed set equals latest snapshot (no write, no event) |
-| CONC-1 | Optimistic locking on 7 tables via `record_version`; `ErrOptimisticLockConflict` on 0 rows |
+| CONC-1 | Optimistic locking via `record_version` (overrides, addon packs, shortfalls); `ErrOptimisticLockConflict` on 0 rows |
 | EVT-10 | `outbox.Enqueue` inside `RunInTx`; event and snapshot commit atomically |
 | RLS-1 | Every tenant-scoped table: RLS enabled+forced, GUC `SET LOCAL` |
 | CACHE-1 | Cache errors degrade gracefully; Valkey is never a correctness dependency |
@@ -395,10 +401,10 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 
 | Topic | Guidance |
 |---|---|
-| **Three-layer isolation** | Kubernetes NetworkPolicy (the commercial namespace, plus Billing and the enabled `readCallers` by namespace and pod labels, confined to GET ENT-I1); PostgreSQL RLS (`FORCE ROW LEVEL SECURITY` + `tenant_isolation` policy on `app.tenant_id` GUC); audit-tagged writes via platform-audit outbox |
+| **Three-layer isolation** | Kubernetes NetworkPolicy (the `gateway` namespace, the commercial namespace, Prometheus from `observability` on the metrics port, plus Billing and the enabled `readCallers` by namespace and pod labels) with Istio AuthorizationPolicy where enforced (Billing and `readCallers` to GET ENT-I1, ENT-I3 to Usage & Metering only); PostgreSQL RLS (`FORCE ROW LEVEL SECURITY` + `tenant_isolation` policy on `app.tenant_id` GUC); AL-5 audit entries via platform-audit outbox |
 | **RLS-6** | `app.tenant_id` is `SET LOCAL` (transaction-scoped) on every pool checkout — a pooled PgBouncer connection can never leak a GUC value to the next caller; CI greps for any non-`LOCAL` `SET` as a forbidden pattern |
 | **Cross-tenant admin** | Requires the `BYPASSRLS` role (`SYSTEM_DATABASE_URL`) — used only by `cmd/reconciler` and `cmd/worker` for cross-tenant listings and sweeps; never the app role |
-| **No JWT parsing** | This service trusts gateway/mesh-injected headers and NetworkPolicy; callers are authenticated by the mesh, not by this service |
+| **No JWT parsing** | This service trusts gateway-injected identity headers (tenant, operator routes) and mesh principals / `x-service-token` presence (internal routes) behind NetworkPolicy; callers are authenticated upstream, not by this service |
 | **Input boundary** | `limit_key` validated against `domain.KnownLimitKeys`; `tenant_id` validated as UUID; body-supplied values never trusted for authorization |
 
 ---
@@ -407,8 +413,8 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 
 **Binaries per Helm release:**
 - `Deployment` — `cmd/server` (HTTP + 4 SQS consumers + outbox runner + audit runner)
-- `Job` (pre-upgrade hook) — `cmd/migrate` (runs `postgres.MigrateSchema` once per release)
-- 5 `CronJob`s — `cmd/reconciler --job=<name>`
+- `Job` (pre-install/pre-upgrade hook) — `cmd/migrate` (runs `postgres.MigrateSchema` once per release; opts out of Istio sidecar injection)
+- 6 `CronJob`s — `cmd/reconciler --job=<name>`; where Istio is enforced (`callers.istio.enabled`) their pods get an explicit native Istio sidecar (`sidecar.istio.io/inject` + `nativeSidecar`) so the sidecar exits with the job
 
 **Schema migration:**
 - `Deployment` sets `RUN_MIGRATIONS=false` to skip auto-migration in replicas.
@@ -419,19 +425,22 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 
 | Endpoint | Returns | Checks |
 |---|---|---|
-| `GET /healthz` | `200 {"status":"ok"}` / `503` | Liveness — audit runner stall only |
-| `GET /readyz` | `200` / `503` | Postgres pool, Valkey, outbox runner |
+| `GET /healthz` | `200 {"status":"ok"}` | Always 200; the Helm startup probe uses it |
+| `GET /livez` | `200` / `503` | Audit runner stall (AL-5; never an Audit Log outage); the Helm liveness probe |
+| `GET /readyz` | `200` / `503` | Postgres pool, Valkey, outbox runner, SQS consumers; the readiness probe |
 
 ### Reconciler jobs
 
-| Job (`--job=`) | CronJob | Purpose |
-|---|---|---|
-| `override-expiry` | `commercial-entitlements-override-expiry` | Sweep `entitlement_overrides` where `expires_at <= now` |
-| `addon-expiry` | `commercial-entitlements-addon-expiry` | Expire `quota_addons` where `status='active'` and `expires_at <= now`, oldest first. With `FEATURE_ADDON_EXPIRY_SETTLEMENT`, Usage & Metering settles each pack first (UM-I2); a failed settlement defers the expiry to the next run (ENT-D8) |
-| `outbox-prune` | `commercial-entitlements-outbox-prune` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` |
-| `processed-events-prune` | `commercial-entitlements-processed-events-prune` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` |
-| `catalog-refresh` | `commercial-entitlements-catalog-refresh` | Hourly: apply changed Catalog plan definitions to every tenant on the plan, without Temporal (option A, ENT-RISK-4) |
-| `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{M−2}` at billing period rollover (ENT-D13; M−1 kept for Usage & Metering, UM-OQ-6), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) |
+Schedules are `cronjobs.<name>.schedule` in `deploy/helm/values.yaml`; each run pushes its metrics to the Pushgateway.
+
+| Job (`--job=`) | CronJob | Schedule | Purpose |
+|---|---|---|---|
+| `override-expiry` | `commercial-entitlements-override-expiry` | `0 * * * *` | Sweep `entitlement_overrides` where `expires_at <= now` |
+| `addon-expiry` | `commercial-entitlements-addon-expiry` | `30 * * * *` | Expire `quota_addons` where `status='active'` and `expires_at <= now`, oldest first. With `FEATURE_ADDON_EXPIRY_SETTLEMENT`, Usage & Metering settles each pack first (UM-I2); a failed settlement defers the expiry to the next run (ENT-D8) |
+| `outbox-prune` | `commercial-entitlements-outbox-prune` | `0 3 * * *` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` |
+| `processed-events-prune` | `commercial-entitlements-processed-events-prune` | `0 4 * * *` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` |
+| `catalog-refresh` | `commercial-entitlements-catalog-refresh` | `15 * * * *` | Apply changed Catalog plan definitions to every tenant on the plan, without Temporal (option A, ENT-RISK-4); also the backstop for a lost `PlanCatalogChanged` |
+| `quota-reset` | `commercial-entitlements-quota-reset` | `0 0 1 * *` | SCAN+DEL Valkey `quota:usage:*:{key}:{M−2}` at billing period rollover (ENT-D13; M−1 kept for Usage & Metering, UM-OQ-6), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) |
 
 ---
 
@@ -442,41 +451,46 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 | `DATABASE_URL` | — | App pool DSN (PgBouncer); required |
 | `MIGRATION_DATABASE_URL` | — | Direct Postgres DSN for schema migrations (bypasses PgBouncer) |
 | `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for the reconciler and the Temporal worker; required in non-dev (both refuse to start without it) |
-| `PG_MAX_CONNS` / `PG_MIN_CONNS` | `20` / `0` | Pool sizing |
-| `PG_STATEMENT_TIMEOUT` / `PG_LOCK_TIMEOUT` | `5s` / `2s` | Per-transaction Postgres timeouts |
+| `PG_MAX_CONNS` / `PG_MIN_CONNS` | `10` / `0` under PgBouncer (pgcommon; Helm `20` / `0`) | Pool sizing |
+| `PG_STATEMENT_TIMEOUT` / `PG_LOCK_TIMEOUT` | unset (Helm: `5s` / unset) | Per-transaction Postgres timeouts (pgcommon) |
 | `RUN_MIGRATIONS` | `true` | Set `false` in Kubernetes replicas (the Helm migrate Job owns the schema) |
+| `MIGRATE_TIMEOUT` | unset (no bound); Helm `migrations.job.timeout` `10m` | `cmd/migrate` cancels the run after this Go duration, below the Job's `activeDeadlineSeconds` (900), so a stuck migration closes its connection before the pod is killed |
 | `VALKEY_URL` | `localhost:6379` | Valkey advisory cache; `rediss://` required outside dev |
-| `IAM_CATALOG_BASE_URL` | — | iam-catalog-admin base URL — used by `iamclient` for `FetchPlan` and `FetchAllPlans` (CAT-I2); required |
-| `IAM_ORG_BASE_URL` | — | iam-org-membership base URL — used by `iamclient` for `FetchTenantSubscription` (I-17 plan-context); required |
+| `IAM_CATALOG_BASE_URL` | — | Catalog (iam-catalog-admin) base URL — used by `iamclient` for `FetchPlan` and `FetchAllPlans` (CAT-I2); required |
+| `IAM_ORG_BASE_URL` | — | Core (iam-org-membership) base URL — used by `iamclient` for `FetchTenantSubscription` (I-17 plan-context); required |
 | `IAM_CATALOG_TIMEOUT` | `10s` | Per-request HTTP timeout for IAM calls; override with e.g. `"5s"` or `"15s"` |
 | `TEMPORAL_HOST_PORT` | — | Temporal; optional — if unset, catalog fan-out is skipped (degrades gracefully) |
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | **Required outside dev.** SNS topic for `tenant_entitlements_changed` |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing lifecycle events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to `/api/v1/internal` and confined to GET ENT-I1 (B-2). Unset disables principal admission |
-| `ENT_I1_READ_PRINCIPALS` | — (Helm: the enabled `readCallers`, where Istio is enforced; staging and prod: `cluster.local/ns/llm-rag/sa/llm-retrieval-generation`, namespace pending Platform) | Comma-separated mTLS principals of the other callers admitted to GET ENT-I1 only (AI team C-1; Workflow W-3/W-4 once enabled). Empty admits none |
+| `ENT_I1_READ_PRINCIPALS` | — (Helm: the enabled `readCallers`, where Istio is enforced — staging and prod: `cluster.local/ns/llm-rag/sa/llm-retrieval-generation` (namespace pending Platform), `cluster.local/ns/workflow-app/sa/workflow-execution-service-api`, `cluster.local/ns/workflow-app/sa/workflow-definition-service`) | Comma-separated mTLS principals of the other callers admitted to GET ENT-I1 only (AI team C-1, Workflow W-3/W-4). Empty admits none |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/commercial/sa/commercial-usage-metering` when `usageMeteringCaller.enabled` and Istio is enforced: staging, prod) | Usage & Metering's mTLS principal; admitted to `/api/v1/internal`, and when set the only caller admitted to ENT-I3, `403` otherwise (UM-OQ-3). Unset (dev) leaves ENT-I3 open to any internal caller |
 | `FEATURE_ADDON_EXPIRY_SETTLEMENT` | `false` | ENT-D8: `addon-expiry` settles each due pack through Usage & Metering UM-I2 before expiring it and defers on failure. Requires `USAGE_METERING_BASE_URL` |
 | `FEATURE_CONVERSION_RESET` | `true` | ENT-D13e (P-6 Option B): on `TenantConverted`, record the reset, delete the month's token counter and rewrite the ceiling with `S = 0`. Must equal Usage & Metering's value in every environment; `false` is the joint rollback state |
 | `FEATURE_AUDIT_SHORTFALL_RESOLVED` | `false` | Write AL-5 `billing.token_addon.shortfall_resolved` on every shortfall disposition (ENT-D11). On once `iam-audit-log` v0.6.0 is deployed in the environment |
 | `FEATURE_AUDIT_EXPIRY_DEFERRED` | `false` | Write AL-5 `billing.token_addon.expiry_deferred` on a pack's first deferral (reconciler `addon-expiry`). On once `iam-audit-log` v0.6.0 is deployed in the environment |
+| `AUDIT_LOG_BASE_URL` / `AUDIT_LOG_TIMEOUT_MS` | — / `5000` (Helm: `http://iam-audit-log.iam.svc.cluster.local:8080`) | AL-5 delivery by the platform-audit runner in `cmd/server` (source service `commercial-entitlements`, caller domain `commercial`). Empty disables delivery; entries stay in `pending_audit_entries` |
+| `SHORTFALL_TOLERANCE_TOKENS` / `SHORTFALL_TOLERANCE_PCT` / `SHORTFALL_HIGH_VALUE_TOKENS` / `SHORTFALL_REPEAT_COUNT` / `SHORTFALL_REPEAT_WINDOW_MONTHS` | `10000` / `1` / `250000` / `2` / `3` | ENT-D11/D12 shortfall auto-accept and escalation thresholds (`cmd/server/config.go`) |
 | `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL for UM-I2 (reconciler `addon-expiry` only) |
 | `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | — | Tenant lifecycle events queue |
 | `SQS_CATALOG_ENTITLEMENTS_QUEUE_URL` | — | Plan catalog change events queue |
 | `SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL` | — | Membership events queue |
-| `SQS_MAX_RECEIVE_COUNT` | `4` | Forward to DLQ at this receive count (one below the RedrivePolicy's 5) |
+| `SQS_BILLING_CONCURRENCY` / `SQS_TENANT_CONCURRENCY` / `SQS_CATALOG_CONCURRENCY` / `SQS_MEMBERSHIP_CONCURRENCY` | `2` each | Per-queue consumer concurrency |
+| `SQS_MAX_RECEIVE_COUNT` | Helm `4` (platform-events default `5`) | Forward to the DLQ at this receive count. Must stay below the queues' RedrivePolicy `maxReceiveCount` (5), or SQS redrives first and the app never forwards |
 | `GLUE_REGISTRY_ENTITLEMENTS_NAME` | — | Glue schema registry name; unset → `NoopCodec` (plain JSON) |
-| `AWS_REGION` / `AWS_ENDPOINT_URL` | `ap-south-1` / — | LocalStack override in dev; IRSA in production |
-| `OUTBOX_POLL_INTERVAL` / `OUTBOX_BATCH_SIZE` / `OUTBOX_MAX_ATTEMPTS` | `500ms` / `50` / `5` | Outbox runner tunables |
+| `AWS_REGION` / `AWS_ENDPOINT_URL` | `ap-south-1` / — | Floci override in dev; IRSA in production |
+| `OUTBOX_POLL_INTERVAL` / `OUTBOX_BATCH_SIZE` / `OUTBOX_MAX_ATTEMPTS` | `5s` / `50` / `5` (Helm: poll `500ms`) | Outbox runner tunables (platform-events) |
 | `OUTBOX_RETENTION_DAYS` | `8` | `outbox-prune` job retention |
 | `PROCESSED_EVENTS_TTL_DAYS` | `8` | Consumer dedup retention (must be > 7-day SQS maximum retention) |
-| `RECONCILER_JOB` / `RECONCILER_TIMEOUT` / `RECONCILER_BATCH_LIMIT` | — / `15m` / `500` | Reconciler dispatcher tunables |
+| `RECONCILER_JOB` / `RECONCILER_TIMEOUT` / `RECONCILER_BATCH_LIMIT` / `RECONCILER_STATEMENT_TIMEOUT` | — / `15m` / `500` / `2m` | Reconciler dispatcher tunables |
 | `PROMETHEUS_PUSHGATEWAY_URL` | — (Helm: `http://pushgateway.observability.svc.cluster.local:9091`) | Where each reconciler run pushes metrics; empty skips the push. Needed for every reconciler metric and the ENT-D8 deferral alert |
 | `APP_NAME` / `APP_ENV` / `APP_PORT` | `commercial-entitlements` / `dev` / `8080` | Service identity and HTTP port |
+| `OBSERVABILITY_DOMAIN` | `commercial` | `domain` const label on metrics and traces |
 | `METRICS_PORT` | `9090` | Dedicated `/metrics` listener (separate from `APP_PORT`) |
 | `DOCS_ENABLED` / `DOCS_AUTH_TOKEN` | `false` / — | Swagger UI gating outside dev |
 | `LOG_LEVEL` | `info` (Helm) / `debug` (dev) | Zap logger level |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` (dev) | OTLP/gRPC trace export |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | OTLP/gRPC trace export (`none` disables) |
 | `OTEL_TRACES_SAMPLER_RATIO` | `0.1` (Helm) / `1.0` (dev) | Head sampling ratio |
 
 ---
@@ -485,30 +499,33 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 
 ### 1. Synchronous outbound calls (this service → other services)
 
-Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cross-service dependency — Postgres + Valkey only.
+Read paths (ENT-I1, ENT-T1) have **no** synchronous cross-service dependency — Valkey + Postgres only; nothing on them calls Core I-17.
 
 | Operation | Dependency | Adapter package | Posture | On failure |
 |---|---|---|---|---|
-| Recompute step 1 — fetch tenant plan context (every Recompute) | **IAM Org Membership** `GET /api/v1/internal/tenants/:id/plan-context` (I-17) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry (except I-17 `tenant_not_found` after a purge: `TenantMembershipsPurged` and Billing add-on events are acked, E-9 / T-1) |
-| Recompute step 2 — fetch plan definition on cache miss | **IAM Org Membership** plan catalog endpoint (via `IAM_CATALOG_BASE_URL`) | `outbound/iamclient/` | fail-closed on cold Postgres cache; falls back to Postgres cache on warm cache | Cold cache + IAM outage → `503`; warm cache → serves from Postgres/Valkey |
-| Catalog fan-out — trigger per-tenant Recompute after `PlanCatalogChanged` | **Temporal** (optional) | `temporal/starter.go` | degraded-open | If `TEMPORAL_HOST_PORT` unset or Temporal unavailable, fan-out is skipped; each tenant recomputes on next read |
-| Audit log entries (override set/remove, drawdown, shortfall resolved) | **Audit Log Service** (AL-5) | `outbound/auditrecorder/` + platform-audit runner | queued (async) | Entries stay in `pending_audit_entries` and deliver after recovery; the request never fails or waits |
-| `cmd/catalog-refresh` — pull plan catalog at startup or on-demand | **IAM Org Membership** plan catalog endpoint | `outbound/iamclient/` | fail-closed | Binary exits non-zero; retried by the calling operator or cron |
+| Recompute step 1 — fetch tenant plan context (every Recompute) | **Core (IAM Org Membership)** `GET /api/v1/internal/tenants/:id/plan-context` (I-17) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry (except I-17 `tenant_not_found` after a purge: `TenantMembershipsPurged` and Billing add-on events are acked, E-9 / T-1) |
+| Recompute step 2 — fetch plan definition on Valkey miss | **Catalog** `GET /api/v1/internal/plans/:code` (CAT-I2a; bulk CAT-I2 for missing trial profiles), `IAM_CATALOG_BASE_URL` | `outbound/iamclient/` | fail-closed | No Postgres fallback: a Valkey miss during a Catalog outage fails the recompute |
+| Catalog fan-out — trigger per-tenant Recompute after `PlanCatalogChanged` | **Temporal** (optional) | `adapter/temporal/starter.go` | degraded-open | If `TEMPORAL_HOST_PORT` is unset, fan-out is skipped; the hourly `catalog-refresh` job recomputes the plan's tenants |
+| Audit log entries (`config.entitlement_override.*`, `config.trial_assignment.set`, `billing.token_addon.*`) | **Audit Log Service** (AL-5, `AUDIT_LOG_BASE_URL`) | `outbound/auditrecorder/` + platform-audit runner | queued (async) | Entries stay in `pending_audit_entries` and deliver after recovery; the request never fails or waits |
+| `catalog-refresh` job — detect and apply changed plans | **Catalog** CAT-I2 bulk + CAT-I2a, then Core I-17 per tenant | `outbound/iamclient/` | fail-closed per plan | A plan is not recorded as applied; the next hourly run retries |
+| `cmd/catalog-refresh` — pull plan catalog on demand | **Catalog** CAT-I2 + **Temporal** | `outbound/iamclient/`, `adapter/temporal/` | fail-closed | Binary exits non-zero; retried by the calling operator or cron |
 | `addon-expiry` — settle a due pack before expiring it (ENT-D8, `FEATURE_ADDON_EXPIRY_SETTLEMENT`) | **Usage & Metering** `POST /api/v1/internal/tenants/:id/usage/addon-settlements` (UM-I2) | `outbound/usagemetering/` | deferred | Pack stays active with its tokens; deferral recorded; next hourly run retries; `CommercialEntitlementsAddonExpiryDeferred` alert |
 
-**IAM client call is always OUTSIDE `RunInTx`** — no outbound HTTP inside a Postgres transaction (see request-flows: step 1 runs before `TxRunner.RunInTx`).
+**Recompute's I-17 and Catalog calls run before its own `RunInTx`** (snapshot upsert + outbox enqueue). On the SQS consumer path the whole recompute runs inside the inbox transaction (`inbox.ProcessOnce`), so those calls hold it open for at most the IAM client timeout.
 
 ### 2. Inbound callers (other services → this service)
 
 | Caller | Endpoints used | Purpose |
 |---|---|---|
-| **Quota Enforcer / Usage & Metering** | ENT-I3 `POST /internal/tenants/:id/entitlements/drawdown` | Record a quota deduction; idempotent via `request_id`; raises shortfall if packs exhausted |
+| **Usage & Metering** (mTLS principal `cluster.local/ns/commercial/sa/commercial-usage-metering`) | ENT-I3 `POST /internal/tenants/:id/entitlements/drawdown` (the only caller where the principal is set); ENT-I1 | Record a quota deduction; idempotent via `request_id`; raises shortfall if packs exhausted |
 | **In-mesh services** (with `x-service-token` or an admitted principal) | ENT-I1 `GET /internal/tenants/:id/entitlements` | Read the latest effective set without triggering a recompute |
 | **In-mesh services / BFF** | ENT-I1b `POST /internal/tenants/:id/entitlements/recompute` | Trigger a full 5-step recompute when the caller knows state has changed |
 | **In-mesh services** | ENT-I2 `GET /internal/tenants/:id/plans/current` | Read the tenant's current plan definition from cache |
 | **Operator tooling** | ENT-O1..O7 (overrides, trial profile, addons, shortfalls) | Lifecycle management of overrides, addon packs, trial profiles, shortfall resolution |
 | **Billing Service** (mTLS principal `cluster.local/ns/billing/sa/commercial-billing`) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Add-on eligibility and purchase checks (`addon_eligibility.llm_tokens`, `limits.llm_token_quota_monthly`). Add-on grants arrive as `TenantQuotaAddOnChanged` events, not HTTP |
-| **AI team Retrieval and Generation API** (mTLS principal `cluster.local/ns/llm-rag/sa/llm-retrieval-generation`, namespace `llm-rag` proposed by the AI team and pending Platform; Helm `readCallers`, C-1; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `feature_flags` (`dedicated_workflow_queue`) when a run starts. Workflow Definition (W-3, `workflow-app/workflow-definition-service`) and the Execution API (W-4, `workflow-app/workflow-execution-service-api`) are admitted the same way |
+| **AI team Retrieval and Generation API** (mTLS principal `cluster.local/ns/llm-rag/sa/llm-retrieval-generation`, namespace `llm-rag` proposed by the AI team and pending Platform; Helm `readCallers`, C-1; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `feature_flags` (`dedicated_workflow_queue`) when a run starts. Not `tender-app` (Tender's namespace, withdrawn) |
+| **Workflow Definition** (W-3, `cluster.local/ns/workflow-app/sa/workflow-definition-service`; Helm `readCallers`; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `limits.workflow_template_limit` |
+| **Workflow Execution API** (W-4, `cluster.local/ns/workflow-app/sa/workflow-execution-service-api`; Helm `readCallers`; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `feature_flags` at instance start |
 
 ### 3. Async event dependencies
 
@@ -517,15 +534,15 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 | Queue | Producer | Events handled |
 |---|---|---|
 | `billing-entitlements-q` | **Billing Service** | `TenantPlanChanged` → Recompute; `TenantSubscriptionCancelled` → Recompute; `TenantReactivated` → Recompute; `TenantQuotaAddOnChanged{reason:purchase}` → ApplyBillingPurchase (grant addon pack); `TenantQuotaAddOnChanged{reason:refund}` → ApplyBillingRefund (remove/adjust pack) |
-| `tenant-entitlements-q` | **Realm Provisioner** (on `iam.tenant.events`) | `TenantIdentityProvisioned` → Recompute (initial); `TenantSubscriptionUpdated` → Recompute; `TenantMembershipsPurged` → handleOffboard (forfeit add-on packs, E-9; Recompute + PurgeTrial); `TenantConverted` → handleOffboard; `TenantOffboarded` → handleOffboard |
-| `catalog-entitlements-q` | **Catalog / Admin Config Service** (on `iam.catalog.events`) | `PlanCatalogChanged` → InvalidatePlan (Postgres + Valkey) + Temporal fan-out to all tenants on that plan |
-| `membership-entitlements-q` | **IAM Org Membership** (on `iam.membership.events`) | `TenantMembershipsPurged` → forfeit add-on packs (E-9) + Recompute (tenant offboard); `TenantStateChanged` → Recompute when cause is `TrialReactivated` (E-3), a Billing subscription cause (`TenantPlanChanged`, `TenantSubscriptionCancelled`, `TenantReactivated`, `TenantPaymentPastDue`; B-3), or plan/status changed; otherwise ack (published after IAM commits so I-17 always reflects the new state) |
+| `tenant-entitlements-q` | **Realm Provisioner** (on `iam-tenant-events`) | `TenantIdentityProvisioned` → Recompute (initial); `TenantSubscriptionUpdated`, `TenantSuspended`, `TenantReactivated`, `TrialExpired` → Recompute; `TenantMembershipsPurged` → handleOffboard (forfeit add-on packs, E-9; Recompute + PurgeTrial); `TenantConverted` → handleOffboard; `TenantOffboarded` → handleOffboard |
+| `catalog-entitlements-q` | **Catalog / Admin Config Service** (on `iam-catalog-events`) | `PlanCatalogChanged` → InvalidatePlan (Valkey) + RefreshPlan + Temporal fan-out to all tenants on that plan (skipped without Temporal) |
+| `membership-entitlements-q` | **IAM Org Membership** (on `iam-membership-events`) | `TenantMembershipsPurged` → forfeit add-on packs (E-9) + Recompute (tenant offboard); `TenantStateChanged` → Recompute when cause is `TrialReactivated` (E-3), a Billing subscription cause (`TenantPlanChanged`, `TenantSubscriptionCancelled`, `TenantReactivated`, `TenantPaymentPastDue`; B-3), or plan/status changed; otherwise ack (published after IAM commits so I-17 always reflects the new state) |
 
 **Events this service produces** and their downstream consumers:
 
 | Event | Topic | Consumers |
 |---|---|---|
-| `tenant_entitlements_changed` | `entitlement-events` → `SNS_TOPIC_ENTITLEMENTS_ARN` | **Audit Log Service** (catch-all — every change event); **Usage & Metering** (quota ceiling refresh on new snapshot); any downstream service that needs to know when a tenant's limits change |
+| `tenant_entitlements_changed` | `entitlement-events` → `SNS_TOPIC_ENTITLEMENTS_ARN` | **Usage & Metering** (`entitlement-usage-q`: re-reads ENT-I1, compares the token ceiling, no write); **Audit Log Service** (records it as `entitlement.tenant_changed` from `iam-audit-log` v0.6.0); **Tender** (`entitlements-tender-q`; identity `tender-app`/`tender-service` confirmed, ENT-D2 closed 27 Nov; evicts its cache and re-checks `concurrent_tender_limit`). Subscription filter `{"EventType":["tenant_entitlements_changed"]}`; subscriber queues are Terraform-managed outside this repo |
 
 **Wire format and idempotency:** when `GLUE_REGISTRY_ENTITLEMENTS_NAME` is set, the event payload is wrapped with an 18-byte Glue header (`[0x03][0x00][16-byte schema version UUID]`). The version UUID is resolved once at startup via `GetSchemaByDefinition` — a missing registration is a startup failure, not a runtime error. Consumer dedup: every event processed via `inbox.Store.Process` → `INSERT INTO processed_events ON CONFLICT DO NOTHING` before any side effect.
 
@@ -533,12 +550,12 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 
 | System | Role |
 |---|---|
-| **PostgreSQL** (`commercial_entitlements` DB) | Primary store — 8 tables, `FORCE ROW LEVEL SECURITY`; `app.tenant_id` GUC bound transaction-locally; PgBouncer transaction pooling |
+| **PostgreSQL** (`commercial_entitlements` DB) | Primary store — 13 service tables (migrations 000001–000012) + platform tables (`outbox_events`, `outbox_dead_letters`, `pending_audit_entries`), `FORCE ROW LEVEL SECURITY` on every tenant-scoped table; `app.tenant_id` GUC bound transaction-locally; PgBouncer transaction pooling |
 | **Valkey** (Redis-compatible) | Advisory cache (`ent:tenant:*` 5 min; `ent:plans:*` 10 min; `quota:tenant:*` 32 days; `quota:usage:*` TTL set by the Rate Limit Service, month M−2 deleted by `quota-reset`) — a miss or outage falls through to Postgres, never a hard failure (CACHE-1) |
 | **AWS SNS** | One topic: `entitlement-events` (1 event type via `events.Publisher`) |
 | **AWS SQS** | 4 inbound queues (billing, tenant, catalog, membership — each with a `-dlq`, `maxReceiveCount=5`) |
 | **AWS Glue Schema Registry** | `commercial-entitlements-events` — version UUIDs resolved once at startup; consumers strip the header and validate against embedded schemas |
-| **Temporal** (optional) | `CatalogFanoutWorkflow` — fans out `Recompute` to all tenants on a changed plan; skipped when `TEMPORAL_HOST_PORT` is unset |
+| **Temporal** (optional) | `CatalogFanoutWorkflow` — fans out `Recompute` to all tenants on a changed plan; `ExpiryFanoutWorkflow` (`cmd/expiry`); the server skips fan-out when `TEMPORAL_HOST_PORT` is unset |
 
 ---
 
@@ -553,7 +570,7 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 | Tenant provisioning, realm management | Realm Provisioner |
 | Display identity, membership roles | IAM Org Membership |
 | Workflow execution, tender ACL | Workflow Service / Tender ACL Service |
-| Audit delivery of entitlement events | Audit Log Service (subscribes to `tenant_entitlements_changed`) |
+| Audit records | Audit Log Service (receives AL-5 entries from this service; subscribes to `tenant_entitlements_changed`) |
 
 ---
 
@@ -569,6 +586,8 @@ Read paths (`GET /entitlements`, quota ceiling reads) have **no** synchronous cr
 | `.claude/request-flows.md` | Step-by-step sequence flows |
 | `.claude/key-files.md` | Per-file descriptions for every critical Go file |
 | `docs/lld/commercial-lld-entitlements-service.md` | Full LLD (authoritative spec) |
-| `docs/observability/metric-registry.md` | Tier 3 metric inventory |
+| `ARCHITECTURE.md` · `docs/architecture/` | Layer model, flows, data model (Mermaid sources) |
+| `docs/observability/` | Metric inventory (`metric-registry.md`), runbooks, migration notes |
+| `docs/runbook-*.md` | Outbox dead-letter, recompute latency, RLS cross-tenant, schema registry runbooks |
 | `CHANGELOG.md` | Change history |
 | `CONTRIBUTING.md` | Development guidelines |

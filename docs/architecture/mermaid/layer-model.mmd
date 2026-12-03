@@ -1,47 +1,43 @@
 graph TD
     subgraph cmd["Composition Roots — cmd/ (six binaries, one image)"]
-        server["server/main.go\nwire all dependencies\npgcommon.NewPool with GUCProvider = TenantGUCProvider (RLS-1, RLS-6)\nRUN_MIGRATIONS false (Helm hook owns it)\nrouter registration + gincommon.ObservabilityMiddlewares\n/metrics = gincommon.MetricsHandler() on METRICS_PORT (9090)\n4 SQS consumers via sqspipeline:\n  billing-entitlements-q · tenant-entitlements-q\n  catalog-entitlements-q · membership-entitlements-q\nRoutingPublisher (1 SNS topic: entitlement-events, GlueCodec)\noutbox runner + auditoutbox runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (parallel, ≤30s) → outbox (30s) → pools\nterminationGracePeriodSeconds=75"]
-        reconciler["reconciler/main.go\nsingle binary, --job=<name> dispatch\nselects one of 5 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune\n  quota-reset\nRECONCILER_STATEMENT_TIMEOUT (2m) on both pools\nmetrics pushed to PROMETHEUS_PUSHGATEWAY_URL"]
-        worker["worker/main.go\nTemporal workflow worker\ncatalog fan-out workflow"]
-        migrate["migrate/main.go\npgmigrate.Run() against MIGRATION_DATABASE_URL\nHelm pre-install/pre-upgrade hook"]
-        expiry["expiry/main.go\nstandalone addon/override expiry sweep\ncan run as a one-shot job"]
-        catalogrefresh["catalog-refresh/main.go\npulls IAM plan catalog into Postgres + Valkey\ncalls IAM_CATALOG_BASE_URL"]
+        server["cmd/server\nwire all deps: pgcommon.NewPool + GUCProvider = TenantGUCProvider (RLS-1, RLS-6)\nRUN_MIGRATIONS false (Helm hook owns it)\n4 SQS consumers (billing/tenant/catalog/membership-entitlements-q)\noutbox runner + platform-audit AL-5 runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (≤30s) → outbox + audit runners → pool (10s)\nterminationGracePeriodSeconds=75"]
+        reconciler["cmd/reconciler\n--job=<name> dispatch, 6 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset · catalog-refresh\nBYPASSRLS SYSTEM_DATABASE_URL pool\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
+        worker["cmd/worker\nTemporal workflow worker\nCatalogFanoutWorkflow · ExpiryFanoutWorkflow"]
+        migrate_bin["cmd/migrate\nMIGRATION_DATABASE_URL direct\nHelm pre-install/pre-upgrade hook Job (activeDeadlineSeconds 900)"]
+        expiry_bin["cmd/expiry\nstarts ExpiryFanoutWorkflow on Temporal"]
+        catrefresh["cmd/catalog-refresh\nre-fetches cached plans from Catalog (IAM_CATALOG_BASE_URL)\ninto Postgres + Valkey, starts CatalogFanoutWorkflow per plan"]
     end
 
-    subgraph inbound["Inbound Adapters — internal/adapter/inbound/"]
-        http["http/\nGin router + handlers\ngincommon.ObservabilityMiddlewares\nRLS tenant binding (tenantIDGate → port.WithTenantID)\nrequest/response DTOs"]
-        sqspipeline["sqspipeline/\nplatform-events GlueDecodeCodec\nDLQ router (EVT-14/15 guards)\nconsumer span injection\nconsumed-schema validation\ninbox.ProcessOnce claim"]
-        consumers["consumer/\nbilling_consumer.go\ntenant_consumer.go\ncatalog_consumer.go\nmembership_consumer.go\ndedup.go"]
+    subgraph adapters_in["Inbound Adapters — internal/adapter/inbound/"]
+        http_h["http/\nrouter.go · middleware.go · handlers\nENT-I1/I1b/I2/I3 (internal), ENT-T1 (tenant), ENT-O1..O7 + plans (operator)\ninternalServiceRequired · readOnlyCallers · drawdownCallerRequired\ntenantIDGate (port.WithTenantID) · tenantAdminRequired (ENT-T1) · operatorRequired · HandleError\nserves /asyncapi.yaml from api/embed.go"]
+        sqspipeline["sqspipeline/\nplatform-events GlueDecodeCodec + DLQ forwarding\nconsumed-schema validation · consumer span\nRequireDLQ fatal at startup"]
+        consumer["consumer/\nbilling_consumer.go  ← billing-entitlements-q\ntenant_consumer.go   ← tenant-entitlements-q\ncatalog_consumer.go  ← catalog-entitlements-q\nmembership_consumer.go ← membership-entitlements-q\ndedup.go processOnce (inbox.ProcessOnce) / ackUnknown"]
+    end
+
+    subgraph adapters_out["Outbound Adapters — internal/adapter/outbound/"]
+        postgres["postgres/\nSnapshot · Override · Addon · Drawdown · Shortfall · Trial\nCatalogCache · Refund · CounterReset · Idempotency repositories\nTxRunner · TenantGUCProvider\nOptimistic locking (record_version) (CONC-1)\nmigrations/ 000001..000012 (embedded)"]
+        valkey["valkey/\nCache\neff-set: ent:tenant:{id}  TTL 300s\nplan-def: ent:plans:{code}  TTL 600s\ntoken ceiling: quota:tenant:{id}:llm_token_quota_monthly  TTL 32d\nusage-ctr: quota:usage:{id}:{key}:{period}  TTL by Rate Limit Service; M−2 deleted by quota-reset"]
+        eventbus["eventbus/\nPublisher.Enqueue → outbox.Enqueue in the caller's tx (EVT-10)\nValidatingCodec (embedded schemas) · GlueCodec (commercial-entitlements-events)\nschemas/*.json embedded via go:embed"]
+        iamclient["iamclient/\nClient (HTTP)\nCatalog: GET /api/v1/internal/plans[/:code] (IAM_CATALOG_BASE_URL)\nCore: GET /api/v1/internal/tenants/:id/plan-context (I-17, IAM_ORG_BASE_URL)"]
+        usagemetering["usagemetering/\nUM-I2 settlement client (HTTP)\nPOST …/usage/addon-settlements before pack expiry (ENT-D8)"]
+        auditrecorder["auditrecorder/\nplatform-audit auditoutbox.Enqueuer\npending_audit_entries in business tx (PA-INV-3)\nAL-5 client: source commercial-entitlements, caller domain commercial"]
+        metrics["metrics/\nregistry.go — 23 commercial_entitlements_* Tier 3 collectors\nbusiness.go — nil-safe helpers + prewarm"]
+    end
+
+    subgraph temporal_grp["Temporal Adapter — internal/adapter/temporal/"]
+        temporal["catalog_fanout_workflow.go\nactivities.go · starter.go\ncatalog + expiry fan-out workflows"]
     end
 
     subgraph core["Core — internal/core/"]
-        domain["domain/\nEntitlementSnapshot · Override · QuotaAddon\nQuotaAddonDrawdown · QuotaAddonShortfall\nTenantTrialAssignment · TrialEntitlementOverride\nPlan · EffectiveSet · LimitValue\nDomainEvent · InboundEvents"]
-        service["service/\nEntitlementsService\nDrawdownService\nOverrideService\nTrialService\nShortfallService"]
-        port["port/\ninbound.go — service interfaces\noutbound.go — repository/cache/publisher interfaces\ncontext.go — tx/event-publisher context keys"]
+        service["service/\nEffectiveSetService · AddonService (drawdown, shortfalls)\nOverrideService · TrialService · CatalogService"]
+        port["port/\ninbound.go — service interfaces\noutbound.go — repo/cache/publisher/inbox interfaces\ncontext.go — tenant/tx/event-publisher context keys"]
+        domain["domain/\nEntitlementSnapshot · Override · QuotaAddon\nQuotaAddonDrawdown · QuotaAddonShortfall\nTenantTrialAssignment · Plan · EffectiveSet\nDomainError catalogue · InboundEvent types"]
     end
 
-    subgraph outbound["Outbound Adapters — internal/adapter/outbound/"]
-        postgres["postgres/\nEntitlementRepository\nOverrideRepository\nAddonRepository\nShortfallRepository\nTrialRepository\nIdempotencyRepository (inbox.NewStore)\nplan_catalog_cache table\npgadapter.DSNFromEnv / MigrationDSNFromEnv"]
-        valkey["valkey/\nValkeyCache\neff-set: ent:tenant:{id}\nplan-def: ent:plans:{code}\nquota-ceil: quota:tenant:{id}:{key}\nusage-ctr: quota:usage:{id}:{key}:{period}"]
-        eventbus["eventbus/\nPublisher (port.EventPublisher)\nEnqueueOrdered → outbox_events\nGlueCodec (commercial-entitlements-events)"]
-        iamclient["iamclient/\nIAMCatalogClient\ncalls IAM_CATALOG_BASE_URL\nplan catalog fetch"]
-        usagemetering["usagemetering/\nUM-I2 settlement client\ncalls USAGE_METERING_BASE_URL"]
-        metricsadapter["metrics/\nbusiness.go — Register, helpers, prewarm\nregistry.go — Tier 3 commercial_entitlements_* collectors\nauditrecorder/"]
+    subgraph schemas_grp["Embedded Schemas — eventbus/schemas/"]
+        eventschema["tenant_entitlements_changed.json (produced)\n+ inbound_*.json (consumed)\nJSON Schema Draft-07, OPEN (additionalProperties:true, SCHEMA-1)\nDerived via schema-gov extract from api/asyncapi.yaml"]
     end
 
-    http --> service
-    sqspipeline --> consumers
-    consumers --> service
-    service --> domain
-    service --> port
-    port --> postgres
-    port --> valkey
-    port --> eventbus
-    port --> iamclient
-    port --> usagemetering
-    service --> metricsadapter
-    postgres -.->|platform-pgcommon| db[(PostgreSQL 16)]
-    valkey -.->|rueidis| vk[(Valkey 7)]
-    eventbus -.->|platform-events outbox| db
-    eventbus -.->|outbox runner → SNS| sns[(SNS\nentitlement-events)]
-    sqspipeline -.->|platform-events SQS| sqs[(SQS\n4 queues)]
+    subgraph apispec_grp["Embedded API spec — api/"]
+        apispec["asyncapi.yaml · embed.go\nSingle source of truth for the event contract\nServed at /asyncapi.yaml"]
+    end

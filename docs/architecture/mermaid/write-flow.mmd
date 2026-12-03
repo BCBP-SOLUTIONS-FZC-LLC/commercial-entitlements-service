@@ -1,35 +1,35 @@
 sequenceDiagram
     autonumber
-    participant H as HTTP Handler
-    participant SVC as EntitlementsService
-    participant REPO as EntitlementRepository
+    participant H as HTTP Handler / consumer
+    participant SVC as EffectiveSetService
+    participant UP as iamclient<br/>(Core I-17, Catalog CAT-I2)
+    participant REPO as SnapshotRepository
     participant PUB as eventbus.Publisher
     participant DB as PostgreSQL<br/>(in transaction)
     participant OUTBOX as outbox_events<br/>(same DB)
     participant RUNNER as outbox.Runner
     participant SNS as SNS<br/>entitlement-events
 
-    H->>SVC: RecomputeEntitlements(ctx, tenantID, cause)
-    SVC->>REPO: begin RunInTx(ctx)
-    REPO->>DB: SELECT … entitlement_snapshots (record_version for CONC-1)
-    DB-->>REPO: current snapshot
-    SVC->>SVC: computeNewSnapshot(plan, addons, overrides, trial)
+    H->>SVC: Recompute(ctx, tenantID, cause)
+    SVC->>UP: FetchTenantSubscription (I-17); GetPlan (Valkey, CAT-I2 on miss)
+    SVC->>SVC: merge plan → trial profile → trial overrides → overrides → addons
+    SVC->>REPO: GetLatest(ctx, tenantID)
     alt snapshot changed (ENT-INV-6)
-        SVC->>REPO: UpsertSnapshot(ctx, newSnapshot)<br/>WHERE record_version = current (CONC-1)
-        REPO->>DB: INSERT … ON CONFLICT DO UPDATE<br/>only if incoming_version > stored_version (ENT-INV-1)
-        SVC->>PUB: Publish(ctx, TenantEntitlementsChanged)
-        PUB->>OUTBOX: EnqueueOrdered(tx, event, orderingKey=tenantID)<br/>(advisory lock per key; plain JSON; EVT-10)
+        SVC->>REPO: begin RunInTx(ctx)
+        REPO->>DB: INSERT … ON CONFLICT DO UPDATE<br/>only if incoming version > stored<br/>and source_record_version >= stored (ENT-INV-1)
+        SVC->>PUB: Enqueue(txCtx, tenant_entitlements_changed, actor commercial-system)
+        PUB->>OUTBOX: outbox.Enqueue(tx, envelope)<br/>(schema-validated plain JSON; EVT-10)
         REPO->>DB: COMMIT (snapshot + outbox atomic)
-        SVC->>SVC: invalidate cache ent:tenant:{tenantID}
+        SVC->>SVC: SET token ceiling quota:tenant:{id}:llm_token_quota_monthly<br/>+ SET ent:tenant:{tenantID}
     else no change (ENT-INV-6)
-        Note over SVC: return early — no DB write, no event
+        Note over SVC: return existing set — no DB write, no event<br/>(refresh ceiling TTL outside a tx)
     end
     SVC-->>H: result
 
-    loop poll interval (OUTBOX_POLL_INTERVAL=500ms)
-        RUNNER->>OUTBOX: claim next batch (lease = OUTBOX_CLAIM_LEASE)
+    loop poll interval (OUTBOX_POLL_INTERVAL, Helm 500ms)
+        RUNNER->>OUTBOX: claim next batch (lease = OUTBOX_CLAIM_LEASE_DURATION)
         RUNNER->>RUNNER: GlueCodec.Encode(event, schemaVersion)
         RUNNER->>SNS: sns:Publish(TopicArn, envelope)
         SNS-->>RUNNER: MessageId
-        RUNNER->>OUTBOX: mark_published
+        RUNNER->>OUTBOX: mark_published (outbox_dead_letters after OUTBOX_MAX_ATTEMPTS)
     end

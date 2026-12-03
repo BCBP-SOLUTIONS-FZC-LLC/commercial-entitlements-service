@@ -109,8 +109,8 @@ spec:
             summary: commercial-entitlements outbox events moved to dead-letter
             description: >-
               One or more outbox events have exceeded max retries (OUTBOX_RETENTION_DAYS).
-              Check the outbox runner logs for SNS publish errors (OUTBOX_CONCURRENCY,
-              OUTBOX_CLAIM_LEASE) and verify SNS_TOPIC_ENTITLEMENTS_ARN connectivity.
+              Check the outbox runner logs for SNS publish errors (OUTBOX_PUBLISH_CONCURRENCY,
+              OUTBOX_CLAIM_LEASE_DURATION) and verify SNS_TOPIC_ENTITLEMENTS_ARN connectivity.
 
         - alert: CommercialEntitlementsOutboxBacklog
           expr: |

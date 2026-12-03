@@ -23,6 +23,7 @@ type TenantEventConsumer struct {
 	effectSvc port.EffectiveSetService
 	trialSvc  port.TrialService
 	addons    port.AddonForfeiter
+	overrides port.OverridePurger
 	forget    port.TenantForgetter
 	resetter  ConversionCounterResetter
 	log       port.Logger
@@ -53,6 +54,13 @@ func (c *TenantEventConsumer) WithTenantForgetter(f port.TenantForgetter) *Tenan
 // Never run on TenantConverted: packs survive conversion (HLD v0.69 P-5).
 func (c *TenantEventConsumer) WithAddonForfeiter(f port.AddonForfeiter) *TenantEventConsumer {
 	c.addons = f
+	return c
+}
+
+// WithOverridePurger wires the override deletion run on TenantMembershipsPurged
+// (LLD §15.2 step 1).
+func (c *TenantEventConsumer) WithOverridePurger(p port.OverridePurger) *TenantEventConsumer {
+	c.overrides = p
 	return c
 }
 
@@ -115,12 +123,14 @@ func (c *TenantEventConsumer) handleOffboard(ctx context.Context, env events.Env
 		if err := forfeitAddonsAtPurge(ctx, c.addons, c.log, TenantConsumerName, payload.TenantID); err != nil {
 			return err
 		}
-	}
-	if c.trialSvc != nil {
-		if err := c.trialSvc.PurgeTrialForTenant(ctx, payload.TenantID); err != nil {
-			c.log.Warn("tenant consumer: purge trial failed",
-				map[string]interface{}{"tenant_id": payload.TenantID, "error": err.Error()})
+		if err := purgeOverrides(ctx, c.overrides, c.log, TenantConsumerName, payload.TenantID); err != nil {
+			return err
 		}
+	}
+	// A failed trial purge fails the inbox transaction, so the event is
+	// redelivered rather than leaving the trial rows behind (§15.2 steps 2-3).
+	if err := purgeTrial(ctx, c.trialSvc, payload.TenantID); err != nil {
+		return err
 	}
 	if env.Type == "TenantConverted" && c.resetter != nil {
 		// ENT-D13e: the reset time is the event's time, the same conversion

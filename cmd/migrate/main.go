@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	pgadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/postgres"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
@@ -38,11 +39,40 @@ func main() {
 	}
 
 	ctx := context.Background()
-	log.Info("starting schema migration", "dsn_set", true)
+	// MIGRATE_TIMEOUT (Helm migrations.job.timeout, 10m) bounds the run below
+	// the Job's activeDeadlineSeconds, so a stuck migration is cancelled and
+	// its connection closed before Kubernetes kills the pod. Unset: no bound.
+	timeout, err := migrateTimeout(os.Getenv("MIGRATE_TIMEOUT"))
+	if err != nil {
+		log.Error("invalid MIGRATE_TIMEOUT", "error", err.Error())
+		os.Exit(1)
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	log.Info("starting schema migration", "dsn_set", true, "timeout", timeout.String())
 
 	if err := pgadapter.MigrateSchema(ctx, migrationDSN, rawLog); err != nil {
 		log.Error("migration failed", "error", err.Error())
-		os.Exit(1)
+		os.Exit(1) //nolint:gocritic // exitAfterDefer: exiting is the failure path
 	}
 	log.Info("migration completed successfully")
+}
+
+// migrateTimeout parses MIGRATE_TIMEOUT: a Go duration, or empty for none.
+func migrateTimeout(v string) (time.Duration, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, err
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("negative duration %q", v)
+	}
+	return d, nil
 }

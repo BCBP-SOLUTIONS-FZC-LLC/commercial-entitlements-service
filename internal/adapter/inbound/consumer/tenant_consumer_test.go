@@ -94,15 +94,32 @@ func TestTenantConsumer_Offboard_MalformedPayload_Acks(t *testing.T) {
 	assert.Empty(t, eff.recomputedWith)
 }
 
-func TestTenantConsumer_Offboard_PurgeError_NonFatal(t *testing.T) {
+// A failed trial purge fails the inbox transaction, so the event is
+// redelivered instead of leaving trial rows behind (LLD §15.2 steps 2-3).
+func TestTenantConsumer_Offboard_PurgeError_Redelivers(t *testing.T) {
 	eff := &fakeEffectiveSvc{}
 	trial := &fakeTrialSvc{purgeErr: errTenantStorage}
 	c := NewTenantEventConsumer(nil, eff, trial, nopConsumerLogger{})
 	tenantID := uuid.New()
 	raw, _ := json.Marshal(map[string]any{"tenant_id": tenantID.String()})
 	env := events.Envelope[json.RawMessage]{ID: "t8", Type: "TenantOffboarded", Payload: raw}
-	require.NoError(t, c.Handle(context.Background(), env))
-	assert.Len(t, eff.recomputedWith, 1, "recompute must still happen even if purge fails")
+	require.ErrorIs(t, c.Handle(context.Background(), env), errTenantStorage)
+	assert.Empty(t, eff.recomputedWith)
+}
+
+// TenantMembershipsPurged deletes the tenant's subscription overrides (LLD
+// §15.2 step 1); TenantOffboarded does not.
+func TestTenantConsumer_Purged_PurgesOverrides_OffboardedDoesNot(t *testing.T) {
+	for typ, want := range map[string]int{"TenantMembershipsPurged": 1, "TenantOffboarded": 0} {
+		t.Run(typ, func(t *testing.T) {
+			ov := &fakeOverridePurger{}
+			c := NewTenantEventConsumer(nil, &fakeEffectiveSvc{}, &fakeTrialSvc{}, nopConsumerLogger{}).WithOverridePurger(ov)
+			raw, _ := json.Marshal(map[string]any{"tenant_id": uuid.NewString()})
+			env := events.Envelope[json.RawMessage]{ID: "t9-" + typ, Type: typ, Payload: raw}
+			require.NoError(t, c.Handle(context.Background(), env))
+			assert.Len(t, ov.calls, want)
+		})
+	}
 }
 
 func TestTenantConsumer_NilTrialSvc_NoError(t *testing.T) {

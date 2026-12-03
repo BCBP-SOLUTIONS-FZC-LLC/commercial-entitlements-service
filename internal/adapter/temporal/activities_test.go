@@ -248,10 +248,10 @@ func TestRecomputeEntitlementsActivity_CallsRecompute(t *testing.T) {
 	acts := NewActivities(effectSvc, &stubOverrideSvc{}, &stubAddonSvc{}, &stubSnapshotRepo{})
 	env := newActivityEnv(t, acts)
 
-	_, err := env.ExecuteActivity(acts.RecomputeEntitlementsActivity, tenantID.String(), CatalogFanoutWorkflowType)
+	_, err := env.ExecuteActivity(acts.RecomputeEntitlementsActivity, tenantID.String(), string(domain.CauseCatalogRefresh))
 	require.NoError(t, err)
 	assert.Equal(t, tenantID, calledWith)
-	assert.Equal(t, domain.EffectiveSetCause(CatalogFanoutWorkflowType), calledCause)
+	assert.Equal(t, domain.CauseCatalogRefresh, calledCause)
 }
 
 func TestRecomputeEntitlementsActivity_InvalidUUID_ReturnsError(t *testing.T) {
@@ -272,9 +272,28 @@ func TestRecomputeEntitlementsActivity_PropagatesServiceError(t *testing.T) {
 	acts := NewActivities(effectSvc, &stubOverrideSvc{}, &stubAddonSvc{}, &stubSnapshotRepo{})
 	env := newActivityEnv(t, acts)
 
-	_, err := env.ExecuteActivity(acts.RecomputeEntitlementsActivity, uuid.New().String(), "cause")
+	_, err := env.ExecuteActivity(acts.RecomputeEntitlementsActivity, uuid.New().String(), string(domain.CausePlanChange))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), sentinel.Error())
+}
+
+// An unknown cause would fail the effective_set_cause enum cast on the
+// snapshot write; the activity refuses it before recomputing.
+func TestRecomputeEntitlementsActivity_UnknownCause_NotRecomputed(t *testing.T) {
+	called := false
+	effectSvc := &stubEffectiveSvc{
+		recomputeFn: func(_ context.Context, _ uuid.UUID, _ domain.EffectiveSetCause) (*domain.EffectiveSet, error) {
+			called = true
+			return &domain.EffectiveSet{}, nil
+		},
+	}
+	acts := NewActivities(effectSvc, &stubOverrideSvc{}, &stubAddonSvc{}, &stubSnapshotRepo{})
+	env := newActivityEnv(t, acts)
+
+	_, err := env.ExecuteActivity(acts.RecomputeEntitlementsActivity, uuid.New().String(), CatalogFanoutWorkflowType)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown effective set cause")
+	assert.False(t, called)
 }
 
 // ── ExpireOverridesActivity ───────────────────────────────────────────────────

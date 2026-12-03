@@ -181,6 +181,9 @@ func (f *fakeTrialSvc) GetTrialAssignment(_ context.Context, _ uuid.UUID) (*doma
 func (f *fakeTrialSvc) PurgeTrialForTenant(_ context.Context, _ uuid.UUID) error {
 	return f.purgeErr
 }
+func (f *fakeTrialSvc) DeleteTrialDataForTenant(_ context.Context, _ uuid.UUID) error {
+	return f.purgeErr
+}
 func (f *fakeTrialSvc) ListTrialOverrides(_ context.Context, _ uuid.UUID) ([]domain.TrialEntitlementOverride, error) {
 	return f.listOvRes, f.listOvErr
 }

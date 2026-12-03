@@ -59,6 +59,9 @@ var consumedSchemaFiles = map[string]map[string]string{
 		"TenantStateChanged":      "inbound_tenant_state_changed.json",
 		"TenantMembershipsPurged": "inbound_tenant_lifecycle.json",
 	},
+	"catalog-entitlements-q": {
+		"PlanCatalogChanged": "inbound_plan_catalog_changed.json",
+	},
 }
 
 // NewValidatingCodec compiles all embedded schemas/*.json and returns a

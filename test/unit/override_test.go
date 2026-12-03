@@ -326,3 +326,36 @@ func TestExpireOverrides_DeleteError_ContinuesOtherEntries(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, count) // failed, not counted
 }
+
+// ── PurgeOverridesForTenant (LLD §15.2 step 1) ─────────────────────────────
+
+func TestPurgeOverridesForTenant_DeletesAllWithHistory(t *testing.T) {
+	svc, overrides, _ := newOverrideService()
+	ctx := context.Background()
+	tenantID, other := uuid.New(), uuid.New()
+	val := int64(7)
+	for _, k := range []domain.LimitKey{domain.LimitKeyTenderLimit, domain.LimitKeyWorkflowTemplateLimit} {
+		_, err := svc.SetOverride(ctx, port.SetOverrideRequest{TenantID: tenantID, LimitKey: k, Value: &val, Reason: "r", SetBy: uuid.New()})
+		require.NoError(t, err)
+	}
+	_, err := svc.SetOverride(ctx, port.SetOverrideRequest{TenantID: other, LimitKey: domain.LimitKeyTenderLimit, Value: &val, Reason: "r", SetBy: uuid.New()})
+	require.NoError(t, err)
+
+	n, err := svc.PurgeOverridesForTenant(ctx, tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+
+	left, _ := overrides.ListByTenant(ctx, tenantID)
+	assert.Empty(t, left)
+	kept, _ := overrides.ListByTenant(ctx, other)
+	assert.Len(t, kept, 1, "another tenant's overrides are untouched")
+
+	hist, _ := overrides.ListHistory(ctx, tenantID, domain.LimitKeyTenderLimit)
+	require.Len(t, hist, 2, "history is retained and gains a removed row (B-2)")
+	assert.Equal(t, domain.ActionRemoved, hist[len(hist)-1].Action)
+	assert.Equal(t, "tenant purged", hist[len(hist)-1].Reason)
+
+	n, err = svc.PurgeOverridesForTenant(ctx, tenantID)
+	require.NoError(t, err)
+	assert.Zero(t, n, "a second purge finds nothing")
+}

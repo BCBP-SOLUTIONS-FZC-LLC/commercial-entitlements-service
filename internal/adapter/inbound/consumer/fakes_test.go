@@ -172,6 +172,11 @@ func (f *fakeTrialSvc) PurgeTrialForTenant(_ context.Context, tenantID uuid.UUID
 	return f.purgeErr
 }
 
+func (f *fakeTrialSvc) DeleteTrialDataForTenant(_ context.Context, tenantID uuid.UUID) error {
+	f.purgeCalls = append(f.purgeCalls, tenantID)
+	return f.purgeErr
+}
+
 func (f *fakeTrialSvc) AssignTrialProfile(_ context.Context, _ port.AssignTrialProfileRequest) (*domain.TenantTrialAssignment, error) {
 	return nil, nil
 }
@@ -196,3 +201,17 @@ func (nopConsumerLogger) Info(_ string, _ map[string]any)  {}
 func (nopConsumerLogger) Warn(_ string, _ map[string]any)  {}
 func (nopConsumerLogger) Error(_ string, _ map[string]any) {}
 func (nopConsumerLogger) Debug(_ string, _ map[string]any) {}
+
+// fakeOverridePurger records PurgeOverridesForTenant calls.
+type fakeOverridePurger struct {
+	calls []uuid.UUID
+	err   error
+}
+
+func (f *fakeOverridePurger) PurgeOverridesForTenant(_ context.Context, tenantID uuid.UUID) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	f.calls = append(f.calls, tenantID)
+	return 1, nil
+}

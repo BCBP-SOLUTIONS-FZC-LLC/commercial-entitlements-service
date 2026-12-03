@@ -52,13 +52,40 @@ func TestMembershipConsumer_TenantStateChanged_TrialReactivated_Recomputes(t *te
 	assert.Len(t, eff.recomputedWith, 1)
 }
 
-// MC-06: TenantMembershipsPurged → recompute triggered; trial NOT purged by membership consumer.
-func TestMembershipConsumer_TenantMembershipsPurged_RecomputeOnly_NoTrialPurge(t *testing.T) {
+// MC-06: TenantMembershipsPurged → overrides and trial rows purged (LLD §15.2
+// steps 1-3), then recompute. The same event on tenant-entitlements-q does the
+// same deletes; both are idempotent, so whichever queue delivers first wins.
+func TestMembershipConsumer_TenantMembershipsPurged_PurgesOverridesAndTrial(t *testing.T) {
 	eff := &fakeEffectiveSvc{}
 	trial := &fakeTrialSvc{}
-	c := NewMembershipConsumer(nil, eff, trial, nopConsumerLogger{})
-	env := membershipEnv("mc06", "TenantMembershipsPurged", uuid.New())
+	ov := &fakeOverridePurger{}
+	c := NewMembershipConsumer(nil, eff, trial, nopConsumerLogger{}).WithOverridePurger(ov)
+	tenantID := uuid.New()
+	env := membershipEnv("mc06", "TenantMembershipsPurged", tenantID)
 	require.NoError(t, c.Handle(context.Background(), env))
 	assert.Len(t, eff.recomputedWith, 1)
-	assert.Empty(t, trial.purgeCalls, "membership consumer must not purge trial data")
+	assert.Equal(t, []uuid.UUID{tenantID}, ov.calls)
+	assert.Len(t, trial.purgeCalls, 1)
+}
+
+// A failed override or trial purge fails the inbox transaction (redelivery);
+// nothing is recomputed.
+func TestMembershipConsumer_TenantMembershipsPurged_PurgeError_Redelivers(t *testing.T) {
+	for name, c := range map[string]func(*fakeEffectiveSvc) *MembershipConsumer{
+		"overrides": func(eff *fakeEffectiveSvc) *MembershipConsumer {
+			return NewMembershipConsumer(nil, eff, &fakeTrialSvc{}, nopConsumerLogger{}).
+				WithOverridePurger(&fakeOverridePurger{err: errTenantStorage})
+		},
+		"trial": func(eff *fakeEffectiveSvc) *MembershipConsumer {
+			return NewMembershipConsumer(nil, eff, &fakeTrialSvc{purgeErr: errTenantStorage}, nopConsumerLogger{}).
+				WithOverridePurger(&fakeOverridePurger{})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eff := &fakeEffectiveSvc{}
+			env := membershipEnv("mc06e", "TenantMembershipsPurged", uuid.New())
+			require.Error(t, c(eff).Handle(context.Background(), env))
+			assert.Empty(t, eff.recomputedWith)
+		})
+	}
 }

@@ -223,7 +223,25 @@ func (s *TrialService) ListTrialOverrides(ctx context.Context, tenantID uuid.UUI
 // PurgeTrialForTenant removes all trial data (called on TenantConverted / TenantOffboarded).
 func (s *TrialService) PurgeTrialForTenant(ctx context.Context, tenantID uuid.UUID) error {
 	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
-	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
+	if err := s.DeleteTrialDataForTenant(ctx, tenantID); err != nil {
+		return err
+	}
+
+	if _, err := s.effectSvc.Recompute(ctx, tenantID, domain.CauseTenantLifecycle); err != nil {
+		s.logger().Warn("purge trial: recompute failed",
+			map[string]interface{}{"tenant_id": tenantID, "error": err.Error()})
+	}
+	return nil
+}
+
+// DeleteTrialDataForTenant deletes the tenant's trial overrides and trial
+// assignment in one transaction (the caller's, when it joins one) and does not
+// recompute. The lifecycle consumers use it inside their inbox transaction and
+// recompute once themselves, so no nested recompute calls I-17 or can emit
+// TenantEntitlementsChanged mid-purge (LLD §15.2 step 8).
+func (s *TrialService) DeleteTrialDataForTenant(ctx context.Context, tenantID uuid.UUID) error {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
+	return s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.trials.DeleteAllOverrides(txCtx, tenantID); err != nil {
 			return fmt.Errorf("delete trial overrides: %w", err)
 		}
@@ -232,15 +250,6 @@ func (s *TrialService) PurgeTrialForTenant(ctx context.Context, tenantID uuid.UU
 		}
 		return nil
 	})
-	if txErr != nil {
-		return txErr
-	}
-
-	if _, err := s.effectSvc.Recompute(ctx, tenantID, domain.CauseTenantLifecycle); err != nil {
-		s.logger().Warn("purge trial: recompute failed",
-			map[string]interface{}{"tenant_id": tenantID, "error": err.Error()})
-	}
-	return nil
 }
 
 // trialAssignmentAuditKey returns a v5 UUID idempotency key for one ENT-O3

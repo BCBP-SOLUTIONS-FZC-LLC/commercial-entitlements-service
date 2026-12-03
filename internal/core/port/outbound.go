@@ -30,6 +30,10 @@ type SnapshotRepository interface {
 type OverrideRepository interface {
 	Upsert(ctx context.Context, o *domain.Override) error
 	Delete(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) error
+	// DeleteAllForTenant deletes every override of the tenant and returns the
+	// rows this call deleted (DELETE … RETURNING). A concurrent caller that
+	// lost the race gets none, so it writes no duplicate history (§15.2).
+	DeleteAllForTenant(ctx context.Context, tenantID uuid.UUID) ([]domain.Override, error)
 	Get(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) (*domain.Override, error)
 	ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]domain.Override, error)
 	ListExpired(ctx context.Context, before time.Time) ([]domain.Override, error)

@@ -2,7 +2,7 @@ asyncapi: "3.0.0"
 
 info:
   title: Commercial Entitlements Service — Event Contracts
-  version: "1.7.0"
+  version: "1.8.0"
   description: |
     Publishes `tenant_entitlements_changed` whenever a tenant's effective
     entitlement set is recomputed.
@@ -71,6 +71,14 @@ channels:
         queue:
           name: membership-entitlements-q
 
+  catalogEntitlementsQueue:
+    address: "arn:aws:sqs:{region}:{account}:catalog-entitlements-q"
+    description: "SQS queue receiving iam-catalog-admin plan catalog events (iam-catalog-events)."
+    bindings:
+      sqs:
+        queue:
+          name: catalog-entitlements-q
+
 operations:
   publishTenantEntitlementsChanged:
     action: send
@@ -119,6 +127,20 @@ operations:
       commit, a subsequent I-17 call always reflects the new state (E-3).
     messages:
       - $ref: "#/components/messages/InboundTenantStateChanged"
+
+  consumePlanCatalogChanged:
+    action: receive
+    channel:
+      $ref: "#/channels/catalogEntitlementsQueue"
+    summary: "Consume Catalog PlanCatalogChanged to refresh a plan definition."
+    description: |
+      iam-catalog-admin publishes PlanCatalogChanged on iam-catalog-events after every
+      plan entitlement write. The consumer deletes the plan's Valkey key, re-reads the
+      plan from Catalog CAT-I2 (RefreshPlan) and, when Temporal is configured, starts
+      the catalog fan-out; without Temporal the hourly catalog-refresh CronJob applies
+      the change to every tenant. Only `code` is read. Deduplicated via processed_events.
+    messages:
+      - $ref: "#/components/messages/InboundPlanCatalogChanged"
 
   consumeTenantQuotaAddOnChanged:
     action: receive
@@ -184,6 +206,16 @@ components:
               value: tenant_entitlements_changed
       payload:
         $ref: "#/components/schemas/TenantEntitlementsChangedPayload"
+
+    InboundPlanCatalogChanged:
+      name: PlanCatalogChanged
+      title: Plan Catalog Changed (inbound from iam-catalog-admin)
+      summary: "Catalog's notification that a plan's entitlements changed."
+      contentType: application/json
+      x-lifecycle:
+        status: active
+      payload:
+        $ref: "#/components/schemas/InboundPlanCatalogChangedPayload"
 
     InboundTenantStateChanged:
       name: TenantStateChanged
@@ -343,6 +375,27 @@ components:
           type: string
           format: date-time
           description: "Payment-confirmation instant; present on purchase events. Expiry = purchased_at + 12 months (E-1 / BL-OQ-4)."
+      additionalProperties: true
+
+    InboundPlanCatalogChangedPayload:
+      type: object
+      required:
+        - code
+        - change_type
+        - feature_set
+      properties:
+        code:
+          type: string
+          minLength: 1
+          description: "Plan code whose definition changed (e.g. starter, pro, enterprise)."
+        change_type:
+          type: string
+          minLength: 1
+          description: "Kind of change; the producer currently sends `updated`."
+        feature_set:
+          type: object
+          additionalProperties: true
+          description: "The plan's new feature set; not read by this service (it re-reads CAT-I2)."
       additionalProperties: true
 
     InboundTenantStateChangedPayload:

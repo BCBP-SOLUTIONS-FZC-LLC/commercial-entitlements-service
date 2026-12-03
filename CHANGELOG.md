@@ -6,6 +6,15 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — platform library gaps closed: platform-gincommon v2.9.0, platform-pgcommon v2.2.0 (LLD rev 1.57)
+
+- **Consumer spans** (`cmd/server/hooks.go`) use `gincommon.StartSpan` with `WithSpanKind`, `WithSpanLink` and `WithSpanAttribute`, and the outbox's span reference comes from `gincommon.SpanRefFromContext`; no OpenTelemetry import remains (PGC-1).
+- **Pushgateway:** the reconciler pushes with `gincommon.PushMetrics`; `prometheus/push` is gone (PGC-2). A failed report-only job still skips the push.
+- **RLS violations** are classified by `pgcommon.IsRLSViolation` (PGP-1).
+- **Swagger:** `make swag` runs `tools/swaggerproblem`, which merges platform-gincommon's Swagger 2.0 Problem Details contract (`problem.SwaggerDefinitions`): error responses point at the shared `#/responses/<Name>` or `#/definitions/ProblemDetails`, and no definition is named after gincommon's internal package (PGC-3).
+- **Guards:** `check-telemetry` and `check-database` allow no exceptions.
+- **Tests:** the `init()` that pinned validation field names before shuffled tests ran is removed; gincommon v2.9.0 fixed the ordering.
+
 ### Changed — all events, outbox and dedup through platform-events (LLD rev 1.56)
 
 - **Glue codec:** the service's own Glue Schema Registry codec is replaced by platform-events' `events.GlueCodec`. The service keeps only its schema definitions and a small `events.GlueClient` adapter over the AWS Glue client (`eventbus.GlueRegistry`), which the library deliberately leaves to services. Payloads, version resolution by definition and fail-fast at startup are unchanged.
@@ -18,14 +27,14 @@ This service has never been deployed to any environment — there is no released
 - **System pool configuration** is read by `pgcommon.ConfigFromEnvWith` (`SYSTEM_DATABASE_URL`, or `SYSTEM_PG_HOST`/`_PORT`/`_USER`/`_PASSWORD`/`_DBNAME`/`_SSLMODE`; `postgres.SystemPoolConfigFromEnv`), and its pgcommon warnings are logged. An unset system DSN no longer falls back to assembling the app role's `PG_*`; outside dev the reconciler and worker still refuse to start without it. The server's required-env check now uses pgcommon's parsed DSN (`PG_HOST` alone was accepted but builds no DSN).
 - **`MIGRATION_DATABASE_URL` is required outside local dev** (`pgcommon.MigrationDSNFromEnvStrict`) for `cmd/migrate` and the server's `RUN_MIGRATIONS` path; it silently fell back to the app DSN, which may be PgBouncer. Helm already sets it.
 - **Connect and network failures** are classified as database unavailability (`pgcommon.IsUnavailable`, pgcommon v2.1.0); they reached callers unclassified.
-- **Guard:** `check-database-access.sh` (CI, and `make check-database` in `make ci`) also rejects any other driver, pool, SQL toolkit or migrator, direct `DATABASE_URL`/`PG_*`/`SYSTEM_*` reads, and hand-rolled SQLSTATE comparisons. The one allowed exception is the RLS-violation check (library gap PGP-1).
+- **Guard:** `check-database-access.sh` (CI, and `make check-database` in `make ci`) also rejects any other driver, pool, SQL toolkit or migrator, direct `DATABASE_URL`/`PG_*`/`SYSTEM_*` reads, and hand-rolled SQLSTATE comparisons. (Its one exception, the RLS-violation check, was removed in rev 1.57.)
 
 ### Changed — all logs, metrics and traces through platform-gincommon (LLD rev 1.54)
 
 - **Third-party logs now reach the service logger.** The Temporal SDK (server, worker, `expiry`, `catalog-refresh`) used its own stdout logger, go-redis wrote to stderr, and Gin printed its debug output to stdout. All three now log through the platform-gincommon logger (`temporal.NewLogger`, the Valkey adapter, `routeGinDebugOutput`).
 - **No more direct stderr output** once a binary's logger exists: startup and connection failures in `worker`, `expiry`, `catalog-refresh` and the reconciler are logger errors, and the server checks its required env vars after building the logger. Only the `init logger` fallback, printed when the logger itself cannot be built, remains.
-- **Metrics:** the service's collectors use platform-gincommon's type aliases; production code no longer imports the Prometheus client except `prometheus/push` for the Pushgateway (library gap PGC-2).
-- **Guard:** `make check-telemetry` (also in `make ci` and the `validate-quality` workflow) rejects any other logger, stdout/stderr write, Prometheus or OpenTelemetry import in production code. Allowed exceptions: the `init logger` fallback, `cmd/server/hooks.go` (consumer span kind, links and span id: library gap PGC-1) and the Pushgateway push (PGC-2).
+- **Metrics:** the service's collectors use platform-gincommon's type aliases; production code no longer imports the Prometheus client (the Pushgateway exception was removed in rev 1.57).
+- **Guard:** `make check-telemetry` (also in `make ci` and the `validate-quality` workflow) rejects any other logger, stdout/stderr write, Prometheus or OpenTelemetry import in production code. Allowed exception: the `init logger` fallback (the PGC-1 and PGC-2 exceptions were removed in rev 1.57).
 
 ### Changed — RFC 9457 Problem Details through platform-gincommon (LLD rev 1.53) — **breaking for clients matching `errorCode`**
 
@@ -34,7 +43,7 @@ This service has never been deployed to any environment — there is no released
 - **Unexpected errors** are passed to platform-gincommon unclassified: a generic 500 with no detail, counted in `platform_unclassified_errors_total`.
 - **Health checks** answer a 503 `NOT_READY` problem naming the failing check; `/readyz` and `/livez` used to write the raw error text, which could carry hostnames or SQL.
 - **Request binding** uses `gincommon.ShouldBindJSON` everywhere; ENT-O2's optional body now rejects malformed JSON (400) instead of ignoring it.
-- **Swagger** error responses reference platform-gincommon's `problem.Problem`, and every operation lists `application/problem+json`.
+- **Swagger:** every operation lists `application/problem+json`, and its error responses reference the shared Problem Details contract (since rev 1.57, merged by `tools/swaggerproblem`).
 - **Tests:** `problem_contract_test.go` checks the contract through the full router for 400, 401, 403, 404 (resource and unknown route), 405, 409, 500 (error and panic) and 503.
 
 ### Added — dependency and shortfall metrics and alerts (LLD rev 1.52)

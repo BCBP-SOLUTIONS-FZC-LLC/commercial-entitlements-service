@@ -58,11 +58,9 @@ if [ -n "$hits" ]; then
 fi
 
 # 6. Hand-rolled SQLSTATE comparisons — classify errors with pgcommon.Is*
-#    (IsUniqueViolation, IsUnavailable, IsDeadlock, ...). One allowed
-#    exception, a platform-pgcommon gap (LLD §16.1 PGP-1): no helper for an
-#    RLS policy violation (42501 + "row-level security"), in db.go
-#    isRLSViolation.
-hits=$(grep -rEn 'SQLState\([^)]*\)[[:space:]]*(==|!=)|Code[[:space:]]*(==|!=)[[:space:]]*"[0-9A-Z]{5}"' --include='*.go' cmd/ internal/ 2>/dev/null | grep -v '_test.go' | grep -vE '^internal/adapter/outbound/postgres/db\.go:[0-9]+:[[:space:]]*return pgcommon\.SQLState\(err\) == "42501"' || true)
+#    (IsUniqueViolation, IsUnavailable, IsDeadlock, IsRLSViolation, ...).
+#    No exceptions: platform-pgcommon v2.2.0 added IsRLSViolation (PGP-1).
+hits=$(grep -rEn 'SQLState\([^)]*\)[[:space:]]*(==|!=)|Code[[:space:]]*(==|!=)[[:space:]]*"[0-9A-Z]{5}"' --include='*.go' cmd/ internal/ 2>/dev/null | grep -v '_test.go' || true)
 if [ -n "$hits" ]; then
   echo "::error::Hand-rolled SQLSTATE comparison. Use the pgcommon.Is* classifiers."
   echo "$hits"

@@ -35,7 +35,7 @@ make check-telemetry # logs, metrics, traces only through platform-gincommon
 make check-database  # DB connections, config, operations only through platform-pgcommon
 make check-events    # events, outbox, dedup only through platform-events
 make alerts-test    # promtool check + unit tests for deploy/observability/app-alerts.yml (app-alerts.test.yml)
-make swag           # regenerate docs/swagger/ from annotations
+make swag           # regenerate docs/swagger/ from annotations + merge shared ProblemDetails (tools/swaggerproblem)
 make ci             # tidy + fmt-check + vet + lint + arch-lint + check-metrics + test-ci + build
 ```
 

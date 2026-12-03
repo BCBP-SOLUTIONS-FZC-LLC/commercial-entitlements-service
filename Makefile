@@ -587,6 +587,7 @@ swag:
 	  --parseDependency \
 	  --parseInternal
 	@python3 scripts/patch-swagger-extensions.py
+	@$(GO) run ./tools/swaggerproblem
 	@echo "Swagger docs written to docs/swagger/"
 
 .PHONY: swag-check

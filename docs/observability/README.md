@@ -8,8 +8,8 @@ How this service implements the standard defined and enforced by [platform-ginco
 | Identity (`domain`, `service`, `environment`) | `cmd/server/main.go` → `gincommon.Config{Domain: "commercial", ServiceName: envOr("APP_NAME", "commercial-entitlements")}` |
 | Collector construction and registration | `internal/adapter/outbound/metrics/registry.go` (`Register`) |
 | Compliance checks in CI | `.github/scripts/metricslint.sh`, `check-metric-naming.sh`, `metrics-registry-lint.sh` |
-| Alerts, recording rules, SLOs | `deploy/monitoring/app-alerts.yml`, `slo-rules.yml`, `platform-audit-rules.yml` |
-| Dashboards, HPA | `deploy/monitoring/dashboards/`, `deploy/monitoring/prometheus-adapter-rule.yaml` |
+| Alerts, recording rules, SLOs | `deploy/observability/app-alerts.yml`, `slo-rules.yml`, `platform-audit-rules.yml` |
+| Dashboards, HPA | `deploy/observability/dashboards/`, `deploy/observability/prometheus-adapter-rule.yaml` |
 | Renamed and removed metric names | [`migration.md`](migration.md) |
 | Alert runbooks | [`runbooks.md`](runbooks.md) |
 
@@ -20,7 +20,7 @@ How this service implements the standard defined and enforced by [platform-ginco
 | platform-gincommon | v2 | `platform_http_*`, `platform_build_info`, `platform_library_info` | `gincommon.ObservabilityMiddlewares(cfg)` in `http/router.go`; `/metrics` on `METRICS_PORT` via `gincommon.MetricsHandler()` |
 | platform-events/v2 | v2 | `platform_messages_*`, `platform_retry_total`, `platform_dlq_messages_total`, `platform_duplicate_messages_total`, `platform_outbox_*`, `platform_dependency_request_seconds` | `events.InitMetrics(events.MetricsIdentityFromLabels(gincommon.MetricsConstLabels()), gincommon.MetricsRegisterer())` |
 | platform-pgcommon/v2 | v2 | `platform_db_*` — `pool="default"` (app pool) and `pool="system"` (BYPASSRLS pool) | `pgmetrics.InitWithIdentity(pgmetrics.IdentityFromLabels(...), gincommon.MetricsRegisterer())` |
-| platform-audit | v0.1 | `platform_audit_*` (audit-outbox backlog, delivery outcomes and lag, runner liveness) | `audit.InitMetrics(...)` in `cmd/server/main.go`; alerts and rules in `deploy/monitoring/platform-audit-rules.yml` |
+| platform-audit | v0.1 | `platform_audit_*` (audit-outbox backlog, delivery outcomes and lag, runner liveness) | `audit.InitMetrics(...)` in `cmd/server/main.go`; alerts and rules in `deploy/observability/platform-audit-rules.yml` |
 
 All four register on `gincommon.MetricsRegisterer()` — one scrape serves every collector. Registration order in `cmd/server/main.go`: `ObservabilityMiddlewares` → `metrics.Register` → `events.InitMetrics` → `pgmetrics.InitWithIdentity` → `audit.InitMetrics` → pools.
 
@@ -78,7 +78,7 @@ All in `Validate / Quality` (`.github/workflows/validate-quality.yml`):
 
 ## SLOs
 
-Recording rules and burn-rate alerts in `deploy/monitoring/slo-rules.yml`:
+Recording rules and burn-rate alerts in `deploy/observability/slo-rules.yml`:
 
 | SLO | SLI | Target | Alerts |
 |---|---|---|---|
@@ -86,4 +86,4 @@ Recording rules and burn-rate alerts in `deploy/monitoring/slo-rules.yml`:
 
 ## HPA
 
-`deploy/monitoring/prometheus-adapter-rule.yaml` exposes `platform_http_requests_per_second` (from `platform_http_requests_total`) as the optional RPS-per-replica HPA input; CPU and memory remain the primary signals.
+`deploy/observability/prometheus-adapter-rule.yaml` exposes `platform_http_requests_per_second` (from `platform_http_requests_total`) as the optional RPS-per-replica HPA input; CPU and memory remain the primary signals.

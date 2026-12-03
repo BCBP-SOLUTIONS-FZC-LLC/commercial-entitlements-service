@@ -6,6 +6,19 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — AL-5 audit delivery (Audit Log compatibility check)
+
+- **No audit entry could reach Audit Log.** Three faults, all fixed:
+  - Helm `AUDIT_LOG_BASE_URL` was empty, so delivery was off everywhere. It is now `http://iam-audit-log.iam.svc.cluster.local:8080`.
+  - The client had no `SourceService`, so `cmd/server` would have panicked once the URL was set. It now sends `commercial-entitlements`, with caller domain `commercial` (D-25).
+  - The app role lacked `UPDATE, DELETE` on `pending_audit_entries`, so the runner refused to start. Migration **000012** grants them.
+- **Outbox dead-lettering was denied.** The app role lacked `DELETE` on `outbox_events` and any grant on `outbox_dead_letters`, so a record that ran out of attempts was retried forever instead of dead-lettered, unseen by the DLQ alerts. Migration 000012 grants them.
+- **Migration 000012 also grants `DELETE` on `entitlement_snapshots`.** `ForgetTenant` (membership consumer, tenant gone in Core) was denied in a deployed environment. The integration tests' blanket grants (every table and every sequence) hid these gaps; they are removed, so tests run with only the migrations' grants.
+- **`tenant_entitlements_changed` carries envelope actor `commercial-system`** (D-30), so Audit Log attributes it to the commercial service account.
+- **The `expiry_deferred` `reason` is capped at 1024 bytes**, keeping the metadata under Audit Log's 8192.
+- **`deploy/monitoring/` is now `deploy/observability/`;** the prometheus-adapter rule's namespace is `observability`.
+- **Docs:** an unknown entry type is retried until Audit Log registers it, not parked; the startup admission probe claim is removed.
+
 ### Changed — Usage & Metering compatibility check
 
 - **Prometheus namespace is `observability`** (with the Pushgateway and OTel collector), as the chart already admits; LLD §2 and §10 said `monitoring`. HLD §3.3 and the Billing and Usage & Metering charts say `monitoring` and should align.
@@ -74,7 +87,7 @@ This service has never been deployed to any environment — there is no released
   - **Actor:** `platform_operator` and `system` are not AL-5 actor types (and `system`'s id `commercial-entitlements` is not a UUID). Operator actions now carry `{user, <operator sub>}`; automated ones (pack expiry, purge forfeiture) carry the Commercial system actor `{service_account, 00000000-0000-0000-0000-0000000000c1}`, as Billing does.
   - **`action` and `source_event_type`** were never set. Now per Audit Log LLD §7.1: `granted`/`TokenAddonGranted`, `revoked`/`TokenAddonRevoked` (operator revoke and purge forfeiture), `expired`/`TokenAddonExpired`, and `set`/`TrialAssignmentSet` for the trial assignment.
   - **Test:** new `auditrecorder.ValidateEntry` applies platform-audit's own `audit.Validate`; `TestAuditEntries_PassPlatformAuditValidation` runs every real flow's entry through it, and the old shapes are shown to fail.
-- **Trial-assignment entry renamed** `config.trial_profile.set` → `config.trial_assignment.set`, the name Audit Log accepted (D-32). It ships in `iam-audit-log` v0.6.0 with `billing.token_addon.expiry_deferred`; until that release is deployed, AL-5 answers 422 and `platform-audit` parks the rows for requeue. LLD rev 1.37.
+- **Trial-assignment entry renamed** `config.trial_profile.set` → `config.trial_assignment.set`, the name Audit Log accepted (D-32). It ships in `iam-audit-log` v0.6.0 with `billing.token_addon.expiry_deferred`; until that release is deployed, AL-5 answers 422 and `platform-audit` keeps the rows pending and retries them until it is (no requeue needed). LLD rev 1.37.
 
 ### Fixed — reconciler metrics never reached Prometheus; GO-2026-5932 suppression removed
 

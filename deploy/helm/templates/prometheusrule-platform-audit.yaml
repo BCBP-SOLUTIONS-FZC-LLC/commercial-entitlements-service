@@ -5,7 +5,7 @@ alongside this service's own PrometheusRule. The rule bodies are vendored
 verbatim in files/platform-audit.rules.yml; only the template parameters are
 filled here: <service> = env.APP_NAME, <environment> = env.APP_ENV,
 <mode> = outbox_deliver (this service runs the outbox Runner only).
-deploy/monitoring/platform-audit-rules.yml is the raw twin.
+deploy/observability/platform-audit-rules.yml is the raw twin.
 */ -}}
 {{- if .Values.serviceMonitor.enabled }}
 {{- $rules := .Files.Get "files/platform-audit.rules.yml" | fromYaml }}

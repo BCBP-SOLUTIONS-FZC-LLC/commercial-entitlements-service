@@ -358,7 +358,7 @@ go test ./test/... -tags=integration -run TestRLS_CrossTenantLeak -v
 - **Metrics:** `commercial_entitlements_*` (Tier 3, `gincommon.NewCounterVec` etc.) + `platform_*` (Tier 1, via `events.InitMetrics`, `pgmetrics.InitWithIdentity`, `audit.InitMetrics`). Domain: `commercial`. Scrape: `METRICS_PORT` (default 9090).
 - **Tracing:** OTel via `gincommon.InitTracingWithConfig`. W3C `traceparent` propagated to IAM client and SQS consumer spans.
 - **Logging:** Structured JSON via `port.Logger` → `platform-gincommon/pkg/logger`.
-- **Alerts:** `deploy/monitoring/app-alerts.yml`, `deploy/helm/templates/prometheusrule.yaml`.
+- **Alerts:** `deploy/observability/app-alerts.yml`, `deploy/helm/templates/prometheusrule.yaml`.
 
 **SLOs:**
 

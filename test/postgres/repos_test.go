@@ -1401,12 +1401,14 @@ func TestP5Sf009_GetByDrawdownIDNotFound(t *testing.T) {
 func TestP5Idemp009_MultiPruneInbox_Prune(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	appPool, seedPool, _, _ := setupTestDB(t)
+	_, seedPool, sysPool, _ := setupTestDB(t)
+	// In production the reconciler's processed-events-prune runs on the
+	// system pool (the migrator, which owns the table), not the app role.
 
 	pub := idempotencyNoopPublisher{}
-	r1, err := pgadapter.NewIdempotencyRepository(appPool, pub, "consumer-d")
+	r1, err := pgadapter.NewIdempotencyRepository(sysPool, pub, "consumer-d")
 	require.NoError(t, err)
-	r2, err := pgadapter.NewIdempotencyRepository(appPool, pub, "consumer-e")
+	r2, err := pgadapter.NewIdempotencyRepository(sysPool, pub, "consumer-e")
 	require.NoError(t, err)
 
 	_, err = r1.ProcessOnce(ctx, "77b2698e-6f97-5d38-a86c-085fcc069aa8", "TestEvent", func(_ context.Context) error { return nil })

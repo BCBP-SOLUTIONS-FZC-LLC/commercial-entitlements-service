@@ -134,8 +134,12 @@ func TestRecompute_HappyPath_ActiveState(t *testing.T) {
 	assert.Equal(t, domain.EntitlementStateActive, es.State)
 	assert.Equal(t, int64(1), es.Version)
 
-	// event emitted
+	// event emitted, attributed to the commercial system (D-30), so Audit Log
+	// records {service_account, …00c1}, not an unattributed IAM event
 	assert.Contains(t, tx.pub.eventTypes(), domain.EventTypeTenantEntitlementsChanged)
+	for _, ev := range tx.pub.events {
+		assert.Equal(t, domain.CommercialSystemActor, ev.Actor)
+	}
 
 	// snapshot persisted
 	snap, err := snaps.GetLatest(context.Background(), tenantID)

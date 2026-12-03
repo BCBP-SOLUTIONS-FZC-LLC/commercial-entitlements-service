@@ -158,8 +158,10 @@ env:
   # Docs surface — when true, Swagger UI is served at /docs.
   DOCS_ENABLED: "false"
 
-  # Audit log delivery — platform-audit reads AUDIT_LOG_BASE_URL.
-  AUDIT_LOG_BASE_URL: ""
+  # AL-5 audit delivery (platform-audit outbox runner in cmd/server). Empty
+  # disables delivery and entries pile up in pending_audit_entries. Audit
+  # Log's Service in namespace iam (all environments).
+  AUDIT_LOG_BASE_URL: "http://iam-audit-log.iam.svc.cluster.local:8080"
   AUDIT_LOG_TIMEOUT_MS: "5000"
 
 # Env vars whose values come from a Kubernetes Secret.

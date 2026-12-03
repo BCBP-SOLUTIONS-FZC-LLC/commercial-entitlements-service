@@ -33,7 +33,7 @@ spec:
     {{- end }}
     {{- if .Values.autoscaling.targetRPSPerReplica }}
     # RPS-based scaling. PREREQUISITE: prometheus-adapter must be installed and
-    # configured with deploy/monitoring/prometheus-adapter-rule.yaml.
+    # configured with deploy/observability/prometheus-adapter-rule.yaml.
     - type: Pods
       pods:
         metric:

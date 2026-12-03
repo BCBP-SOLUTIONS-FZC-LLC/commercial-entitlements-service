@@ -337,6 +337,9 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 					ComputedAt:      computedAt,
 				},
 			)
+			// A recompute is the system's own act, whatever triggered it
+			// (D-30); the triggering operator is audited on their AL-5 entry.
+			ev.Actor = domain.CommercialSystemActor
 			if err := pub.Enqueue(txCtx, ev); err != nil {
 				return fmt.Errorf("enqueue event: %w", err)
 			}

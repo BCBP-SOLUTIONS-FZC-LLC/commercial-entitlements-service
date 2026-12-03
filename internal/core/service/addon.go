@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -1368,6 +1369,24 @@ func recordAudit(ctx context.Context, log port.Logger, entry port.AuditEntry) {
 	}
 }
 
+// maxDeferReasonBytes bounds the expiry_deferred reason. It carries Usage &
+// Metering's problem detail verbatim; a long one could push the entry's
+// metadata past Audit Log's 8192-byte limit and the entry would be dropped at
+// enqueue.
+const maxDeferReasonBytes = 1024
+
+// truncateReason cuts s to maxDeferReasonBytes on a rune boundary.
+func truncateReason(s string) string {
+	if len(s) <= maxDeferReasonBytes {
+		return s
+	}
+	cut := maxDeferReasonBytes - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
 // expiryDeferredEntry is the AL-5 entry for a pack's first deferred expiry
 // (billing.token_addon.expiry_deferred, Audit Log LLD §7.1 rev 0.41): once
 // per pack per due date, keyed on addon_id and expires_at.
@@ -1376,7 +1395,7 @@ func expiryDeferredEntry(a *domain.QuotaAddon, now time.Time, cause error) port.
 	meta := map[string]any{
 		"limit_key":        string(a.LimitKey),
 		"remaining_tokens": a.RemainingTokens,
-		"reason":           cause.Error(),
+		"reason":           truncateReason(cause.Error()),
 	}
 	key := "expiry_deferred:" + a.ID.String()
 	if a.ExpiresAt != nil {

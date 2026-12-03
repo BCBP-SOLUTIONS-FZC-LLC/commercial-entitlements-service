@@ -1,6 +1,6 @@
 # Runbooks: commercial-entitlements alerts
 
-Runbooks for every alert in [`deploy/monitoring/app-alerts.yml`](../../deploy/monitoring/app-alerts.yml), [`deploy/monitoring/slo-rules.yml`](../../deploy/monitoring/slo-rules.yml), and the Helm [`PrometheusRule`](../../deploy/helm/templates/prometheusrule.yaml).
+Runbooks for every alert in [`deploy/observability/app-alerts.yml`](../../deploy/observability/app-alerts.yml), [`deploy/observability/slo-rules.yml`](../../deploy/observability/slo-rules.yml), and the Helm [`PrometheusRule`](../../deploy/helm/templates/prometheusrule.yaml).
 
 Common starting points:
 

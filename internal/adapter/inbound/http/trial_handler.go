@@ -27,19 +27,19 @@ func NewTrialHandler(trialSvc port.TrialService) *TrialHandler {
 //	@Summary	Assign or update a trial profile
 //	@Tags		trial
 //	@Accept		json
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id		path		string					true	"Tenant UUID"
 //	@Param		body	body		AssignTrialProfileBody	true	"Trial profile assignment"
 //	@Success	200		{object}	TrialAssignmentResponse
-//	@Failure	400		{object}	map[string]interface{}
+//	@Failure	400		{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-profile [put]
 func (h *TrialHandler) AssignProfile(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	actorID := actorFromClaims(c)
 
 	var body AssignTrialProfileBody
-	if err := c.ShouldBindJSON(&body); err != nil {
-		gincommon.AbortWithProblem(c, gincommon.BindingError(err))
+	if err := gincommon.ShouldBindJSON(c, &body); err != nil {
+		gincommon.AbortWithProblem(c, err)
 		return
 	}
 
@@ -65,12 +65,12 @@ func (h *TrialHandler) AssignProfile(c *gin.Context) {
 //	@Summary	Set a trial-scoped limit override
 //	@Tags		trial
 //	@Accept		json
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id			path		string					true	"Tenant UUID"
 //	@Param		limitKey	path		string					true	"Limit key"
 //	@Param		body		body		SetTrialOverrideBody	true	"Override value (null = unlimited)"
 //	@Success	200			{object}	TrialOverrideResponse
-//	@Failure	400			{object}	map[string]interface{}
+//	@Failure	400			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-overrides/{limitKey} [put]
 func (h *TrialHandler) SetOverride(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -78,8 +78,8 @@ func (h *TrialHandler) SetOverride(c *gin.Context) {
 	key := domain.LimitKey(c.Param("limitKey"))
 
 	var body SetTrialOverrideBody
-	if err := c.ShouldBindJSON(&body); err != nil {
-		gincommon.AbortWithProblem(c, gincommon.BindingError(err))
+	if err := gincommon.ShouldBindJSON(c, &body); err != nil {
+		gincommon.AbortWithProblem(c, err)
 		return
 	}
 
@@ -104,7 +104,7 @@ func (h *TrialHandler) SetOverride(c *gin.Context) {
 //	@Param		id			path	string	true	"Tenant UUID"
 //	@Param		limitKey	path	string	true	"Limit key"
 //	@Success	204
-//	@Failure	404	{object}	map[string]interface{}
+//	@Failure	404	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-overrides/{limitKey} [delete]
 func (h *TrialHandler) RemoveOverride(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -126,10 +126,10 @@ func (h *TrialHandler) RemoveOverride(c *gin.Context) {
 //
 //	@Summary	Get the current trial profile assignment
 //	@Tags		trial
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id	path		string	true	"Tenant UUID"
 //	@Success	200	{object}	TrialAssignmentResponse
-//	@Failure	404	{object}	map[string]interface{}
+//	@Failure	404	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-profile [get]
 func (h *TrialHandler) GetAssignment(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -148,7 +148,7 @@ func (h *TrialHandler) GetAssignment(c *gin.Context) {
 //	@Tags		trial
 //	@Param		id	path	string	true	"Tenant UUID"
 //	@Success	204
-//	@Failure	404	{object}	map[string]interface{}
+//	@Failure	404	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-profile [delete]
 func (h *TrialHandler) PurgeTrial(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -163,7 +163,7 @@ func (h *TrialHandler) PurgeTrial(c *gin.Context) {
 //
 //	@Summary	List trial-scoped limit overrides
 //	@Tags		trial
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id	path		string	true	"Tenant UUID"
 //	@Success	200	{array}		TrialOverrideResponse
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-overrides [get]

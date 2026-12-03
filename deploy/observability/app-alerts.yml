@@ -167,6 +167,68 @@ groups:
           summary: "commercial-entitlements entitlement recompute errors elevated"
           description: "{{ $value | humanize }}/s recompute operations failing."
 
+      - alert: CommercialEntitlementsConsumedEventSchemaViolation
+        expr: |
+          sum by (domain, service, environment, event_type) (increase(commercial_entitlements_consumed_event_rejected_total{reason="schema_violation"}[5m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Consumed {{ $labels.event_type }} events violate their schema"
+          description: >
+            Events are rejected to the DLQ because the payload fails the embedded
+            consumed-event schema: the producer broke its contract or this
+            service's api/asyncapi.yaml is stale.
+
+      - alert: CommercialEntitlementsBillingRefConflict
+        expr: |
+          sum by (domain, service, environment, event_type, reason) (increase(commercial_entitlements_billing_ref_conflict_total[15m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "A Billing add-on event was dropped (billing_ref conflict, {{ $labels.reason }})"
+          description: >
+            The event's billing_ref is already held by another tenant or purchase, so
+            nothing was granted or refunded. Reconcile with Billing (ENT-O5).
+
+  # ── Dependencies ────────────────────────────────────────────────────────────
+  - name: commercial_entitlements_dependencies
+    rules:
+      - alert: CommercialEntitlementsUpstreamErrors
+        expr: |
+          sum by (domain, service, environment, dependency) (rate(commercial_entitlements_dependency_request_seconds_count{job="commercial-entitlements", outcome="error"}[5m])) > 0.1
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Calls to {{ $labels.dependency }} are failing"
+          description: >
+            Calls to {{ $labels.dependency }} fail with a 5xx, timeout or transport
+            error at {{ $value | humanize }}/s (threshold 0.1/s, Helm
+            upstreamErrorAlert). Server calls only: I-17 failures fail recomputes;
+            CAT-I2 failures fail plan reads on a cache miss. Reconciler calls (UM-I2,
+            the jobs' reads) are not covered: UM-I2 failures raise
+            CommercialEntitlementsAddonExpiryDeferred.
+
+      - alert: CommercialEntitlementsConsumerLag
+        expr: |
+          histogram_quantile(0.99, sum by (le, domain, service, environment, queue) (rate(platform_event_propagation_seconds_bucket{job="commercial-entitlements"}[5m]))) > 60
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+          metric_status: proposed
+        annotations:
+          summary: "Events reach {{ $labels.queue }} late"
+          description: >
+            p99 creation-to-first-receipt delay on {{ $labels.queue }} is
+            {{ $value | humanizeDuration }} (threshold 60 s, Helm consumerLagAlert).
+            Check the producer's outbox, platform_queue_depth and consumer errors.
+
   # ── Cache ───────────────────────────────────────────────────────────────────
   - name: commercial_entitlements_cache
     rules:
@@ -234,10 +296,52 @@ groups:
             succeeds. Thresholds match Helm addonExpiryDeferAlert (6 h, 50 packs).
             Check the addon-expiry job logs for the UM-I2 error.
 
+      - alert: CommercialEntitlementsAddonShortfall
+        expr: |
+          max by (domain, service, environment) (commercial_entitlements_addon_shortfalls_unresolved{status="open"}) > 0
+            or
+          max by (domain, service, environment) (commercial_entitlements_addon_shortfall_tenants_current_period) > 5
+        for: 0m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Add-on shortfalls await operator review (ENT-D11)"
+          description: >
+            An open shortfall beyond the auto-accept tolerance, or more than 5 tenants
+            (Helm shortfallAlert.tenantsPerPeriod) with a shortfall this month. List with
+            ENT-O6 (?status=open) and give each a disposition with ENT-O7.
+
+      - alert: CommercialEntitlementsAddonShortfallEscalated
+        expr: |
+          max by (domain, service, environment) (commercial_entitlements_addon_shortfalls_escalated_unresolved) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Escalated add-on shortfalls are unresolved (ENT-D12)"
+          description: >
+            {{ $value }} escalated shortfalls (high value or repeated) await a
+            disposition; they are never auto-accepted.
+
+      - alert: CommercialEntitlementsAddonShortfallsUnresolved
+        expr: |
+          max by (domain, service, environment) (commercial_entitlements_addon_shortfalls_overdue) > 0
+        for: 0m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Add-on shortfalls unresolved past the review window (QAS-3)"
+          description: >
+            {{ $value }} shortfalls open or under review for more than
+            SHORTFALL_REVIEW_DAYS (7) days.
+
       - alert: CommercialEntitlementsReconcilerJobFailed
         expr: |
           kube_job_status_failed{
-            job_name=~"commercial-entitlements-(override|addon|outbox|events|quota).*"
+            job_name=~"commercial-entitlements-(override|addon|outbox|processed|quota|catalog|shortfall).*"
           } > 0
         for: 5m
         labels:
@@ -252,15 +356,23 @@ groups:
 
       - alert: CommercialEntitlementsReconcilerJobStale
         expr: |
-          time() - kube_cronjob_status_last_schedule_time{
-            cronjob=~"commercial-entitlements-(override|addon|outbox|events|quota).*"
-          } > 7200
+          (time() - kube_cronjob_status_last_schedule_time{
+            cronjob=~"commercial-entitlements-(override-expiry|addon-expiry|catalog-refresh|shortfall-report)"
+          } > 7200)
+            or
+          (time() - kube_cronjob_status_last_schedule_time{
+            cronjob=~"commercial-entitlements-(outbox-prune|processed-events-prune)"
+          } > 2 * 86400)
+            or
+          (time() - kube_cronjob_status_last_schedule_time{
+            cronjob="commercial-entitlements-quota-reset"
+          } > 32 * 86400)
         for: 10m
         labels:
           severity: warning
           team: platform
         annotations:
-          summary: "commercial-entitlements reconciler CronJob {{ $labels.cronjob }} not scheduled for 2h"
+          summary: "commercial-entitlements reconciler CronJob {{ $labels.cronjob }} not scheduled on time"
           description: >
             CronJob {{ $labels.cronjob }} has not run in over 2× its expected interval.
             The CronJob controller may be stuck, namespace may have resource pressure,

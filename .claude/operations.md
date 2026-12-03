@@ -64,6 +64,15 @@ All metrics are Tier 3 service-specific (`commercial_entitlements_*`). Required 
 | `commercial_entitlements_billing_ref_conflict_total` | Counter | `event_type`, `reason` | Billing add-on events whose `billing_ref` is already held by another tenant: `reason=purchase` (pack, B-8) or `reason=refund_ref_other_tenant` / `refund_ref_other_purchase` (refund ledger, F-3); nothing changed, event acked; drives `CommercialEntitlementsBillingRefConflict` (critical) |
 | `commercial_entitlements_quota_ceiling_writes_total` | Counter | `kind`, `outcome` | ENT-D13 ceiling writes; `kind` ∈ `set`\|`refresh`\|`delete`, `outcome` ∈ `ok`\|`retried`\|`failed`; `failed` drives `EntitlementsQuotaCeilingWriteFailing` (ENT-D13d) |
 | `commercial_entitlements_rls_violations_total` | Counter | `violation_type` | PostgreSQL RLS policy violations (SQLSTATE 42501 + "row-level security" message); `violation_type=cross_tenant_access`; any non-zero value is a critical compliance signal |
+| `commercial_entitlements_dependency_request_seconds` | Histogram | `dependency`, `operation`, `outcome` | One outbound HTTP call: `iam-org-membership` `plan_context` (I-17), `iam-catalog-admin` `get_plan`\|`list_plans` (CAT-I2), `commercial-usage-metering` `settle_addon` (UM-I2); `outcome` ∈ `success` (2xx)\|`failure` (4xx)\|`error` (5xx, timeout, transport); `error` rate drives `CommercialEntitlementsUpstreamErrors` (Helm `upstreamErrorAlert.ratePerSecond`, 0.1) |
+| `commercial_entitlements_addon_shortfalls_unresolved` | Gauge | `status` | Shortfalls awaiting a disposition; `status` ∈ `open`\|`under_review`; set by `shortfall-report` (Pushgateway) |
+| `commercial_entitlements_addon_shortfalls_escalated_unresolved` | Gauge | — | Unresolved escalated shortfalls (QAS-7); alert `CommercialEntitlementsAddonShortfallEscalated` |
+| `commercial_entitlements_addon_shortfalls_overdue` | Gauge | — | Unresolved shortfalls older than `SHORTFALL_REVIEW_DAYS` (7); alert `CommercialEntitlementsAddonShortfallsUnresolved` |
+| `commercial_entitlements_addon_shortfall_tenants_current_period` | Gauge | — | Distinct tenants with a shortfall raised this UTC month; alert `CommercialEntitlementsAddonShortfall` above Helm `shortfallAlert.tenantsPerPeriod` (5) |
+
+**Consumer lag** is not a service metric: platform-events emits the Tier 1 `platform_event_propagation_seconds{queue,event_type}` (creation to first receipt); `CommercialEntitlementsConsumerLag` fires when its p99 exceeds Helm `consumerLagAlert.p99Seconds` (60).
+
+**Alerts** live in `deploy/observability/app-alerts.yml` (mirrored by `deploy/helm/templates/prometheusrule.yaml`), unit-tested by `deploy/observability/app-alerts.test.yml` (`make alerts-test`, needs `promtool`). `CommercialEntitlementsReconcilerJobFailed` covers all 7 jobs; `…ReconcilerJobStale` uses each job's interval (hourly, daily, monthly). Runbooks: `docs/observability/runbooks.md`.
 
 **Label cardinality:** no `tenant_id`/`user_id`/`request_id`/`event_id`/`session_id` label anywhere (prohibited by standard).
 
@@ -102,8 +111,9 @@ Dispatched by `cmd/reconciler --job=<name>` as Kubernetes CronJobs (`deploy/helm
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` (default 8 days) | Postgres (sysPool) |
 | `catalog-refresh` | `commercial-entitlements-catalog-refresh` | (All Job pods are labelled `app.kubernetes.io/name: commercial-entitlements-reconciler`; Catalog and Org & Membership must admit it in their NetworkPolicy.) Hourly (`15 * * * *`): fetch the catalog (`FetchAllPlans`); for each plan whose definition changed since last applied (`plan_catalog_cache`), recompute every tenant on it, then mark it applied (option A, ENT-RISK-4; no Temporal) | Catalog (`IAM_CATALOG_BASE_URL`), Org & Membership (`IAM_ORG_BASE_URL`), Postgres (BYPASSRLS), Valkey |
 | `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{M−2}` at billing period rollover (ENT-D13; M−1 kept for Usage & Metering, UM-OQ-6), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) | Valkey (`VALKEY_URL`), Postgres (BYPASSRLS reconciler pool) |
+| `shortfall-report` | `commercial-entitlements-shortfall-report` | Read-only (ENT-D11, QAS-3): `ShortfallRepository.BacklogStats` counts unresolved shortfalls by status, escalated, overdue (older than `SHORTFALL_REVIEW_DAYS`) and the tenants with a shortfall this UTC month; sets the four `commercial_entitlements_addon_shortfall*` gauges, pushed to the Pushgateway | Postgres (sysPool) |
 
-Schedules (Helm `cronjobs`): `override-expiry` `0 * * * *`, `addon-expiry` `30 * * * *`, `outbox-prune` `0 3 * * *`, `processed-events-prune` `0 4 * * *`, `quota-reset` `0 0 1 * *`, `catalog-refresh` `15 * * * *`; `activeDeadlineSeconds` default 1200.
+Schedules (Helm `cronjobs`): `override-expiry` `0 * * * *`, `addon-expiry` `30 * * * *`, `outbox-prune` `0 3 * * *`, `processed-events-prune` `0 4 * * *`, `quota-reset` `0 0 1 * *`, `catalog-refresh` `15 * * * *`, `shortfall-report` `45 * * * *`; `activeDeadlineSeconds` default 1200.
 
 All reconciler jobs (including both prune jobs) use the **system pool** (`SYSTEM_DATABASE_URL`, `BYPASSRLS`, no GUC provider). `SYSTEM_DATABASE_URL` is required in non-dev environments. `addon-expiry` and `override-expiry` enqueue AL-5 entries (`wireAuditRecorder`; a failed setup only logs); the server's audit runner delivers them.
 
@@ -114,6 +124,7 @@ All reconciler jobs (including both prune jobs) use the **system pool** (`SYSTEM
 - `RECONCILER_STATEMENT_TIMEOUT` — Postgres statement timeout (default 2m)
 - `OUTBOX_RETENTION_DAYS` — outbox retention (default 8)
 - `PROCESSED_EVENTS_TTL_DAYS` — inbox retention (default 8)
+- `SHORTFALL_REVIEW_DAYS` — `shortfall-report` overdue age in days (default 7)
 
 ## Deployment (`deploy/helm/`)
 
@@ -142,8 +153,8 @@ See `.env-example` for the full list; Helm sets non-secret values in `values.yam
 | Var | Default | Notes |
 |-----|---------|-------|
 | `DATABASE_URL` | — (or `PG_HOST`/`PG_USER`/… via `pgcommon.ConfigFromEnv`) | App pool DSN (PgBouncer) |
-| `MIGRATION_DATABASE_URL` | — | Direct Postgres for migrations |
-| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for the reconciler and the worker; required in non-dev |
+| `MIGRATION_DATABASE_URL` | — (app DSN in local dev only) | Direct Postgres for migrations; required outside dev (`pgcommon.MigrationDSNFromEnvStrict` via `postgres.MigrationDSN`) |
+| `SYSTEM_DATABASE_URL` (or `SYSTEM_PG_*`) | — | BYPASSRLS pool for the reconciler and the worker, read by `pgcommon.ConfigFromEnvWith` (`postgres.SystemPoolConfigFromEnv`); required in non-dev |
 | `VALKEY_URL` | `localhost:6379` (Helm secret; compose `redis://redis:6379`) | Valkey cache + ENT-D13 ceiling |
 | `IAM_CATALOG_BASE_URL` | — (Helm `http://iam-catalog-admin.iam.svc.cluster.local:8081`) | Catalog CAT-I2/CAT-I2a |
 | `IAM_ORG_BASE_URL` | — (Helm `http://iam-org-membership.iam.svc.cluster.local:8080`) | Core I-17 plan-context |
@@ -167,6 +178,7 @@ See `.env-example` for the full list; Helm sets non-secret values in `values.yam
 | `SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL` | — | Membership changes queue |
 | `GLUE_REGISTRY_ENTITLEMENTS_NAME` | — (Helm `commercial-entitlements-events`) | Glue schema registry for event schemas |
 | `SHORTFALL_TOLERANCE_TOKENS` / `_PCT` / `SHORTFALL_HIGH_VALUE_TOKENS` / `SHORTFALL_REPEAT_COUNT` / `SHORTFALL_REPEAT_WINDOW_MONTHS` | 10000 / 1 / 250000 / 2 / 3 | ENT-D11/D12 auto-accept and escalation thresholds (`cmd/server/config.go`) |
+| `SHORTFALL_REVIEW_DAYS` | `7` | Reconciler `shortfall-report`: an unresolved shortfall older than this many days is overdue (`commercial_entitlements_addon_shortfalls_overdue`) |
 | `PROMETHEUS_PUSHGATEWAY_URL` | — (Helm platform Pushgateway) | Reconciler metrics push |
 | `RUN_MIGRATIONS` | `true` | Set `false` in Kubernetes replicas |
 | `MIGRATE_TIMEOUT` | unset (no bound); Helm `migrations.job.timeout` `10m` | `cmd/migrate` cancels the run after this Go duration, below the Job's `activeDeadlineSeconds` (900), so a stuck migration closes its connection before the pod is killed |

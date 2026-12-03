@@ -8,126 +8,61 @@ import (
 	"io/fs"
 	"path"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/glue"
 	gluetypes "github.com/aws/aws-sdk-go-v2/service/glue/types"
-	"github.com/google/uuid"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 )
 
-const (
-	glueHeaderVersion byte = 0x03
-	glueNoCompression byte = 0x00
-	glueHeaderSize         = 18
-)
+// The Glue Schema Registry codec is platform-events' events.GlueCodec: it
+// resolves each produced event's schema version once at startup, by
+// definition, frames payloads in the Glue wire format and fails fast on an
+// unregistered or non-AVAILABLE version. This file only supplies what is this
+// service's: the schema definitions it validates against (embedded
+// schemas/*.json, normalised the way schema-gov registers them) and the AWS
+// Glue client lookup, which platform-events leaves to the service (it has no
+// AWS SDK dependency).
 
-// GlueCodec implements events.Codec using the AWS Glue Schema Registry wire format.
-// Version resolution is by content (GetSchemaByDefinition) using this binary's
-// own embedded schemas/*.json — stamped with the version this binary actually
-// produces, never merely the registry's latest.
-type GlueCodec struct {
-	client       *glue.Client
-	registryName string
-	mu           sync.RWMutex
-	versionCache map[string]string // schema name → schema version UUID string
-}
-
-var _ events.Codec = (*GlueCodec)(nil)
-
-// NewGlueCodec creates a GlueCodec and resolves, for each name in
-// schemaNames, the Glue schema version whose definition matches this
-// binary's embedded schema file. Fails fast at startup if any definition
-// isn't registered (and AVAILABLE) in registryName.
-func NewGlueCodec(ctx context.Context, client *glue.Client, registryName string, schemaNames []string) (*GlueCodec, error) {
-	c := &GlueCodec{
-		client:       client,
-		registryName: registryName,
-		versionCache: make(map[string]string, len(schemaNames)),
-	}
+// NewGlueCodec builds platform-events' Glue codec for the given produced
+// event types, resolving each one's version in registryName from this
+// binary's own schema definition — never merely the registry's latest.
+func NewGlueCodec(ctx context.Context, client *glue.Client, registryName string, schemaNames []string) (*events.GlueCodec, error) {
+	defs := make(map[string]string, len(schemaNames))
 	for _, name := range schemaNames {
-		id, err := c.fetchVersionID(ctx, name)
+		def, err := registeredDefinition(schemasRaw, name)
 		if err != nil {
-			return nil, fmt.Errorf(
-				"resolve glue schema %q in registry %q: %w — "+
-					"register it via `make schema-register` or wait for schema-registry.yml",
-				name, registryName, err,
-			)
+			return nil, fmt.Errorf("glue codec: schema %q: %w", name, err)
 		}
-		c.versionCache[name] = id
+		defs[name] = def
 	}
-	return c, nil
+	codec, err := events.NewGlueCodec(ctx, GlueRegistry{Client: client}, events.GlueCodecConfig{Registry: registryName, Schemas: defs})
+	if err != nil {
+		return nil, fmt.Errorf("%w — register it via `make schema-register` or wait for schema-registry.yml", err)
+	}
+	return codec, nil
 }
 
-// Encode prepends the 18-byte Glue wire-format header to payload.
-func (g *GlueCodec) Encode(ctx context.Context, schemaName string, payload json.RawMessage) ([]byte, string, error) {
-	versionID, err := g.versionID(ctx, schemaName)
-	if err != nil {
-		return nil, "", fmt.Errorf("get glue schema version %q: %w", schemaName, err)
-	}
-	out, err := prependGlueHeader(versionID, payload)
-	if err != nil {
-		return nil, "", err
-	}
-	return out, versionID, nil
-}
+// GlueRegistry adapts the AWS Glue client to events.GlueClient, the registry
+// lookup platform-events' codec needs (glue:GetSchemaByDefinition).
+type GlueRegistry struct{ Client *glue.Client }
 
-// Decode strips the 18-byte Glue wire-format header and returns the plain-JSON payload.
-func (g *GlueCodec) Decode(_ context.Context, _ string, encoded []byte) (json.RawMessage, error) {
-	if len(encoded) < glueHeaderSize {
-		return nil, fmt.Errorf("glue codec: encoded payload too short (%d bytes < %d header)", len(encoded), glueHeaderSize)
-	}
-	if encoded[0] != glueHeaderVersion {
-		return nil, fmt.Errorf("glue codec: unexpected header byte 0x%02x", encoded[0])
-	}
-	return json.RawMessage(encoded[glueHeaderSize:]), nil
-}
+var _ events.GlueClient = GlueRegistry{}
 
-func (g *GlueCodec) versionID(ctx context.Context, schemaName string) (string, error) {
-	g.mu.RLock()
-	id, ok := g.versionCache[schemaName]
-	g.mu.RUnlock()
-	if ok {
-		return id, nil
-	}
-	id, err := g.fetchVersionID(ctx, schemaName)
-	if err != nil {
-		return "", err
-	}
-	g.mu.Lock()
-	g.versionCache[schemaName] = id
-	g.mu.Unlock()
-	return id, nil
-}
-
-func (g *GlueCodec) fetchVersionID(ctx context.Context, schemaName string) (string, error) {
-	definition, err := registeredDefinition(schemasRaw, schemaName)
-	if err != nil {
-		return "", err
-	}
-	regName := g.registryName
-	out, err := g.client.GetSchemaByDefinition(ctx, &glue.GetSchemaByDefinitionInput{
-		SchemaId: &gluetypes.SchemaId{
-			SchemaName:   &schemaName,
-			RegistryName: &regName,
-		},
+// SchemaVersionByDefinition returns the registry's version for definition.
+func (g GlueRegistry) SchemaVersionByDefinition(ctx context.Context, registryName, schemaName, definition string) (events.GlueSchemaVersion, error) {
+	out, err := g.Client.GetSchemaByDefinition(ctx, &glue.GetSchemaByDefinitionInput{
+		SchemaId:         &gluetypes.SchemaId{RegistryName: &registryName, SchemaName: &schemaName},
 		SchemaDefinition: &definition,
 	})
 	if err != nil {
-		return "", err
+		return events.GlueSchemaVersion{}, err
 	}
-	if out.SchemaVersionId == nil {
-		return "", fmt.Errorf("nil SchemaVersionId for schema %q in registry %q", schemaName, g.registryName)
-	}
-	if out.Status != gluetypes.SchemaVersionStatusAvailable {
-		return "", fmt.Errorf("schema %q version %s in registry %q is %s, not AVAILABLE",
-			schemaName, *out.SchemaVersionId, g.registryName, out.Status)
-	}
-	return *out.SchemaVersionId, nil
+	return events.GlueSchemaVersion{ID: aws.ToString(out.SchemaVersionId), Status: string(out.Status)}, nil
 }
 
 func registeredDefinition(fsys fs.FS, schemaName string) (string, error) {
@@ -172,19 +107,6 @@ func asciiEscape(b []byte) string {
 		}
 	}
 	return out.String()
-}
-
-func prependGlueHeader(schemaVersionID string, payload []byte) ([]byte, error) {
-	id, err := uuid.Parse(schemaVersionID)
-	if err != nil {
-		return nil, fmt.Errorf("parse schema version UUID %q: %w", schemaVersionID, err)
-	}
-	out := make([]byte, glueHeaderSize+len(payload))
-	out[0] = glueHeaderVersion
-	out[1] = glueNoCompression
-	copy(out[2:18], id[:])
-	copy(out[glueHeaderSize:], payload)
-	return out, nil
 }
 
 // AllSchemaNames returns the event-type names for every produced event schema

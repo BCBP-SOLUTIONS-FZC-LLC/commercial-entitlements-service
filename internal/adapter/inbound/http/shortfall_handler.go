@@ -50,11 +50,11 @@ func parseShortfallStatus(c *gin.Context, def []domain.ShortfallStatus) ([]domai
 //
 //	@Summary	List one tenant's quota shortfalls
 //	@Tags		shortfalls
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id		path		string	true	"Tenant UUID"
 //	@Param		status	query		string	false	"Filter by status (open, under_review, resolved)"
 //	@Success	200		{array}		ShortfallResponse
-//	@Failure	400		{object}	map[string]interface{}
+//	@Failure	400		{object}	problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons/shortfalls [get]
 func (h *ShortfallHandler) List(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -81,12 +81,12 @@ func (h *ShortfallHandler) List(c *gin.Context) {
 //
 //	@Summary	List quota shortfalls across tenants (ENT-O6)
 //	@Tags		shortfalls
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		status	query		string	false	"open (default), under_review or resolved"
 //	@Param		limit	query		int		false	"Page size, 1..200 (default 50)"
 //	@Param		cursor	query		string	false	"next_cursor from the previous page"
 //	@Success	200		{object}	ShortfallPageResponse
-//	@Failure	400		{object}	map[string]interface{}
+//	@Failure	400		{object}	problem.Problem
 //	@Router		/api/v1/operator/quota-addon-shortfalls [get]
 func (h *ShortfallHandler) ListAllTenants(c *gin.Context) {
 	statuses, ok := parseShortfallStatus(c, []domain.ShortfallStatus{domain.ShortfallStatusOpen})
@@ -174,15 +174,15 @@ func parseIfMatch(h string) (int64, bool) {
 //	@Summary	Review or resolve a quota shortfall (ENT-O7)
 //	@Tags		shortfalls
 //	@Accept		json
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id				path		string					true	"Tenant UUID"
 //	@Param		shortfall_id	path		string					true	"Shortfall UUID"
 //	@Param		If-Match		header		string					true	"record_version the operator read"
 //	@Param		body			body		ResolveShortfallBody	true	"under_review, or resolved with a resolution"
 //	@Success	200				{object}	ShortfallResponse
-//	@Failure	400				{object}	map[string]interface{}
-//	@Failure	404				{object}	map[string]interface{}
-//	@Failure	409				{object}	map[string]interface{}
+//	@Failure	400				{object}	problem.Problem
+//	@Failure	404				{object}	problem.Problem
+//	@Failure	409				{object}	problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/quota-addon-shortfalls/{shortfall_id} [patch]
 func (h *ShortfallHandler) Resolve(c *gin.Context) {
 	shortfallID, err := uuid.Parse(c.Param("shortfall_id"))
@@ -206,8 +206,8 @@ func (h *ShortfallHandler) Resolve(c *gin.Context) {
 	}
 
 	var body ResolveShortfallBody
-	if err := c.ShouldBindJSON(&body); err != nil {
-		gincommon.AbortWithProblem(c, gincommon.BindingError(err))
+	if err := gincommon.ShouldBindJSON(c, &body); err != nil {
+		gincommon.AbortWithProblem(c, err)
 		return
 	}
 	req := port.ResolveShortfallRequest{

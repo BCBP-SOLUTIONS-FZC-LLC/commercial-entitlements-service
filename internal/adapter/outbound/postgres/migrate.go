@@ -8,6 +8,7 @@ import (
 	"io/fs"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit/pkg/auditoutbox"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/inbox"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/outbox"
 	pgdomain "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/domain"
 	pgmigrate "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/migrate"
@@ -31,9 +32,11 @@ func RunMigrations(ctx context.Context, dsn string, log ...port.Logger) error {
 }
 
 // MigrateSchema brings the database to this build's schema:
-//  1. platform-events' outbox schema (outbox_events)
-//  2. platform-audit's audit outbox schema (pending_audit_entries)
-//  3. domain migrations from migrations/000001_initial_schema.up.sql
+//  1. platform-events' outbox schema (outbox_events, outbox_dead_letters)
+//  2. platform-events' inbox schema (processed_events, the dedup ledger of
+//     inbox.Store; 000013 aligns a table 000001 created to it)
+//  3. platform-audit's audit outbox schema (pending_audit_entries)
+//  4. domain migrations (migrations/*.up.sql)
 //
 // Run once per release via the migrate Job (cmd/migrate, Helm pre-install/
 // pre-upgrade hook). With RUN_MIGRATIONS unset or "true", cmd/server also
@@ -45,6 +48,9 @@ func MigrateSchema(ctx context.Context, dsn string, log port.Logger) error {
 	}
 	if err := outbox.ApplySchema(ctx, &pgmigrate.Runner{DSN: dsn, Logger: logger}); err != nil {
 		return explainMigrationError("outbox schema", err)
+	}
+	if err := inbox.ApplySchema(ctx, &pgmigrate.Runner{DSN: dsn, Logger: logger}); err != nil {
+		return explainMigrationError("inbox schema", err)
 	}
 	if err := auditoutbox.ApplySchema(ctx, &pgmigrate.Runner{DSN: dsn, Logger: logger}); err != nil {
 		return explainMigrationError("audit outbox schema", err)

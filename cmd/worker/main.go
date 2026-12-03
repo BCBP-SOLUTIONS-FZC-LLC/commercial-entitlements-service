@@ -61,7 +61,7 @@ func main() {
 		Logger:       rawLog,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "init tracing: "+err.Error())
+		rawLog.Error("init tracing failed", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 	defer shutdownTracing()
@@ -93,16 +93,19 @@ func main() {
 	// Outside dev, refuse to start without it, as the reconciler does: the
 	// fallback app DSN would list zero tenants, and every fan-out and expiry
 	// sweep would succeed while doing nothing.
-	if os.Getenv("SYSTEM_DATABASE_URL") == "" && appEnv != "dev" && appEnv != "local" && appEnv != "test" {
-		fmt.Fprintln(os.Stderr, "SYSTEM_DATABASE_URL required outside dev: the worker lists tenants and sweeps expiries across tenants")
+	pgCfg, sysConfigured, pgWarnings := pgadapter.SystemPoolConfigFromEnv(rawLog)
+	if !sysConfigured && appEnv != "dev" && appEnv != "local" && appEnv != "test" {
+		rawLog.Error("SYSTEM_DATABASE_URL required outside dev: the worker lists tenants and sweeps expiries across tenants", nil)
 		os.Exit(1)
 	}
-	pgCfg := pgadapter.SystemPoolConfig(pgadapter.SystemDSNFromEnv(), nil)
+	for _, w := range pgWarnings {
+		rawLog.Warn("postgres config warning", map[string]interface{}{"key": w.Key, "reason": w.Reason})
+	}
 	pgCfg.Logger = pgadapter.NewLoggerAdapter(rawLog)
 	pgCfg.Tracer = gincommon.NewSpanTracer(cfg.ServiceName)
 	pool, err := pgcommon.NewPool(context.Background(), pgCfg)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "connect postgres: "+err.Error())
+		rawLog.Error("connect postgres failed", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 	defer pool.Close()
@@ -135,7 +138,7 @@ func main() {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("FEATURE_ADDON_EXPIRY_SETTLEMENT")), "true") {
 		baseURL := os.Getenv("USAGE_METERING_BASE_URL")
 		if baseURL == "" {
-			fmt.Fprintln(os.Stderr, "FEATURE_ADDON_EXPIRY_SETTLEMENT is true but USAGE_METERING_BASE_URL is empty")
+			rawLog.Error("FEATURE_ADDON_EXPIRY_SETTLEMENT is true but USAGE_METERING_BASE_URL is empty", nil)
 			os.Exit(1)
 		}
 		timeout, _ := time.ParseDuration(os.Getenv("USAGE_METERING_TIMEOUT"))
@@ -143,9 +146,9 @@ func main() {
 	}
 
 	tempAddr := envOr("TEMPORAL_HOST_PORT", "localhost:7233")
-	tc, err := temporalclient.Dial(temporalclient.Options{HostPort: tempAddr})
+	tc, err := temporalclient.Dial(temporalclient.Options{HostPort: tempAddr, Logger: temporaladapter.NewLogger(rawLog)})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "connect temporal: "+err.Error())
+		rawLog.Error("connect temporal failed", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 	defer tc.Close()
@@ -159,7 +162,7 @@ func main() {
 
 	rawLog.Info("temporal worker starting", map[string]any{"queue": temporaladapter.TaskQueue})
 	if err := w.Run(worker.InterruptCh()); err != nil {
-		fmt.Fprintf(os.Stderr, "worker stopped: %v\n", err)
+		rawLog.Error("worker stopped", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 }

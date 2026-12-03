@@ -1,5 +1,5 @@
 // White-box tests for unexported helpers in the postgres adapter.
-// Package postgres (not postgres_test) so wrapConnErr and itoa are reachable.
+// Package postgres (not postgres_test) so wrapConnErr is reachable.
 //
 // pgconn is imported here solely to construct *pgconn.PgError test fixtures so
 // pgcommon.Is* helpers (IsDeadlock, IsConnectionException, etc.) can recognise
@@ -11,6 +11,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"net"
 	"testing"
 
 	pgdomain "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/domain"
@@ -87,22 +88,20 @@ func TestWrapConnErr_ConnectionException_MapsToDBUnavailable(t *testing.T) {
 	assert.ErrorIs(t, err, domain.ErrDBUnavailable)
 }
 
-// ── itoa ─────────────────────────────────────────────────────────────────────
-
-func TestItoa_PositiveValue_ReturnsString(t *testing.T) {
-	assert.Equal(t, "10", itoa(10))
-	assert.Equal(t, "1", itoa(1))
-	assert.Equal(t, "999", itoa(999))
-}
-
-func TestItoa_Zero_ReturnsDefault(t *testing.T) {
-	assert.Equal(t, "100", itoa(0),
-		"itoa(0) must return the default limit string to prevent SQL LIMIT 0")
-}
-
-func TestItoa_Negative_ReturnsDefault(t *testing.T) {
-	assert.Equal(t, "100", itoa(-5),
-		"itoa(-5) must return the default limit string to prevent invalid SQL")
+// Transport failures (dial, TLS, network) and a closed pool are classified by
+// pgcommon.IsUnavailable as database unavailability; before pgcommon v2.1.0
+// they were not (no IsConnectError) and surfaced as unclassified errors.
+func TestWrapConnErr_TransportAndOtherUnavailable_MapToDBUnavailable(t *testing.T) {
+	for name, cause := range map[string]error{
+		"dial":                   &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
+		"insufficient resources": &pgconn.PgError{Code: "53300"},
+		"operator intervention":  &pgconn.PgError{Code: "57P01"},
+		"system error":           &pgconn.PgError{Code: "58030"},
+	} {
+		assert.ErrorIs(t, wrapConnErr(cause), domain.ErrDBUnavailable, name)
+	}
+	// 57014 (query canceled) stays a timeout, not unavailability.
+	assert.ErrorIs(t, wrapConnErr(&pgconn.PgError{Code: "57014"}), domain.ErrRequestTimeout)
 }
 
 // ── LoggerAdapter / fieldMap ──────────────────────────────────────────────────

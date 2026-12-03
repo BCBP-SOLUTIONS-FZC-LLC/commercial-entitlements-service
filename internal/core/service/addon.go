@@ -375,7 +375,7 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 		return nil, domain.NewError(domain.ErrInvalidPeriodStart, "period_start is required")
 	}
 	if req.TokensConsumed <= 0 {
-		return nil, domain.NewError(domain.ErrTokensRequired, "tokens_consumed must be positive")
+		return nil, domain.NewError(domain.ErrTokensRequired, "tokens_consumed must be positive").WithField("tokens_consumed")
 	}
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return nil, err
@@ -615,16 +615,16 @@ func (s *AddonService) ResolveShortfall(ctx context.Context, req port.ResolveSho
 	switch req.Status {
 	case domain.ShortfallStatusUnderReview:
 		if req.Resolution != nil {
-			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is set only with status resolved")
+			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is set only with status resolved").WithField("resolution")
 		}
 	case domain.ShortfallStatusResolved:
 		if req.Resolution == nil {
-			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is required with status resolved")
+			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is required with status resolved").WithField("resolution")
 		}
 		o, ok := req.Resolution.Owner()
 		if !ok {
 			return nil, domain.NewError(domain.ErrInvalidAction,
-				"resolution must be one of: accepted_loss, entitlement_correction, metering_correction, billing_escalation")
+				"resolution must be one of: accepted_loss, entitlement_correction, metering_correction, billing_escalation").WithField("resolution")
 		}
 		owner = o
 		if req.Resolution.RequiresRef() && (req.DispositionRef == nil || strings.TrimSpace(*req.DispositionRef) == "") {
@@ -632,9 +632,9 @@ func (s *AddonService) ResolveShortfall(ctx context.Context, req port.ResolveSho
 				"disposition_ref is required for "+string(*req.Resolution))
 		}
 	case domain.ShortfallStatusOpen:
-		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved")
+		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved").WithField("status")
 	default:
-		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved")
+		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved").WithField("status")
 	}
 
 	sf, err := s.shortfalls.GetByID(ctx, req.ShortfallID)

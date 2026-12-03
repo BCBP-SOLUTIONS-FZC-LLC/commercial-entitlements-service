@@ -124,6 +124,10 @@ env:
   SHORTFALL_HIGH_VALUE_TOKENS: "250000"
   SHORTFALL_REPEAT_COUNT: "2"
   SHORTFALL_REPEAT_WINDOW_MONTHS: "3"
+  # shortfall-report: an unresolved shortfall older than this many days counts
+  # as overdue (commercial_entitlements_addon_shortfalls_overdue,
+  # CommercialEntitlementsAddonShortfallsUnresolved).
+  SHORTFALL_REVIEW_DAYS: "7"
 
   # ENT-D13e: conversion resets the token counter and restarts the ceiling's
   # add-back. Product decided P-6 Option B (reset at conversion), 30 Nov 2026.
@@ -273,7 +277,7 @@ migrations:
     timeout: "10m"
     activeDeadlineSeconds: 900
 
-# CronJobs — 6 reconciler jobs matching cmd/reconciler/jobs/*.go.
+# CronJobs — 7 reconciler jobs matching cmd/reconciler/jobs/*.go.
 cronjobs:
   override-expiry:
     schedule: "0 * * * *"
@@ -296,6 +300,12 @@ cronjobs:
   catalog-refresh:
     schedule: "15 * * * *"
     job: catalog-refresh
+  # ENT-D11 / QAS-3: reads the add-on shortfall backlog and pushes the
+  # commercial_entitlements_addon_shortfall* gauges for the shortfall alerts.
+  # Read-only.
+  shortfall-report:
+    schedule: "45 * * * *"
+    job: shortfall-report
 
 # CommercialEntitlementsAddonExpiryDeferred (ENT-D8): fires when the oldest deferred
 # add-on pack expiry is older than maxAgeHours, or more than maxPacks packs are
@@ -303,6 +313,24 @@ cronjobs:
 addonExpiryDeferAlert:
   maxAgeHours: 6
   maxPacks: 50
+
+# CommercialEntitlementsAddonShortfall (ENT-D11): also fires when more than
+# tenantsPerPeriod tenants have had a shortfall in the current UTC month.
+# Overdue age is SHORTFALL_REVIEW_DAYS (env).
+shortfallAlert:
+  tenantsPerPeriod: 5
+
+# CommercialEntitlementsUpstreamErrors: the server's I-17 / CAT-I2 calls failing
+# with 5xx, timeout or transport error above this rate. Reconciler calls (UM-I2,
+# the jobs' reads) go through the Pushgateway and are not covered: UM-I2
+# failures raise CommercialEntitlementsAddonExpiryDeferred.
+upstreamErrorAlert:
+  ratePerSecond: 0.1
+
+# CommercialEntitlementsConsumerLag: p99 creation-to-first-receipt delay of a
+# consumed event (platform_event_propagation_seconds) above this.
+consumerLagAlert:
+  p99Seconds: 60
 
 # NetworkPolicy — restricts ingress to gateway + same-namespace + monitoring.
 # Egress permits DNS, AWS (443), Postgres, Valkey, OTel, IAM Catalog (8080),

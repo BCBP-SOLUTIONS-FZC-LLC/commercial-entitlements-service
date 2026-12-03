@@ -37,6 +37,22 @@
 //	event_type      : platform event type string
 //	reason          : rejection reason ("schema_violation")
 //	violation_type  : RLS violation category ("cross_tenant_access")
+//	dependency      : outbound HTTP dependency, global registry vocabulary:
+//	                  "iam-org-membership" (I-17) | "iam-catalog-admin" (CAT-I2) |
+//	                  "commercial-usage-metering" (UM-I2)
+//	operation       : "plan_context" | "get_plan" | "list_plans" | "settle_addon"
+//	outcome (dependency metric only, global registry vocabulary):
+//	                  "success" (2xx) | "failure" (4xx: rejected, e.g. tenant not
+//	                  found) | "error" (5xx, timeout, transport fault)
+//
+// Consumer lag is not a service metric: platform-events emits the Tier 1
+// platform_event_propagation_seconds{queue,event_type} for every consumed
+// event (creation to first receipt), and CommercialEntitlementsConsumerLag
+// alerts on it. Outbound HTTP calls use the Tier 3
+// commercial_entitlements_dependency_request_seconds, shaped like the Tier 1
+// platform_dependency_request_seconds (registry-proposed) so it can move there
+// once the registry ratifies HTTP dependency and operation values; today that
+// metric's operation vocabulary is platform-events' SNS/SQS set only.
 //
 // High-cardinality identifiers (tenant_id, user_id, request_id, event_id,
 // session_id) are explicitly prohibited by the standard and are absent here.
@@ -46,7 +62,6 @@ import (
 	"sync"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Metric instances — each registration is guarded by Once so Register is
@@ -59,15 +74,15 @@ var (
 	// Labels: cause, outcome
 	// outcome ∈ {"computed", "noop", "error"}
 	// "noop" reflects ENT-INV-6: effective set unchanged, write skipped.
-	RecomputeTotal    *prometheus.CounterVec
-	RecomputeDuration *prometheus.HistogramVec
+	RecomputeTotal    *gincommon.CounterVec
+	RecomputeDuration *gincommon.HistogramVec
 
 	// ── Tier 3: Override operations ───────────────────────────────────────
 	// Labels: limit_key
-	OverrideSetTotal    *prometheus.CounterVec
-	OverrideRemoveTotal *prometheus.CounterVec
+	OverrideSetTotal    *gincommon.CounterVec
+	OverrideRemoveTotal *gincommon.CounterVec
 	// No labels — overrides are not keyed by limit_key at reconciler sweep time.
-	OverrideExpireTotal prometheus.Counter
+	OverrideExpireTotal gincommon.Counter
 
 	// ── Tier 3: Addon / drawdown / shortfall ──────────────────────────────
 	// AddonGrantTotal:       limit_key
@@ -75,42 +90,42 @@ var (
 	// DrawdownTotal:         limit_key, shortfall ∈ {"yes","no"}
 	// ShortfallRaisedTotal:  limit_key, status
 	// ShortfallResolveTotal: disposition
-	AddonGrantTotal  *prometheus.CounterVec
-	AddonRemoveTotal prometheus.Counter
-	AddonExpireTotal prometheus.Counter
+	AddonGrantTotal  *gincommon.CounterVec
+	AddonRemoveTotal gincommon.Counter
+	AddonExpireTotal gincommon.Counter
 	// ENT-D8 deferred pack expiry (reconciler addon-expiry job).
-	AddonExpiryDeferralsTotal     prometheus.Counter
-	AddonExpiryDeferredPacks      prometheus.Gauge
-	AddonExpiryDeferredMaxAgeSecs prometheus.Gauge
-	DrawdownTotal                 *prometheus.CounterVec
-	ShortfallRaisedTotal          *prometheus.CounterVec
-	ShortfallResolveTotal         *prometheus.CounterVec
+	AddonExpiryDeferralsTotal     gincommon.Counter
+	AddonExpiryDeferredPacks      gincommon.Gauge
+	AddonExpiryDeferredMaxAgeSecs gincommon.Gauge
+	DrawdownTotal                 *gincommon.CounterVec
+	ShortfallRaisedTotal          *gincommon.CounterVec
+	ShortfallResolveTotal         *gincommon.CounterVec
 
 	// ── Tier 3: Trial assignment ───────────────────────────────────────────
 	// profile ∈ {"trial_specific","reduced_plan","full_plan","custom"}
-	TrialAssignmentTotal *prometheus.CounterVec
+	TrialAssignmentTotal *gincommon.CounterVec
 
 	// ── Tier 3: Advisory Valkey cache ─────────────────────────────────────
 	// kind ∈ {"effective_set", "plan"}
-	CacheHitTotal  *prometheus.CounterVec
-	CacheMissTotal *prometheus.CounterVec
+	CacheHitTotal  *gincommon.CounterVec
+	CacheMissTotal *gincommon.CounterVec
 
 	// ── Tier 3: Consumer dedup (service-specific signal) ──────────────────
 	// Name aligns with the platform naming convention for
 	// platform_duplicate_messages_total (Tier 1, Registry-Proposed) but is
 	// scoped to this service and carries a consumer label for per-queue
 	// visibility that the platform metric does not expose at this granularity.
-	DuplicateTotal *prometheus.CounterVec
+	DuplicateTotal *gincommon.CounterVec
 
 	// ── Tier 3: Forward-compat unknown events ─────────────────────────────
-	UnknownEventAcknowledged *prometheus.CounterVec
+	UnknownEventAcknowledged *gincommon.CounterVec
 
 	// ── Tier 3: Consumed-event schema rejection ────────────────────────────
 	// Labels: consumer, event_type, reason
 	// reason ∈ {"schema_violation"}
 	// Emitted in sqspipeline.Handler when the ValidatingCodec rejects a
 	// payload before it reaches the domain handler.
-	ConsumedEventRejectedTotal *prometheus.CounterVec
+	ConsumedEventRejectedTotal *gincommon.CounterVec
 
 	// ── Tier 3: RLS policy violations ─────────────────────────────────────
 	// Labels: violation_type ∈ {"cross_tenant_access"}
@@ -118,20 +133,33 @@ var (
 	// with "row-level security" in the message, indicating that RLS blocked
 	// a cross-tenant row access. Any non-zero value is a critical compliance
 	// signal (see CommercialEntitlementsRLSCrossTenantAccess alert).
-	RLSViolationsTotal *prometheus.CounterVec
+	RLSViolationsTotal *gincommon.CounterVec
 
 	// ── Tier 3: Billing add-on conflicts (B-8, F-3) ───────────────────────
 	// Labels: event_type ∈ {"TenantQuotaAddOnChanged"},
 	// reason ∈ {"purchase", "refund_ref_other_tenant", "refund_ref_other_purchase"}.
 	// A Billing add-on event whose billing_ref is already held by another
 	// tenant; nothing is changed (see CommercialEntitlementsBillingRefConflict).
-	BillingRefConflictTotal *prometheus.CounterVec
+	BillingRefConflictTotal *gincommon.CounterVec
 
 	// ── Tier 3: ENT-D13 token ceiling writes (ENT-D13d) ───────────────────
 	// Labels: op ∈ {"set", "refresh", "delete"}, outcome ∈ {"ok", "retried", "failed"}.
 	// The ceiling is the value the Rate Limit Service enforces, so a failed
 	// write leaves it stale or missing (see EntitlementsQuotaCeilingWriteFailing).
-	QuotaCeilingWritesTotal *prometheus.CounterVec
+	QuotaCeilingWritesTotal *gincommon.CounterVec
+
+	// ── Tier 3: outbound HTTP dependencies ────────────────────────────────
+	// Labels: dependency, operation, outcome (see the vocabulary above).
+	// Drives CommercialEntitlementsUpstreamErrors.
+	DependencyRequestSeconds *gincommon.HistogramVec
+
+	// ── Tier 3: shortfall backlog (ENT-D11, QAS-3) ────────────────────────
+	// Set from the database by each shortfall-report run (pushed to the
+	// Pushgateway); drive the CommercialEntitlementsAddonShortfall* alerts.
+	ShortfallsUnresolved          *gincommon.GaugeVec // status ∈ {"open","under_review"}
+	ShortfallsEscalatedUnresolved gincommon.Gauge
+	ShortfallsOverdue             gincommon.Gauge
+	ShortfallTenantsCurrentPeriod gincommon.Gauge
 )
 
 // must panics if err is non-nil, otherwise returns v. Used for metric
@@ -293,6 +321,37 @@ func register() {
 			"Rate Limit Service enforces and a missing key is refused (fail-closed), so any "+
 			"outcome=failed drives the EntitlementsQuotaCeilingWriteFailing alert (ENT-D13d).",
 		"kind", "outcome"))
+
+	DependencyRequestSeconds = must(gincommon.NewHistogramVec(nil,
+		"commercial_entitlements_dependency_request_seconds",
+		"Client-observed wall time of one outbound HTTP call to a dependency (I-17 plan-context, "+
+			"CAT-I2 plans, UM-I2 settlement), by dependency, operation and outcome "+
+			"(success=2xx, failure=4xx rejected, error=5xx/timeout/transport). The _count series "+
+			"counts calls; error ratio drives CommercialEntitlementsUpstreamErrors.",
+		// Up to 30 s: USAGE_METERING_TIMEOUT is 30 s, IAM_CATALOG_TIMEOUT 10 s.
+		[]float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30},
+		"dependency", "operation", "outcome"))
+
+	ShortfallsUnresolved = must(gincommon.NewGaugeVec(nil,
+		"commercial_entitlements_addon_shortfalls_unresolved",
+		"Add-on shortfalls awaiting a disposition (ENT-D11), by status (open|under_review). "+
+			"Set from the database by each shortfall-report run.",
+		"status"))
+
+	ShortfallsEscalatedUnresolved = must(gincommon.NewGauge(nil,
+		"commercial_entitlements_addon_shortfalls_escalated_unresolved",
+		"Unresolved add-on shortfalls flagged escalated (high value or repeated, QAS-7); "+
+			"never auto-accepted. Set by each shortfall-report run."))
+
+	ShortfallsOverdue = must(gincommon.NewGauge(nil,
+		"commercial_entitlements_addon_shortfalls_overdue",
+		"Unresolved add-on shortfalls older than SHORTFALL_REVIEW_DAYS. "+
+			"Set by each shortfall-report run."))
+
+	ShortfallTenantsCurrentPeriod = must(gincommon.NewGauge(nil,
+		"commercial_entitlements_addon_shortfall_tenants_current_period",
+		"Distinct tenants with at least one add-on shortfall (not auto-accepted) raised in the "+
+			"current UTC calendar month (CD-12 quota period). Set by each shortfall-report run."))
 
 	RLSViolationsTotal = must(gincommon.NewCounterVec(nil,
 		"commercial_entitlements_rls_violations_total",

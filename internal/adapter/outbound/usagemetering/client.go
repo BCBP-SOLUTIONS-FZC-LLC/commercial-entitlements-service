@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 )
@@ -106,7 +107,13 @@ func (c *Client) SettleBeforeExpiry(ctx context.Context, tenantID, addonID uuid.
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Idempotency-Key", IdempotencyKey(addonID, expiresAt, attemptAt))
 
+	start := time.Now()
 	resp, err := c.http.Do(req)
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+	}
+	metrics.ObserveDependency("commercial-usage-metering", "settle_addon", start, status, err)
 	if err != nil {
 		return 0, fmt.Errorf("usage-metering: settle addon %s: %w", addonID, err)
 	}

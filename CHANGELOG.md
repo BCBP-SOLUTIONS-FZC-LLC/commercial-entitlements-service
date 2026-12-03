@@ -6,6 +6,48 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — all events, outbox and dedup through platform-events (LLD rev 1.56)
+
+- **Glue codec:** the service's own Glue Schema Registry codec is replaced by platform-events' `events.GlueCodec`. The service keeps only its schema definitions and a small `events.GlueClient` adapter over the AWS Glue client (`eventbus.GlueRegistry`), which the library deliberately leaves to services. Payloads, version resolution by definition and fail-fast at startup are unchanged.
+- **SQS clients** for the consumers and the DLQ publisher are built by platform-events (`events.NewSQSConsumer`, `events.NewSQSDLQPublisher`) from `AWS_REGION` / `AWS_ENDPOINT_URL`; the server no longer creates an SQS client.
+- **`processed_events` uses platform-events' inbox schema:** `MigrateSchema` applies `inbox.ApplySchema`, and migration **000013** converts the table 000001 created (`event_id uuid`, primary key `(event_id, consumer)`, unused `event_type` dropped). Recorded events are kept and still deduplicate.
+- **Guards:** `make check-events` (in `make ci`; the scripts already ran in CI) now also rejects the SQS/SNS SDK anywhere, the Glue SDK outside its adapter, hand-built generic envelopes, and SQL on `outbox_dead_letters` or `processed_events`.
+
+### Changed — all database access through platform-pgcommon (LLD rev 1.55)
+
+- **System pool configuration** is read by `pgcommon.ConfigFromEnvWith` (`SYSTEM_DATABASE_URL`, or `SYSTEM_PG_HOST`/`_PORT`/`_USER`/`_PASSWORD`/`_DBNAME`/`_SSLMODE`; `postgres.SystemPoolConfigFromEnv`), and its pgcommon warnings are logged. An unset system DSN no longer falls back to assembling the app role's `PG_*`; outside dev the reconciler and worker still refuse to start without it. The server's required-env check now uses pgcommon's parsed DSN (`PG_HOST` alone was accepted but builds no DSN).
+- **`MIGRATION_DATABASE_URL` is required outside local dev** (`pgcommon.MigrationDSNFromEnvStrict`) for `cmd/migrate` and the server's `RUN_MIGRATIONS` path; it silently fell back to the app DSN, which may be PgBouncer. Helm already sets it.
+- **Connect and network failures** are classified as database unavailability (`pgcommon.IsUnavailable`, pgcommon v2.1.0); they reached callers unclassified.
+- **Guard:** `check-database-access.sh` (CI, and `make check-database` in `make ci`) also rejects any other driver, pool, SQL toolkit or migrator, direct `DATABASE_URL`/`PG_*`/`SYSTEM_*` reads, and hand-rolled SQLSTATE comparisons. The one allowed exception is the RLS-violation check (library gap PGP-1).
+
+### Changed — all logs, metrics and traces through platform-gincommon (LLD rev 1.54)
+
+- **Third-party logs now reach the service logger.** The Temporal SDK (server, worker, `expiry`, `catalog-refresh`) used its own stdout logger, go-redis wrote to stderr, and Gin printed its debug output to stdout. All three now log through the platform-gincommon logger (`temporal.NewLogger`, the Valkey adapter, `routeGinDebugOutput`).
+- **No more direct stderr output** once a binary's logger exists: startup and connection failures in `worker`, `expiry`, `catalog-refresh` and the reconciler are logger errors, and the server checks its required env vars after building the logger. Only the `init logger` fallback, printed when the logger itself cannot be built, remains.
+- **Metrics:** the service's collectors use platform-gincommon's type aliases; production code no longer imports the Prometheus client except `prometheus/push` for the Pushgateway (library gap PGC-2).
+- **Guard:** `make check-telemetry` (also in `make ci` and the `validate-quality` workflow) rejects any other logger, stdout/stderr write, Prometheus or OpenTelemetry import in production code. Allowed exceptions: the `init logger` fallback, `cmd/server/hooks.go` (consumer span kind, links and span id: library gap PGC-1) and the Pushgateway push (PGC-2).
+
+### Changed — RFC 9457 Problem Details through platform-gincommon (LLD rev 1.53) — **breaking for clients matching `errorCode`**
+
+- **Every error is a problem type of its own.** Each domain error has its own `type` (`https://errors.company.com/entitlements/<name>`) and `errorCode` (catalogue: `docs/errors.md`, constants: `internal/adapter/inbound/http/codes.go`), instead of one generic type per status. **Statuses are unchanged.** **Preserved:** ENT-I1/ENT-T1 with no snapshot still answer `404 NOT_FOUND`, which Usage & Metering and the AI team match; platform codes (`UNAUTHORIZED`, `FORBIDDEN`, `BAD_REQUEST`, `ROUTE_NOT_FOUND`, `METHOD_NOT_ALLOWED`, `REQUEST_TIMEOUT`, `INTERNAL_ERROR`) are unchanged. **Changed:** other 404s (e.g. `OVERRIDE_NOT_FOUND`), 409s (`CONFLICT` → `OPTIMISTIC_LOCK_CONFLICT`, `SHORTFALL_ALREADY_RESOLVED`, …), 503s (`SERVICE_UNAVAILABLE` → `DATABASE_UNAVAILABLE`, `UPSTREAM_UNAVAILABLE`, …), and domain validation (`BAD_REQUEST` → `VALIDATION_FAILED` with a `validationErrors` entry carrying the JSON field and a field `code`).
+- **Context the domain attached is sent** as RFC 9457 extension members (e.g. `quota_ceiling`); it was dropped.
+- **Unexpected errors** are passed to platform-gincommon unclassified: a generic 500 with no detail, counted in `platform_unclassified_errors_total`.
+- **Health checks** answer a 503 `NOT_READY` problem naming the failing check; `/readyz` and `/livez` used to write the raw error text, which could carry hostnames or SQL.
+- **Request binding** uses `gincommon.ShouldBindJSON` everywhere; ENT-O2's optional body now rejects malformed JSON (400) instead of ignoring it.
+- **Swagger** error responses reference platform-gincommon's `problem.Problem`, and every operation lists `application/problem+json`.
+- **Tests:** `problem_contract_test.go` checks the contract through the full router for 400, 401, 403, 404 (resource and unknown route), 405, 409, 500 (error and panic) and 503.
+
+### Added — dependency and shortfall metrics and alerts (LLD rev 1.52)
+
+- **Outbound call metric.** `commercial_entitlements_dependency_request_seconds{dependency,operation,outcome}` times every I-17 and CAT-I2 call (`iamclient`) and UM-I2 call (`usagemetering`); `outcome` is `success` (2xx), `failure` (4xx) or `error` (5xx, timeout, transport). `dependency` and `operation` are approved labels in `scripts/check-metrics.sh`, which now also checks histogram label lists.
+- **Shortfall backlog.** New read-only reconciler job `shortfall-report` (Helm CronJob, `45 * * * *`; 7 CronJobs now) reads `ShortfallRepository.BacklogStats` (`domain.ShortfallStats`) on the system pool and pushes four gauges to the Pushgateway: `commercial_entitlements_addon_shortfalls_unresolved{status}`, `…_addon_shortfalls_escalated_unresolved`, `…_addon_shortfalls_overdue` and `…_addon_shortfall_tenants_current_period`. New env var `SHORTFALL_REVIEW_DAYS` (default 7) sets the overdue age.
+- **Alerts** (`app-alerts.yml` and the PrometheusRule): `CommercialEntitlementsAddonShortfall` (an open shortfall, or more than Helm `shortfallAlert.tenantsPerPeriod` = 5 tenants this month), `…AddonShortfallEscalated`, `…AddonShortfallsUnresolved` (overdue), `…UpstreamErrors` (error rate above `upstreamErrorAlert.ratePerSecond` = 0.1/s) and `…ConsumerLag` (p99 of the Tier 1 `platform_event_propagation_seconds` from platform-events above `consumerLagAlert.p99Seconds` = 60 s). `…ReconcilerJobFailed` now covers every job and `…ReconcilerJobStale` uses each job's interval (it fired on the daily and monthly jobs). `app-alerts.yml` gains `…ConsumedEventSchemaViolation` and `…BillingRefConflict`. `make alerts-test` runs `promtool` on the rules and on `deploy/observability/app-alerts.test.yml`.
+- **Dashboard and runbooks.** `business-health.json` shows the backlog, dependency error ratio and p95, and consumer lag; the drawdown panel now queries `drawdown_total`. Runbooks and the metric registry list the new metrics and alerts.
+
+### Changed — unbuilt design decided (LLD rev 1.51)
+
+- **Docs only, no code change.** Every unbuilt part of the LLD is either dropped (the as-built behaviour is now the specification: the whole-catalogue ENT-I2, ENT-O5 `action`/`billing_ref`/default expiry, extra ENT-O6 filters, metrics already covered by the libraries, first-read compute on ENT-I1, the operator rebuild route and `FORCE_REBUILD`, `Idempotency-Key` on operator calls) or kept as a labelled target with owner and trigger (TGT-1 Temporal fan-out, TGT-2 ENT-O5 `shortfall_id` and `config.quota_addon.corrected`, TGT-3/TGT-4 metrics and alerts — built in rev 1.52, TGT-5 per-route latency SLOs). §4 DDL and the ER diagram are rewritten from migrations 000001–000012.
+
 ### Changed — dependencies and images to latest (2026-12-03)
 
 - **Go 1.27.4** (`go.mod`, builder `golang:1.27.4-alpine`). Every module in `go.mod` is at its latest release (`go get -u -t ./...`, `go get -u tool`): platform-events v2.4.0, platform-gincommon v2.8.0, platform-pgcommon v2.1.0 (all additive, no behaviour change; OpenTelemetry 1.47.0 security fixes), AWS SDK v2 (core v1.49.0, Glue v1.178.1, SNS v1.48.3, SQS v1.53.3, STS v1.54.0), gopsutil v4.26.11 and the lint tooling. platform-audit v0.1.2, gin, pgx, go-redis, Temporal SDK, testcontainers and swag were already current.

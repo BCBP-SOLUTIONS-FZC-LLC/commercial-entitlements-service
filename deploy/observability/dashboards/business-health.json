@@ -1,13 +1,22 @@
 {
-  "title": "commercial-entitlements — Business Health",
+  "title": "commercial-entitlements \u2014 Business Health",
   "uid": "commercial-entitlements-business",
-  "tags": ["commercial", "entitlements", "business"],
+  "tags": [
+    "commercial",
+    "entitlements",
+    "business"
+  ],
   "schemaVersion": 38,
   "panels": [
     {
       "title": "Recompute operations / sec",
       "type": "timeseries",
-      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
           "expr": "sum by (outcome) (rate(commercial_entitlements_recompute_total{environment=\"$environment\"}[5m]))",
@@ -18,7 +27,12 @@
     {
       "title": "Recompute duration p95 (seconds)",
       "type": "timeseries",
-      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
           "expr": "histogram_quantile(0.95, sum by (le, cause) (rate(commercial_entitlements_recompute_duration_seconds_bucket{environment=\"$environment\"}[5m])))",
@@ -29,18 +43,28 @@
     {
       "title": "Drawdown operations / sec",
       "type": "timeseries",
-      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
-          "expr": "sum by (outcome) (rate(commercial_entitlements_drawdown_operations_total{environment=\"$environment\"}[5m]))",
-          "legendFormat": "{{outcome}}"
+          "expr": "sum by (shortfall) (rate(commercial_entitlements_drawdown_total{environment=\"$environment\"}[5m]))",
+          "legendFormat": "shortfall={{shortfall}}"
         }
       ]
     },
     {
       "title": "Addon grant/expire / sec",
       "type": "timeseries",
-      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
           "expr": "rate(commercial_entitlements_addon_grant_total{environment=\"$environment\"}[5m])",
@@ -55,7 +79,12 @@
     {
       "title": "Override set/remove/expire / sec",
       "type": "timeseries",
-      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
           "expr": "sum by (limit_key) (rate(commercial_entitlements_override_set_total{environment=\"$environment\"}[5m]))",
@@ -70,7 +99,12 @@
     {
       "title": "Shortfall raised / resolved / sec",
       "type": "timeseries",
-      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
           "expr": "sum by (status) (rate(commercial_entitlements_shortfall_raised_total{environment=\"$environment\"}[5m]))",
@@ -81,6 +115,70 @@
           "legendFormat": "operator {{disposition}}"
         }
       ]
+    },
+    {
+      "title": "Shortfall backlog (ENT-D11)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "max by (status) (commercial_entitlements_addon_shortfalls_unresolved{environment=\"$environment\"})",
+          "legendFormat": "unresolved {{status}}"
+        },
+        {
+          "expr": "max(commercial_entitlements_addon_shortfalls_escalated_unresolved{environment=\"$environment\"})",
+          "legendFormat": "escalated"
+        },
+        {
+          "expr": "max(commercial_entitlements_addon_shortfalls_overdue{environment=\"$environment\"})",
+          "legendFormat": "overdue (> SHORTFALL_REVIEW_DAYS)"
+        },
+        {
+          "expr": "max(commercial_entitlements_addon_shortfall_tenants_current_period{environment=\"$environment\"})",
+          "legendFormat": "tenants this month"
+        }
+      ]
+    },
+    {
+      "title": "Dependency calls: error ratio and p95 (s)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (dependency) (rate(commercial_entitlements_dependency_request_seconds_count{environment=\"$environment\", outcome=\"error\"}[5m])) / sum by (dependency) (rate(commercial_entitlements_dependency_request_seconds_count{environment=\"$environment\"}[5m]))",
+          "legendFormat": "error ratio {{dependency}}"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, dependency) (rate(commercial_entitlements_dependency_request_seconds_bucket{environment=\"$environment\"}[5m])))",
+          "legendFormat": "p95 {{dependency}}"
+        }
+      ]
+    },
+    {
+      "title": "Consumer lag p99 (s, platform_event_propagation_seconds)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, queue) (rate(platform_event_propagation_seconds_bucket{service=\"commercial-entitlements\", environment=\"$environment\"}[5m])))",
+          "legendFormat": "{{queue}}"
+        }
+      ]
     }
   ],
   "templating": {
@@ -88,8 +186,20 @@
       {
         "name": "environment",
         "type": "custom",
-        "options": [{"value": "prod"}, {"value": "staging"}, {"value": "dev"}],
-        "current": {"value": "prod"}
+        "options": [
+          {
+            "value": "prod"
+          },
+          {
+            "value": "staging"
+          },
+          {
+            "value": "dev"
+          }
+        ],
+        "current": {
+          "value": "prod"
+        }
       }
     ]
   }

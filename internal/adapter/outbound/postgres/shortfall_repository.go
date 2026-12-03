@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -216,4 +217,30 @@ func enumText[T ~string](v *T) *string {
 	}
 	t := string(*v)
 	return &t
+}
+
+// BacklogStats counts unresolved shortfalls across all tenants for the
+// shortfall-report gauges (ENT-D11). System pool (BYPASSRLS) only: on the app
+// pool RLS would filter it to the bound tenant. Shortfalls auto-accepted
+// within tolerance (QAS-5) do not count towards the tenants of the period,
+// so tolerated shortfalls never raise CommercialEntitlementsAddonShortfall.
+// The partial index idx_shortfalls_open covers the unresolved rows.
+func (r *ShortfallRepository) BacklogStats(ctx context.Context, overdueBefore, periodStart time.Time) (domain.ShortfallStats, error) {
+	var st domain.ShortfallStats
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+				count(*) FILTER (WHERE status = 'open'),
+				count(*) FILTER (WHERE status = 'under_review'),
+				count(*) FILTER (WHERE status <> 'resolved' AND escalated),
+				count(*) FILTER (WHERE status <> 'resolved' AND created_at < $1),
+				(SELECT count(DISTINCT tenant_id) FROM quota_addon_shortfalls WHERE created_at >= $2 AND NOT auto_accepted)
+			FROM quota_addon_shortfalls
+			WHERE status <> 'resolved'`, overdueBefore, periodStart).
+			Scan(&st.Open, &st.UnderReview, &st.EscalatedUnresolved, &st.Overdue, &st.TenantsCurrentPeriod)
+	})
+	if err != nil {
+		return domain.ShortfallStats{}, wrapConnErr(err)
+	}
+	return st, nil
 }

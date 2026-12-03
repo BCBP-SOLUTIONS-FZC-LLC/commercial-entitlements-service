@@ -54,10 +54,25 @@ func New(address string) *Cache {
 	return &Cache{rdb: rdb}
 }
 
-// WithLogger attaches a logger for cache error diagnostics.
+// WithLogger attaches a logger for cache error diagnostics. It also routes
+// go-redis's own internal logs (pool and connection notices, which it writes
+// to stderr by default) through the same platform-gincommon logger. go-redis
+// has one process-wide logger, so the last call wins; every binary wires the
+// same logger.
 func (c *Cache) WithLogger(l port.Logger) *Cache {
 	c.log = l
+	if l != nil {
+		redis.SetLogger(redisLogger{l: l})
+	}
 	return c
+}
+
+// redisLogger adapts the platform-gincommon logger to go-redis's internal
+// Logging interface. go-redis only logs problems, so entries go out at warn.
+type redisLogger struct{ l port.Logger }
+
+func (r redisLogger) Printf(_ context.Context, format string, v ...interface{}) {
+	r.l.Warn("valkey client", map[string]any{"component": "go-redis", "detail": fmt.Sprintf(format, v...)})
 }
 
 func (c *Cache) logger() port.Logger {

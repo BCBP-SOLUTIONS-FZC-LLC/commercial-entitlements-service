@@ -26,7 +26,8 @@ commercial-entitlements/
 │   │       ├── outbox_prune.go
 │   │       ├── processed_events_prune.go
 │   │       ├── quota_reset.go   # SCAN+DEL usage counters M−2 + ceiling refresh (ENT-D13)
-│   │       └── catalog_refresh.go  # hourly: recompute tenants of changed plans (option A, no Temporal)
+│   │       ├── catalog_refresh.go  # hourly: recompute tenants of changed plans (option A, no Temporal)
+│   │       └── shortfall_report.go # hourly, read-only: BacklogStats → shortfall backlog gauges (SHORTFALL_REVIEW_DAYS)
 │   ├── worker/
 │   │   └── main.go           # Temporal worker: CatalogFanoutWorkflow + ExpiryFanoutWorkflow (system pool)
 │   ├── migrate/
@@ -42,7 +43,7 @@ commercial-entitlements/
 │   │   │   ├── plan.go         # Plan, TrialProfileLimits, ModelTier
 │   │   │   ├── addon.go        # QuotaAddon, QuotaAddonDrawdown, PackDraw, QuotaAddonRefund, QuotaAddonStatus
 │   │   │   ├── override.go     # Override, OverrideHistory
-│   │   │   ├── shortfall.go    # Shortfall, ShortfallStatus, ShortfallResolution, owner (ENT-D11)
+│   │   │   ├── shortfall.go    # Shortfall, ShortfallStatus, ShortfallResolution, owner, ShortfallStats (ENT-D11)
 │   │   │   ├── snapshot.go     # EntitlementSnapshot, EffectiveSetCause constants
 │   │   │   ├── trial.go        # TenantTrialAssignment, TrialEntitlementOverride, TrialProfile
 │   │   │   ├── quota_ceiling.go # TokenCeiling, MonthStart, CeilingSegment, UsagePeriod (ENT-D13)
@@ -76,7 +77,8 @@ commercial-entitlements/
 │       │   ├── http/             # Gin handlers, DTOs
 │       │   │   ├── router.go           # single source of truth for route table
 │       │   │   ├── dto.go              # request/response shapes
-│       │   │   ├── errors.go           # HandleError: DomainError → RFC 9457 problem (statusForCode)
+│       │   │   ├── errors.go           # HandleError: DomainError → platform-gincommon problem type / validation entry
+│       │   │   ├── codes.go            # errorCode + type-name constants (docs/errors.md)
 │       │   │   ├── middleware.go       # internalServiceRequired, readOnlyCallers, drawdownCallerRequired,
 │       │   │   │                       #   operatorRequired, tenantAdminRequired, tenantIDGate, principalFromXFCC
 │       │   │   ├── entitlement_handler.go  # GetEffectiveSetInternal/Tenant, Recompute
@@ -107,7 +109,7 @@ commercial-entitlements/
 │       │   │   ├── addon_repository.go    # AddonRepository + DrawdownRepository
 │       │   │   ├── refund_repository.go   # quota_addon_refunds ledger (F-3)
 │       │   │   ├── counter_reset_repository.go # quota_counter_resets (ENT-D13e)
-│       │   │   ├── shortfall_repository.go # incl. list_shortfalls_all_tenants (ENT-O6)
+│       │   │   ├── shortfall_repository.go # incl. list_shortfalls_all_tenants (ENT-O6), BacklogStats (shortfall-report)
 │       │   │   ├── trial_repository.go
 │       │   │   ├── catalog_cache_repository.go
 │       │   │   ├── idempotency_repository.go  # InboxRepository (platform-events inbox.Store)
@@ -123,16 +125,17 @@ commercial-entitlements/
 │       │   │   ├── validating_codec.go    # ValidatingCodec (embedded schemas/*.json; consumedSchemaFiles per queue)
 │       │   │   └── schemas/               # 1 produced + 6 consumed JSON Schemas (//go:embed)
 │       │   ├── usagemetering/
-│       │   │   └── client.go              # USAGE_METERING_BASE_URL: UM-I2 settlement before pack expiry (ENT-D8)
+│       │   │   └── client.go              # USAGE_METERING_BASE_URL: UM-I2 settlement before pack expiry (ENT-D8); timed (dependency_request_seconds)
 │       │   ├── iamclient/
 │       │   │   └── client.go              # IAM_CATALOG_BASE_URL (iam-catalog-admin: FetchPlan, FetchAllPlans) +
-│       │   │                              #   IAM_ORG_BASE_URL (iam-org-membership: FetchTenantSubscription); Istio mTLS, no API key
+│       │   │                              #   IAM_ORG_BASE_URL (iam-org-membership: FetchTenantSubscription); Istio mTLS, no API key;
+│       │   │                              #   every call timed by commercial_entitlements_dependency_request_seconds
 │       │   ├── auditrecorder/
 │       │   │   └── recorder.go            # AL-5 outbox mode: Enqueuer → pending_audit_entries; LoadConfig
 │       │   │                              #   (AUDIT_LOG_BASE_URL, AUDIT_LOG_TIMEOUT_MS), SourceService, NewClient
 │       │   └── metrics/
 │       │       ├── registry.go            # all commercial_entitlements_* collectors
-│       │       └── business.go            # Inc* helpers called from service and consumer layers
+│       │       └── business.go            # Inc*/Observe*/Set* helpers (incl. ObserveDependency, SetShortfallBacklog)
 │       └── temporal/
 │           ├── activities.go              # ListTenantsByPlan, RecomputeEntitlements, ExpireOverrides, ExpireAddons
 │           ├── catalog_fanout_workflow.go # CatalogFanoutWorkflow + ExpiryFanoutWorkflow
@@ -145,10 +148,10 @@ commercial-entitlements/
 │   │   ├── Chart.yaml  values.yaml  values-dev.yaml  values-staging.yaml  values-prod.yaml
 │   │   ├── files/platform-audit.rules.yml
 │   │   └── templates/                     # deployment, service, serviceaccount, hpa, pdb, secret,
-│   │                                      #   cronjobs (6 reconciler jobs), migrate-job (pre-install/upgrade hook),
+│   │                                      #   cronjobs (7 reconciler jobs), migrate-job (pre-install/upgrade hook),
 │   │                                      #   authz-policy, network-policy, httproute/ingress, securitypolicy,
 │   │                                      #   backendtrafficpolicy, publicresolve, servicemonitor, prometheusrule(s)
-│   ├── observability/                     # alert rules, SLO rules, dashboards (Prometheus namespace `observability`)
+│   ├── observability/                     # alert rules (+ app-alerts.test.yml, make alerts-test), SLO rules, dashboards (Prometheus namespace `observability`)
 │   └── aws-iam/                           # IAM policy for SNS/SQS/Glue
 ├── test/
 │   ├── unit/  postgres/  integration/  e2e/  helm/   # see Makefile TEST_*_PKGS

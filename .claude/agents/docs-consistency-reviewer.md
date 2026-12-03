@@ -17,7 +17,7 @@ first. If none is given, say so and stop.
 4. `internal/core/port/inbound.go`, `outbound.go` — service and repository contracts
 5. `internal/core/service/` — business logic, merge pipeline order
 6. `cmd/server/main.go`, `cmd/server/config.go` — wiring, env var names and their `envOr` defaults (also `auditrecorder/recorder.go`, `iamclient/client.go`, `postgres/db.go`, `cmd/worker`, `cmd/expiry`, `cmd/catalog-refresh`)
-7. `cmd/reconciler/main.go` — CronJob `--job` names (`override-expiry`, `addon-expiry`, `outbox-prune`, `processed-events-prune`, `quota-reset`, `catalog-refresh`) and reconciler env defaults
+7. `cmd/reconciler/main.go` — CronJob `--job` names (`override-expiry`, `addon-expiry`, `outbox-prune`, `processed-events-prune`, `quota-reset`, `catalog-refresh`, `shortfall-report`) and reconciler env defaults (`SHORTFALL_REVIEW_DAYS` …)
 8. `internal/adapter/outbound/postgres/migrations/` — tables, RLS policies, grants, triggers
 9. `internal/adapter/outbound/eventbus/schemas/*.json` — produced event schemas
 10. `internal/adapter/inbound/consumer/` — consumed event types, queue names

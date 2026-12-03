@@ -1150,7 +1150,7 @@ func TestP5Cat006_ListPlanCodesEmpty(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// DB helpers (DSNFromEnv, MigrationDSNFromEnv, SystemDSNFromEnv)
+// DB helpers (DSNFromEnv, MigrationDSN, SystemPoolConfigFromEnv) — all read through pgcommon
 // ═══════════════════════════════════════════════════════════════════════════
 
 // Test Case ID:      P5-DB-001
@@ -1185,37 +1185,61 @@ func TestP5Db002_MigrationDSNFromEnv(t *testing.T) {
 
 // Test Case ID:      P5-DB-003
 // Module:            commercial-entitlements · Persistence
-// Feature:           db.go · SystemDSNFromEnv uses SYSTEM_DATABASE_URL when set
-// Scenario:          Set SYSTEM_DATABASE_URL; SystemDSNFromEnv returns it
-// Expected Result:   Returned DSN matches SYSTEM_DATABASE_URL
-func TestP5Db003_SystemDSNFromEnvUsesSystemVar(t *testing.T) {
-	t.Setenv("SYSTEM_DATABASE_URL", "postgres://system:pwd@db/sysdb")
+// Feature:           db.go · SystemPoolConfigFromEnv reads SYSTEM_DATABASE_URL through pgcommon
+// Scenario:          Set SYSTEM_DATABASE_URL
+// Expected Result:   Its DSN, configured, pool "system", no GUC provider, PgBouncer mode
+func TestP5Db003_SystemPoolConfigFromEnvUsesSystemVar(t *testing.T) {
+	t.Setenv("SYSTEM_DATABASE_URL", "postgres://system:pwd@db/sysdb?sslmode=verify-full")
+	t.Setenv("DATABASE_URL", "postgres://app:pw@localhost/appdb")
 
-	dsn := pgadapter.SystemDSNFromEnv()
-	assert.Equal(t, "postgres://system:pwd@db/sysdb", dsn)
+	cfg, configured, _ := pgadapter.SystemPoolConfigFromEnv(nil)
+	assert.True(t, configured)
+	assert.Equal(t, "postgres://system:pwd@db/sysdb?sslmode=verify-full", cfg.DSN)
+	assert.Equal(t, "system", cfg.PoolName)
+	assert.Nil(t, cfg.GUCProvider)
+	assert.True(t, cfg.PGBouncerMode)
 }
 
 // Test Case ID:      P5-DB-004
 // Module:            commercial-entitlements · Persistence
-// Feature:           db.go · SystemDSNFromEnv falls back to DSNFromEnv
-// Scenario:          SYSTEM_DATABASE_URL unset; SystemDSNFromEnv returns DSNFromEnv value
-// Expected Result:   Returned value equals DSNFromEnv()
-func TestP5Db004_SystemDSNFromEnvFallback(t *testing.T) {
-	// Unset SYSTEM_DATABASE_URL so fallback path is exercised.
-	t.Setenv("SYSTEM_DATABASE_URL", "")
-	t.Setenv("DATABASE_URL", "postgres://app:pw@localhost/appdb")
-	t.Setenv("PGHOST", "")
-	t.Setenv("PGPORT", "")
-	t.Setenv("PGUSER", "")
-	t.Setenv("PGPASSWORD", "")
-	t.Setenv("PGDATABASE", "")
-
-	// Save and restore original SYSTEM_DATABASE_URL to truly unset it.
+// Feature:           db.go · SystemPoolConfigFromEnv falls back to the app DSN, flagged
+// Scenario:          SYSTEM_DATABASE_URL and SYSTEM_PG_* unset; the app's PG_* set
+// Expected Result:   Not configured; the app DSN (local dev only — the binaries refuse it elsewhere).
+//
+//	The app's PG_* never stand in for the system role's own settings.
+func TestP5Db004_SystemPoolConfigFromEnvFallback(t *testing.T) {
 	os.Unsetenv("SYSTEM_DATABASE_URL") //nolint:errcheck
+	t.Setenv("DATABASE_URL", "postgres://app:pw@localhost/appdb")
+	t.Setenv("PG_HOST", "apphost")
+	t.Setenv("PG_USER", "app")
+	t.Setenv("PG_DBNAME", "appdb")
 
-	dsn := pgadapter.SystemDSNFromEnv()
-	fallback := pgadapter.DSNFromEnv()
-	assert.Equal(t, fallback, dsn)
+	cfg, configured, _ := pgadapter.SystemPoolConfigFromEnv(nil)
+	assert.False(t, configured)
+	assert.Equal(t, pgadapter.DSNFromEnv(), cfg.DSN)
+	assert.Equal(t, "system", cfg.PoolName)
+}
+
+// Test Case ID:      P5-DB-005
+// Module:            commercial-entitlements · Persistence
+// Feature:           db.go · MigrationDSN is strict outside local dev
+// Scenario:          MIGRATION_DATABASE_URL unset, DATABASE_URL set
+// Expected Result:   Strict: pgcommon.ErrMigrationDSNRequired; dev fallback: the app DSN
+func TestP5Db005_MigrationDSNStrictOutsideDev(t *testing.T) {
+	os.Unsetenv("MIGRATION_DATABASE_URL") //nolint:errcheck
+	t.Setenv("DATABASE_URL", "postgres://app:pw@localhost/appdb")
+
+	_, err := pgadapter.MigrationDSN(false)
+	require.ErrorIs(t, err, pgcommon.ErrMigrationDSNRequired)
+
+	dsn, err := pgadapter.MigrationDSN(true)
+	require.NoError(t, err)
+	assert.Equal(t, "postgres://app:pw@localhost/appdb", dsn)
+
+	t.Setenv("MIGRATION_DATABASE_URL", "postgres://migrator:s@db/m")
+	dsn, err = pgadapter.MigrationDSN(false)
+	require.NoError(t, err)
+	assert.Equal(t, "postgres://migrator:s@db/m", dsn)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1765,4 +1789,49 @@ func TestP5Trial003_ListOverrides_CancelledContext(t *testing.T) {
 	repo := pgadapter.NewTrialRepository(appPool)
 	_, err := repo.ListOverrides(withTenant(ctx, tenantID), tenantID)
 	require.Error(t, err)
+}
+
+// Feature:           quota_addon_shortfalls · BacklogStats (shortfall-report gauges)
+// Scenario:          Shortfalls of two tenants in every state, read on the
+//
+//	reconciler's system pool across tenants
+//
+// Expected Result:   Counts by status, escalated, overdue and tenants this period
+func TestP5Sf010_BacklogStats(t *testing.T) {
+	t.Parallel()
+	appPool, _, sysPool, tenantA := setupTestDB(t)
+	tenantB := uuid.New()
+	sfRepo := pgadapter.NewShortfallRepository(appPool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	old := now.AddDate(0, 0, -30)
+
+	add := func(tenant uuid.UUID, status domain.ShortfallStatus, escalated bool, created time.Time) {
+		ctx := withTenant(context.Background(), tenant)
+		sf := &domain.QuotaAddonShortfall{
+			ID: uuid.New(), TenantID: tenant, DrawdownID: insertDrawdown(t, ctx, appPool, tenant),
+			LimitKey:  domain.LimitKeyLLMTokenQuotaMonthly,
+			Requested: 200, Available: 50, Shortfall: 150,
+			Status: status, Escalated: escalated, CreatedAt: created, UpdatedAt: created,
+		}
+		if status == domain.ShortfallStatusResolved {
+			r, o := domain.ResolutionAcceptedLoss, domain.OwnerCommercial
+			sf.Resolution, sf.DispositionOwner, sf.ResolvedAt = &r, &o, &created
+			sf.AutoAccepted = tenant != tenantA && tenant != tenantB
+		}
+		require.NoError(t, sfRepo.Insert(ctx, sf))
+	}
+	add(tenantA, domain.ShortfallStatusOpen, false, now)
+	add(tenantA, domain.ShortfallStatusOpen, true, old)         // escalated, overdue
+	add(tenantA, domain.ShortfallStatusUnderReview, false, old) // overdue
+	add(tenantB, domain.ShortfallStatusResolved, true, now)     // resolved: not unresolved, still a tenant this period
+	add(tenantB, domain.ShortfallStatusResolved, false, old)
+	add(uuid.New(), domain.ShortfallStatusResolved, false, now) // auto-accepted below: not a tenant of the period
+
+	periodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	st, err := pgadapter.NewShortfallRepository(sysPool).BacklogStats(context.Background(), now.AddDate(0, 0, -7), periodStart)
+	require.NoError(t, err)
+	assert.Equal(t, domain.ShortfallStats{
+		Open: 2, UnderReview: 1, EscalatedUnresolved: 1, Overdue: 2,
+		TenantsCurrentPeriod: 2,
+	}, st)
 }

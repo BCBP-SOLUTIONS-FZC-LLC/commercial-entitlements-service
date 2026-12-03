@@ -26,12 +26,12 @@ func NewPlansHandler(catalogSvc port.CatalogService) *PlansHandler {
 //
 //	@Summary	Get plan definition for the tenant's current plan (internal)
 //	@Tags		internal
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id			path		string	true	"Tenant UUID"
 //	@Param		plan_code	query		string	true	"Plan code"
 //	@Success	200			{object}	PlanResponse
-//	@Failure	400			{object}	map[string]interface{}
-//	@Failure	404			{object}	map[string]interface{}
+//	@Failure	400			{object}	problem.Problem
+//	@Failure	404			{object}	problem.Problem
 //	@Router		/api/v1/internal/tenants/{id}/plans/current [get]
 func (h *PlansHandler) GetCurrentPlan(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -54,7 +54,7 @@ func (h *PlansHandler) GetCurrentPlan(c *gin.Context) {
 //
 //	@Summary	List all cached plan codes
 //	@Tags		plans
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Success	200	{object}	map[string][]string
 //	@Router		/api/v1/operator/plans [get]
 func (h *PlansHandler) ListPlans(c *gin.Context) {
@@ -74,11 +74,11 @@ func (h *PlansHandler) ListPlans(c *gin.Context) {
 //
 //	@Summary	Refresh a plan definition from IAM and warm local cache
 //	@Tags		plans
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		planCode	path		string	true	"Plan code"
 //	@Success	200			{object}	PlanResponse
-//	@Failure	400			{object}	map[string]interface{}
-//	@Failure	404			{object}	map[string]interface{}
+//	@Failure	400			{object}	problem.Problem
+//	@Failure	404			{object}	problem.Problem
 //	@Router		/api/v1/operator/plans/{planCode}/refresh [post]
 func (h *PlansHandler) RefreshCatalog(c *gin.Context) {
 	planCode := c.Param("planCode")

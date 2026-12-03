@@ -2,7 +2,7 @@
 # Update with: make pin-base-images  (requires docker and network access)
 # CI (validate-quality.yml, "Dockerfile base image digest check") fails when
 # a FROM line uses a floating tag without a digest.
-FROM golang:1.26.11-alpine@sha256:ae52b5bc6ed045a9ed26ab03dc19327a802a9cc9aa8b27ed57f5c6b60579b0bb AS builder
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 
 WORKDIR /build
 
@@ -49,18 +49,19 @@ RUN CGO_ENABLED=0 GOOS=linux \
       -ldflags="-s -w" \
       -o bin/catalog-refresh  ./cmd/catalog-refresh
 
-# Debian bookworm's current CA bundle for the runtime image. The pinned
-# distroless static-debian12 image ships ca-certificates 20250419~deb12u1;
-# deb12u2 (DLA-4845-1) removes two distrusted roots. The Alpine builder's
-# bundle is no substitute — it still carries the removed roots. Drop this
-# stage and the COPY below once distroless ships deb12u2.
-FROM debian:bookworm-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8 AS certs
+# Debian trixie's current CA bundle for the runtime image. A pinned distroless
+# digest keeps the ca-certificates of the day it was built; this stage takes
+# the bundle from the freshest Debian stable at build time, so a distrusted
+# root removed by a Debian security update (as DLA-4845-1 did for bookworm) is
+# gone from the image without waiting for a distroless rebuild. The Alpine
+# builder's bundle is not used.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS certs
 # hadolint ignore=DL3008
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
-FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 ARG BUILD_VERSION=dev
 ENV BUILD_VERSION=${BUILD_VERSION}
@@ -76,7 +77,7 @@ COPY --from=builder /build/bin/migrate          /migrate
 COPY --from=builder /build/bin/worker           /worker
 COPY --from=builder /build/bin/expiry           /expiry
 COPY --from=builder /build/bin/catalog-refresh  /catalog-refresh
-# Patched CA bundle (deb12u2) over distroless's deb12u1 — see the certs stage.
+# Current Debian CA bundle over distroless's own — see the certs stage.
 COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 EXPOSE 8080 9090

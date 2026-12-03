@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	postgresImage    = "postgres:16-alpine"
+	postgresImage    = "postgres:19-alpine"
 	appRole          = "commercial_entitlements_app" // matches scripts/init-db.sql and migrations
 	appRolePassword  = "apppassword-testonly"
 	migratorPassword = "migratorpassword-testonly"

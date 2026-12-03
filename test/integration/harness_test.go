@@ -38,7 +38,7 @@ import (
 )
 
 const (
-	flociImage   = "floci/floci:2.1.0"
+	flociImage   = "floci/floci:2.6.0"
 	flociRegion  = "ap-south-1"
 	flociAccount = "000000000000"
 )
@@ -165,7 +165,7 @@ func setupIntegrationDB(t *testing.T, ctx context.Context, tenantID uuid.UUID) (
 	t.Helper()
 	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "postgres:16-alpine",
+			Image:        "postgres:19-alpine",
 			ExposedPorts: []string{"5432/tcp"},
 			Env: map[string]string{
 				"POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": "password",

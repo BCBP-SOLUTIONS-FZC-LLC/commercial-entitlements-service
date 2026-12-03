@@ -1,7 +1,7 @@
 //go:build integration
 
 // Phase 5 · P5-REPO — repository round-trip and error-path tests against
-// a real Postgres 16 testcontainer. Each test is fully isolated (own container,
+// a real Postgres 19 testcontainer. Each test is fully isolated (own container,
 // own migration, own tenants).
 package postgres_test
 

@@ -73,8 +73,12 @@ env:
 
   # Outbox runner — read by platform-events eventcfg.RunnerConfigFromEnv.
   OUTBOX_POLL_INTERVAL: "500ms"
-  OUTBOX_CONCURRENCY: "4"
-  OUTBOX_CLAIM_LEASE: "10m"
+  OUTBOX_PUBLISH_CONCURRENCY: "4"
+  OUTBOX_CLAIM_LEASE_DURATION: "10m"
+  # Forward a failing message to its DLQ at the 4th receive, one below the
+  # queues' RedrivePolicy maxReceiveCount (5); at 5 or more SQS redrives first
+  # and the app's DLQ forwarding never runs (platform-events WithDLQForwarding).
+  SQS_MAX_RECEIVE_COUNT: "4"
   OUTBOX_RETENTION_DAYS: "8"
 
   # SQS consumer concurrency — one per consumer, read by sqspipeline.
@@ -178,7 +182,6 @@ envFromSecret:
   - SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL
   - AWS_ACCESS_KEY_ID
   - AWS_SECRET_ACCESS_KEY
-  - IAM_CATALOG_API_KEY
   - DOCS_AUTH_TOKEN
 
 # existingSecret — preferred for production.
@@ -202,7 +205,6 @@ secretValues:
   SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL: ""
   AWS_ACCESS_KEY_ID: ""
   AWS_SECRET_ACCESS_KEY: ""
-  IAM_CATALOG_API_KEY: ""
   DOCS_AUTH_TOKEN: ""
 
 # terminationGracePeriodSeconds: enough for HTTP + SQS + outbox drains + buffer.
@@ -241,9 +243,12 @@ startupProbe:
   failureThreshold: 24   # 24 × 5s = 120s startup budget
   timeoutSeconds: 3
 
+# /livez fails only when the AL-5 audit runner's loop is dead or stuck
+# (platform-audit Runner.Alive: never on an Audit Log outage), so a stalled
+# runner restarts the pod. It answers 200 when delivery is off.
 livenessProbe:
   httpGet:
-    path: /healthz
+    path: /livez
     port: 8080
   initialDelaySeconds: 0
   periodSeconds: 15

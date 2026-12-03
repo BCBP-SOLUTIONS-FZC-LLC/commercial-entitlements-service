@@ -5,7 +5,7 @@
 // Tests hit the running server over net/http — the same path as production.
 //
 // Design:
-//   - Postgres 16 testcontainer per test (own schema migration)
+//   - Postgres 19 testcontainer per test (own schema migration)
 //   - Full real Postgres-backed services (snapshot, addon, override, trial repos)
 //   - Fake outbound clients: IAM client, Valkey cache, Temporal starter
 //   - Internal routes use x-service-token header (no JWT needed)
@@ -61,7 +61,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	t.Helper()
 	ctx := context.Background()
 
-	ctr, err := tcpostgres.Run(ctx, "postgres:16-alpine",
+	ctr, err := tcpostgres.Run(ctx, "postgres:19-alpine",
 		tcpostgres.WithDatabase("entitlements_e2e"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("e2epassword"),

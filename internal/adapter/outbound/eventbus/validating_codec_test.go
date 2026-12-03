@@ -146,6 +146,28 @@ func TestValidateConsumed_AddonEvent_EnforcesSchema(t *testing.T) {
 	}
 }
 
+// PlanCatalogChanged (iam-catalog-admin) is validated on catalog-entitlements-q:
+// the producer's required fields, with plan code and change type left open.
+func TestValidateConsumed_PlanCatalogChanged(t *testing.T) {
+	vc, err := NewValidatingCodec(NoopCodec{})
+	require.NoError(t, err)
+	for _, body := range []string{
+		`{"code":"pro","change_type":"updated","feature_set":{"sso_enabled":true}}`,
+		`{"code":"business","change_type":"created","feature_set":{},"extra":1}`,
+	} {
+		assert.NoError(t, vc.ValidateConsumed("catalog-entitlements-q", "PlanCatalogChanged", []byte(body)), body)
+	}
+	for name, body := range map[string]string{
+		"missing code":        `{"change_type":"updated","feature_set":{}}`,
+		"empty code":          `{"code":"","change_type":"updated","feature_set":{}}`,
+		"missing feature_set": `{"code":"pro","change_type":"updated"}`,
+	} {
+		err := vc.ValidateConsumed("catalog-entitlements-q", "PlanCatalogChanged", []byte(body))
+		assert.Error(t, err, name)
+		assert.False(t, errors.Is(err, ErrNoSchema), name)
+	}
+}
+
 // TenantReactivated has two producers with different contracts; the schema
 // is chosen by queue.
 func TestValidateConsumed_TenantReactivated_ScopedByQueue(t *testing.T) {

@@ -371,7 +371,7 @@ func main() {
 		effectSvc, trialSvc, addonSvc, log)
 	tenantConsumer := consumeradapter.NewTenantEventConsumer(
 		mustInbox(consumeradapter.TenantConsumerName),
-		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc).WithTenantForgetter(effectSvc)
+		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc).WithOverridePurger(overrideSvc).WithTenantForgetter(effectSvc)
 	// ENT-D13e: conversion resets the token counter (Product, P-6 Option B,
 	// 30 Nov 2026). On by default; false is the rollback state, and only
 	// together with Usage & Metering, which must hold the same value (its §8.8).
@@ -382,7 +382,7 @@ func main() {
 		mustInbox(consumeradapter.CatalogConsumerName), catalogSvc, cache, log)
 	membershipConsumer := consumeradapter.NewMembershipConsumer(
 		mustInbox(consumeradapter.MembershipConsumerName),
-		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc).WithTenantForgetter(effectSvc)
+		effectSvc, trialSvc, log).WithAddonForfeiter(addonSvc).WithOverridePurger(overrideSvc).WithTenantForgetter(effectSvc)
 
 	for _, wiring := range []struct {
 		envKey   string

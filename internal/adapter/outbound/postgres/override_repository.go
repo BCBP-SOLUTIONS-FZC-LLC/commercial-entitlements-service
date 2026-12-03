@@ -68,6 +68,26 @@ func (r *OverrideRepository) Delete(ctx context.Context, tenantID uuid.UUID, key
 	})
 }
 
+// DeleteAllForTenant deletes every override of the tenant and returns the rows
+// this statement deleted. A transaction that waits on another's row locks and
+// finds the rows gone after it commits gets none back.
+func (r *OverrideRepository) DeleteAllForTenant(ctx context.Context, tenantID uuid.UUID) ([]domain.Override, error) {
+	var out []domain.Override
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		rows, err := tx.Query(ctx, `
+			DELETE FROM entitlement_overrides
+			WHERE tenant_id=$1
+			RETURNING tenant_id, limit_key, value, reason, set_by, expires_at, record_version, created_at, updated_at`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		out, err = collectOverrides(rows)
+		return err
+	})
+	return out, err
+}
+
 // Get returns the override for a tenant+key, or ErrOverrideNotFound.
 func (r *OverrideRepository) Get(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) (*domain.Override, error) {
 	var o domain.Override

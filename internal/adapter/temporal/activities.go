@@ -2,9 +2,12 @@ package temporal
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
@@ -63,6 +66,12 @@ func (a *Activities) RecomputeEntitlementsActivity(ctx context.Context, tenantID
 	tenantID, err := uuid.Parse(tenantIDStr)
 	if err != nil {
 		return err
+	}
+	// The cause is stored in the effective_set_cause enum: an unknown one
+	// would fail the snapshot write on every retry, so refuse it up front.
+	if !slices.Contains(domain.EffectiveSetCauses, domain.EffectiveSetCause(cause)) {
+		return temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("unknown effective set cause %q", cause), "InvalidCause", nil)
 	}
 	_, err = a.effectSvc.Recompute(ctx, tenantID, domain.EffectiveSetCause(cause))
 	return err

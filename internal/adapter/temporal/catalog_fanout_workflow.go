@@ -5,6 +5,8 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 )
 
 const (
@@ -38,7 +40,7 @@ func CatalogFanoutWorkflow(ctx workflow.Context, input CatalogFanoutInput) error
 
 	futures := make([]workflow.Future, 0, len(tenantIDs))
 	for _, id := range tenantIDs {
-		f := workflow.ExecuteActivity(ctx, (*Activities).RecomputeEntitlementsActivity, id, CatalogFanoutWorkflowType)
+		f := workflow.ExecuteActivity(ctx, (*Activities).RecomputeEntitlementsActivity, id, string(domain.CauseCatalogRefresh))
 		futures = append(futures, f)
 	}
 

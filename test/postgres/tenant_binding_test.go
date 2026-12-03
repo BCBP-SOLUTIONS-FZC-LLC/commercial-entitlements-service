@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -203,4 +204,113 @@ func TestTenantBinding_NoTenantSeesNoRows(t *testing.T) {
 	packs, err = e.addons.ListActiveByTenantAndKey(bound(tenantID), tenantID, domain.LimitKeyLLMTokenQuotaMonthly)
 	require.NoError(t, err)
 	assert.Len(t, packs, 1, "bound call")
+}
+
+// TenantMembershipsPurged deletes the tenant's overrides inside the consumer's
+// inbox transaction, as the app role with the tenant bound on join (LLD §15.2
+// step 1); the history keeps a "removed" row (B-2) and another tenant's
+// overrides are untouched.
+func TestTenantBinding_PurgeOverridesInInboxTransaction(t *testing.T) {
+	t.Parallel()
+	appPool, _, _, _ := setupProductionGUCDB(t)
+	tx := pgadapter.NewTxRunner(appPool, idempotencyNoopPublisher{})
+	overrides := pgadapter.NewOverrideRepository(appPool)
+	effectSvc := service.NewEffectiveSetService(pgadapter.NewSnapshotRepository(appPool), overrides,
+		pgadapter.NewAddonRepository(appPool), pgadapter.NewTrialRepository(appPool), refundCatalog{}, refundIAM{}, nil, tx).
+		WithLogger(port.NopLogger{})
+	svc := service.NewOverrideService(overrides, effectSvc, tx).WithLogger(port.NopLogger{})
+	inbox, err := pgadapter.NewIdempotencyRepository(appPool, idempotencyNoopPublisher{}, "membership-entitlements-q")
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	tenantID, other := uuid.New(), uuid.New()
+	val := int64(9)
+	for _, tid := range []uuid.UUID{tenantID, other} {
+		_, err := svc.SetOverride(ctx, port.SetOverrideRequest{
+			TenantID: tid, LimitKey: domain.LimitKeyTenderLimit, Value: &val, Reason: "seed", SetBy: uuid.New(),
+		})
+		require.NoError(t, err)
+	}
+
+	_, err = inbox.ProcessOnce(ctx, uuid.NewString(), "TenantMembershipsPurged", func(txCtx context.Context) error {
+		n, err := svc.PurgeOverridesForTenant(txCtx, tenantID)
+		if err == nil && n != 1 {
+			t.Errorf("purged %d overrides, want 1", n)
+		}
+		return err
+	})
+	require.NoError(t, err)
+
+	left, err := overrides.ListByTenant(bound(tenantID), tenantID)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	kept, err := overrides.ListByTenant(bound(other), other)
+	require.NoError(t, err)
+	assert.Len(t, kept, 1)
+	hist, err := overrides.ListHistory(bound(tenantID), tenantID, domain.LimitKeyTenderLimit)
+	require.NoError(t, err)
+	require.Len(t, hist, 2)
+	assert.Equal(t, domain.ActionRemoved, hist[0].Action, "newest first")
+	assert.Equal(t, "tenant purged", hist[0].Reason)
+}
+
+// Both queues deliver TenantMembershipsPurged, usually at the same moment.
+// Whichever transaction deletes the overrides writes the history; the other's
+// DELETE … RETURNING finds nothing after the first commits, so the retained
+// history (B-2) gets exactly one "removed" row per override.
+func TestTenantBinding_ConcurrentPurgesWriteHistoryOnce(t *testing.T) {
+	t.Parallel()
+	appPool, _, _, _ := setupProductionGUCDB(t)
+	tx := pgadapter.NewTxRunner(appPool, idempotencyNoopPublisher{})
+	overrides := pgadapter.NewOverrideRepository(appPool)
+	effectSvc := service.NewEffectiveSetService(pgadapter.NewSnapshotRepository(appPool), overrides,
+		pgadapter.NewAddonRepository(appPool), pgadapter.NewTrialRepository(appPool), refundCatalog{}, refundIAM{}, nil, tx).
+		WithLogger(port.NopLogger{})
+	svc := service.NewOverrideService(overrides, effectSvc, tx).WithLogger(port.NopLogger{})
+
+	ctx := context.Background()
+	tenantID := uuid.New()
+	val := int64(3)
+	for _, k := range []domain.LimitKey{domain.LimitKeyTenderLimit, domain.LimitKeyWorkflowTemplateLimit} {
+		_, err := svc.SetOverride(ctx, port.SetOverrideRequest{TenantID: tenantID, LimitKey: k, Value: &val, Reason: "seed", SetBy: uuid.New()})
+		require.NoError(t, err)
+	}
+
+	eventID := uuid.NewString()
+	queues := []string{"tenant-entitlements-q", "membership-entitlements-q"}
+	purged := make([]int, len(queues))
+	errs := make([]error, len(queues))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, q := range queues {
+		inbox, err := pgadapter.NewIdempotencyRepository(appPool, idempotencyNoopPublisher{}, q)
+		require.NoError(t, err)
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, errs[i] = inbox.ProcessOnce(ctx, eventID, "TenantMembershipsPurged", func(txCtx context.Context) error {
+				n, err := svc.PurgeOverridesForTenant(txCtx, tenantID)
+				purged[i] = n
+				return err
+			})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	assert.Equal(t, 2, purged[0]+purged[1], "the two overrides are deleted once in total")
+
+	for _, k := range []domain.LimitKey{domain.LimitKeyTenderLimit, domain.LimitKeyWorkflowTemplateLimit} {
+		hist, err := overrides.ListHistory(bound(tenantID), tenantID, k)
+		require.NoError(t, err)
+		removed := 0
+		for _, h := range hist {
+			if h.Action == domain.ActionRemoved {
+				removed++
+			}
+		}
+		assert.Equal(t, 1, removed, "one removed row for %s", k)
+	}
 }

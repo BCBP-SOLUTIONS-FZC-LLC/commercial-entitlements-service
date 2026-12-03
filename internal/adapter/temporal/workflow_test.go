@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 )
 
 // newWorkflowEnv creates a TestWorkflowEnvironment with the Activities struct
@@ -55,9 +57,9 @@ func TestCatalogFanoutWorkflow_WithTenants_RecomputesAll(t *testing.T) {
 		Return([]string{id1, id2}, nil).Once()
 
 	// Both recompute calls must happen (order not guaranteed by fan-out).
-	env.OnActivity("RecomputeEntitlementsActivity", mock.Anything, id1, CatalogFanoutWorkflowType).
+	env.OnActivity("RecomputeEntitlementsActivity", mock.Anything, id1, string(domain.CauseCatalogRefresh)).
 		Return(nil).Once()
-	env.OnActivity("RecomputeEntitlementsActivity", mock.Anything, id2, CatalogFanoutWorkflowType).
+	env.OnActivity("RecomputeEntitlementsActivity", mock.Anything, id2, string(domain.CauseCatalogRefresh)).
 		Return(nil).Once()
 
 	env.ExecuteWorkflow(CatalogFanoutWorkflow, CatalogFanoutInput{PlanCode: "enterprise"})
@@ -95,7 +97,7 @@ func TestCatalogFanoutWorkflow_RecomputeActivityError_ReturnsLastError(t *testin
 	env.OnActivity("ListTenantsByPlanActivity", mock.Anything, "pro").
 		Return([]string{id1}, nil).Once()
 	// Allow retries: mock without a call-count limit.
-	env.OnActivity("RecomputeEntitlementsActivity", mock.Anything, id1, CatalogFanoutWorkflowType).
+	env.OnActivity("RecomputeEntitlementsActivity", mock.Anything, id1, string(domain.CauseCatalogRefresh)).
 		Return(sentinel)
 
 	env.ExecuteWorkflow(CatalogFanoutWorkflow, CatalogFanoutInput{PlanCode: "pro"})

@@ -122,6 +122,11 @@ jobs:
       - name: Database access check
         run: bash .github/scripts/check-database-access.sh
 
+      # Logs, metrics and traces go through platform-gincommon only: no other
+      # logger, no stdout/stderr writes, no direct Prometheus or OpenTelemetry.
+      - name: Telemetry check
+        run: bash .github/scripts/check-telemetry.sh
+
       - name: Format check
         run: |
           unformatted=$(gofmt -l .)

@@ -131,7 +131,10 @@ help:
 	@echo "  make build               - compile all 6 binaries to bin/"
 	@echo "  make cover               - coverage HTML report"
 	@echo "  make cover-func          - coverage summary by function"
-	@echo "  make ci                  - tidy + fmt-check + vet + lint + arch-lint + check-metrics + test-ci + build"
+	@echo "  make ci                  - tidy + fmt-check + vet + lint + arch-lint + check-metrics + check-telemetry + check-database + check-events + test-ci + build"
+	@echo "  make check-events        - events, outbox, dedup only through platform-events"
+	@echo "  make check-database      - database access only through platform-pgcommon"
+	@echo "  make check-telemetry     - logs, metrics, traces only through platform-gincommon"
 	@echo "  make helm-check          - helm lint + template (3 value combos) + kubeconform"
 	@echo "  make docker-up           - start local infra: postgres + pgbouncer + valkey + floci + temporal"
 	@echo "  make docker-down         - stop local containers"
@@ -139,6 +142,7 @@ help:
 	@echo "  make vuln-check          - govulncheck on internal + cmd"
 	@echo "  make trivy               - build the image and Trivy-scan it like CI (CRITICAL/HIGH/UNKNOWN, fixed only)"
 	@echo "  make check-metrics       - validate metric names, labels, suffixes, and tier compliance"
+	@echo "  make alerts-test         - promtool check + unit tests for deploy/observability/app-alerts.yml"
 	@echo "  make metrics-lint        - platform-gincommon metricslint over a real /metrics scrape"
 	@echo "  make metrics-inventory   - regenerate docs/observability/metric-registry.md"
 	@echo "  make extract-schemas     - derive internal/adapter/outbound/eventbus/schemas/*.json from api/asyncapi.yaml"
@@ -234,6 +238,35 @@ metrics-inventory:
 .PHONY: check-metrics
 check-metrics:
 	bash scripts/check-metrics.sh
+
+# check-events: events, outbox and dedup go through platform-events only
+# (no SNS/SQS SDK, Glue SDK only for the registry lookup, no hand-built
+# envelopes, no SQL on outbox_events / outbox_dead_letters / processed_events).
+.PHONY: check-events
+check-events:
+	bash .github/scripts/check-events-platform.sh
+	bash .github/scripts/check-outbox-access.sh
+	bash .github/scripts/check-forbidden-events-bypass.sh
+
+# check-database: database connections, configuration and operations go
+# through platform-pgcommon only (no other driver, pool or migrator, no direct
+# DATABASE_URL/PG_* reads, no hand-rolled SQLSTATE checks).
+.PHONY: check-database
+check-database:
+	bash .github/scripts/check-database-access.sh
+
+# check-telemetry: logs, metrics and traces go through platform-gincommon only
+# (no other logger, no stdout/stderr writes, no direct Prometheus or OTel).
+.PHONY: check-telemetry
+check-telemetry:
+	bash .github/scripts/check-telemetry.sh
+
+# alerts-test: validate deploy/observability/app-alerts.yml and run its promtool
+# unit tests (needs promtool on PATH).
+.PHONY: alerts-test
+alerts-test:
+	promtool check rules deploy/observability/app-alerts.yml
+	promtool test rules deploy/observability/app-alerts.test.yml
 
 # arch-lint: enforce .go-arch-lint.yml component boundaries — the same script
 # CI's validate-test.yml runs.
@@ -400,7 +433,7 @@ docker-build:
 # -----------------------------
 
 .PHONY: ci
-ci: tidy fmt-check vet lint arch-lint check-metrics test-ci build
+ci: tidy fmt-check vet lint arch-lint check-metrics check-telemetry check-database check-events test-ci build
 
 # helm-check: lint, render 3 values combos, and kubeconform-validate the chart.
 # Mirrors what validate-quality.yml runs in CI.

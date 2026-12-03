@@ -32,9 +32,16 @@ func main() {
 	}
 	log := port.NewSlogStyleLogger(rawLog)
 
-	migrationDSN := pgadapter.MigrationDSNFromEnv()
+	// Read by pgcommon: MIGRATION_DATABASE_URL, a direct (non-PgBouncer),
+	// DDL-privileged connection. Required outside local dev; there the app
+	// DSN is the fallback.
+	migrationDSN, err := pgadapter.MigrationDSN(logEnv == "dev")
+	if err != nil {
+		log.Error("no migration DSN", "error", err.Error())
+		os.Exit(1)
+	}
 	if migrationDSN == "" {
-		log.Error("no database DSN — set DATABASE_URL or PG_HOST/PG_USER/PG_PASSWORD")
+		log.Error("no database DSN — set MIGRATION_DATABASE_URL, or DATABASE_URL / PG_* in local dev")
 		os.Exit(1)
 	}
 

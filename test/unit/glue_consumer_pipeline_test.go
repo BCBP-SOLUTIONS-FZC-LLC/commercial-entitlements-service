@@ -153,7 +153,7 @@ func runBillingPipeline(t *testing.T, msgs []sqstypes.Message, cond func(*oneSho
 
 	sqsClient := &oneShotSQS{pending: msgs}
 	dlq := &recordingDLQ{}
-	cons, err := sqspipeline.NewConsumer(
+	cons, err := sqspipeline.NewConsumerWithClient(
 		eventcfg.SQSConfigEnv{QueueURL: pipelineQueueURL, Region: "eu-west-1", Concurrency: 1, WaitSeconds: 0},
 		sqsClient,
 		sqspipeline.Handler(consumer.BillingConsumerName, billing.Handle, validator, dlq, port.NopLogger{}),

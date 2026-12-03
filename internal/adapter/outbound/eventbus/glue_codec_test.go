@@ -15,96 +15,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
+
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 )
 
-// ── Decode ────────────────────────────────────────────────────────────────
-
-func TestGlueCodec_Decode_ValidHeader_ReturnsPayload(t *testing.T) {
-	// Build a minimal valid 18-byte Glue header followed by JSON payload.
-	versionID := uuid.New()
-	payload := []byte(`{"tenant_id":"abc"}`)
-	encoded, err := prependGlueHeader(versionID.String(), payload)
-	require.NoError(t, err)
-
-	g := &GlueCodec{versionCache: map[string]string{}}
-	decoded, err := g.Decode(context.Background(), "some_schema", encoded)
-	require.NoError(t, err)
-	assert.Equal(t, json.RawMessage(payload), decoded)
-}
-
-func TestGlueCodec_Decode_TooShort_ReturnsError(t *testing.T) {
-	g := &GlueCodec{versionCache: map[string]string{}}
-	_, err := g.Decode(context.Background(), "some_schema", []byte{0x03, 0x00})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "too short")
-}
-
-func TestGlueCodec_Decode_WrongFirstByte_ReturnsError(t *testing.T) {
-	// 18 bytes but wrong magic byte.
-	encoded := make([]byte, glueHeaderSize+5)
-	encoded[0] = 0xFF // wrong magic
-	g := &GlueCodec{versionCache: map[string]string{}}
-	_, err := g.Decode(context.Background(), "some_schema", encoded)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unexpected header byte")
-}
-
-func TestGlueCodec_Decode_ExactlyHeaderSize_EmptyPayload(t *testing.T) {
-	// A message that is exactly the header with no payload body.
-	versionID := uuid.New()
-	encoded, err := prependGlueHeader(versionID.String(), []byte{})
-	require.NoError(t, err)
-	require.Len(t, encoded, glueHeaderSize)
-
-	g := &GlueCodec{versionCache: map[string]string{}}
-	decoded, err := g.Decode(context.Background(), "some_schema", encoded)
-	require.NoError(t, err)
-	assert.Empty(t, decoded)
-}
-
-// ── prependGlueHeader ─────────────────────────────────────────────────────
-
-func TestPrependGlueHeader_ValidUUID_ProducesCorrectLength(t *testing.T) {
-	versionID := uuid.New().String()
-	payload := []byte(`{"key":"value"}`)
-	out, err := prependGlueHeader(versionID, payload)
-	require.NoError(t, err)
-	assert.Len(t, out, glueHeaderSize+len(payload))
-}
-
-func TestPrependGlueHeader_FirstByteIsVersion(t *testing.T) {
-	out, err := prependGlueHeader(uuid.New().String(), []byte(`{}`))
-	require.NoError(t, err)
-	assert.Equal(t, glueHeaderVersion, out[0])
-}
-
-func TestPrependGlueHeader_SecondByteIsNoCompression(t *testing.T) {
-	out, err := prependGlueHeader(uuid.New().String(), []byte(`{}`))
-	require.NoError(t, err)
-	assert.Equal(t, glueNoCompression, out[1])
-}
-
-func TestPrependGlueHeader_BytesAfterHeaderMatchPayload(t *testing.T) {
-	payload := []byte(`{"result":42}`)
-	out, err := prependGlueHeader(uuid.New().String(), payload)
-	require.NoError(t, err)
-	assert.Equal(t, payload, out[glueHeaderSize:])
-}
-
-func TestPrependGlueHeader_InvalidUUID_ReturnsError(t *testing.T) {
-	_, err := prependGlueHeader("not-a-uuid", []byte(`{}`))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "parse schema version UUID")
-}
-
-func TestPrependGlueHeader_UUIDEmbeddedCorrectly(t *testing.T) {
-	id := uuid.New()
-	out, err := prependGlueHeader(id.String(), []byte(`{}`))
-	require.NoError(t, err)
-	// bytes 2–17 (16 bytes) are the UUID in raw form.
-	assert.Equal(t, id[:], out[2:18])
-}
+// The codec itself (version resolution, Glue framing, fail-fast) is
+// platform-events' events.GlueCodec; these tests cover what this package
+// supplies (definitions, the Glue client adapter) and the codec built from it.
 
 // ── asciiEscape ───────────────────────────────────────────────────────────
 
@@ -169,49 +87,6 @@ func TestAllSchemaNames_Containstenant_entitlements_changed(t *testing.T) {
 	assert.True(t, found, "tenant_entitlements_changed must be listed as a produced-event schema")
 }
 
-// ── round-trip via prependGlueHeader + Decode ─────────────────────────────
-
-func TestGlueCodec_RoundTrip_PrependThenDecode(t *testing.T) {
-	versionID := uuid.New()
-	original := json.RawMessage(`{"tenant_id":"` + uuid.New().String() + `","version":7}`)
-
-	encoded, err := prependGlueHeader(versionID.String(), original)
-	require.NoError(t, err)
-
-	g := &GlueCodec{versionCache: map[string]string{}}
-	decoded, err := g.Decode(context.Background(), "tenant_entitlements_changed", encoded)
-	require.NoError(t, err)
-	assert.Equal(t, original, decoded)
-}
-
-// ── versionID (cache hit path) ────────────────────────────────────────────
-
-func TestGlueCodec_VersionID_CacheHit_ReturnsWithoutNetworkCall(t *testing.T) {
-	expectedID := uuid.New().String()
-	g := &GlueCodec{
-		versionCache: map[string]string{
-			"tenant_entitlements_changed": expectedID,
-		},
-	}
-	id, err := g.versionID(context.Background(), "tenant_entitlements_changed")
-	require.NoError(t, err)
-	assert.Equal(t, expectedID, id)
-}
-
-// ── Encode error path (unknown schema name, cache miss) ───────────────────
-
-func TestGlueCodec_Encode_UnknownSchema_ReturnsError(t *testing.T) {
-	// registeredDefinition will fail for a schema name not in the embedded FS.
-	// This exercises the error path in fetchVersionID without needing a live client.
-	g := &GlueCodec{
-		client:       nil,
-		registryName: "test-registry",
-		versionCache: map[string]string{},
-	}
-	_, _, err := g.Encode(context.Background(), "NonExistentSchemaForTest", []byte(`{}`))
-	require.Error(t, err, "Encode must fail when no embedded schema file exists for the given name")
-}
-
 // ── registeredDefinition (embedded FS) ───────────────────────────────────
 
 func TestRegisteredDefinition_KnownSchema_ReturnsNonEmpty(t *testing.T) {
@@ -234,40 +109,6 @@ func TestRegisteredDefinition_ResultIsASCII(t *testing.T) {
 	}
 }
 
-// ── Encode cache-hit path ─────────────────────────────────────────────────
-//
-// NewGlueCodec populates versionCache at construction time (startup). A second
-// call to Encode for the same schema name must hit the RLock/cache-hit branch
-// inside versionID without issuing another network call. We verify this by
-// constructing a GlueCodec with a pre-populated versionCache (skipping the
-// real Glue client) and calling Encode twice — both calls must succeed and
-// return identical version IDs.
-
-func TestGlueCodec_Encode_SecondCallHitsCache(t *testing.T) {
-	expectedVersionID := uuid.New().String()
-	g := &GlueCodec{
-		client:       nil, // no network — cache must be used
-		registryName: "test-registry",
-		versionCache: map[string]string{
-			"tenant_entitlements_changed": expectedVersionID,
-		},
-	}
-
-	payload := json.RawMessage(`{"tenant_id":"` + uuid.New().String() + `","version":1}`)
-
-	// First call: cache hit.
-	out1, vid1, err := g.Encode(context.Background(), "tenant_entitlements_changed", payload)
-	require.NoError(t, err)
-	assert.Equal(t, expectedVersionID, vid1, "first Encode must return the cached version ID")
-	assert.Len(t, out1, glueHeaderSize+len(payload), "output length must be header + payload")
-
-	// Second call: must also hit the cache (not attempt a nil client call).
-	out2, vid2, err := g.Encode(context.Background(), "tenant_entitlements_changed", payload)
-	require.NoError(t, err)
-	assert.Equal(t, expectedVersionID, vid2, "second Encode must return the same cached version ID")
-	assert.Equal(t, out1, out2, "both Encode calls must produce identical output for the same input")
-}
-
 // ── eventTypeFromSchemaFile — unmapped filename ───────────────────────────
 
 func TestEventTypeFromSchemaFile_MappedFilename_ReturnsConstant(t *testing.T) {
@@ -284,32 +125,6 @@ func TestEventTypeFromSchemaFile_UnmappedFilename_StripsExtension(t *testing.T) 
 func TestEventTypeFromSchemaFile_NoExtension_ReturnsAsIs(t *testing.T) {
 	name := eventTypeFromSchemaFile("no_extension")
 	assert.Equal(t, "no_extension", name)
-}
-
-// ── AllSchemaNames ────────────────────────────────────────────────────────
-
-func TestAllSchemaNames_ReturnsProducedEventNames(t *testing.T) {
-	names, err := AllSchemaNames()
-	require.NoError(t, err)
-	assert.NotEmpty(t, names)
-	assert.Contains(t, names, domain.EventTypeTenantEntitlementsChanged)
-}
-
-// ── versionID — cache-miss then cache-write ────────────────────────────────
-
-func TestGlueCodec_VersionID_CacheMiss_PopulatesCache(t *testing.T) {
-	// Pre-condition: empty cache. When fetchVersionID is called it sets the cache.
-	// Since we don't have a real Glue client, fetchVersionID will error out.
-	// But the cache-miss branch (reading with RLock, finding nothing, then writing)
-	// is exercised before the error is returned.
-	g := &GlueCodec{
-		client:       nil,
-		registryName: "test-registry",
-		versionCache: map[string]string{},
-	}
-	_, err := g.versionID(context.Background(), "unknown_schema")
-	// nil client → fetchVersionID will panic or error; just verify the branch was reached.
-	assert.Error(t, err) // Any error is fine — we just need coverage.
 }
 
 // ── NewGlueCodec — fake Glue API server ───────────────────────────────────
@@ -379,36 +194,32 @@ func startFakeGlueServer(t *testing.T, statusCode int, responseBody string) *glu
 	})
 }
 
-func TestGlueCodec_Encode_FakeServer_Success(t *testing.T) {
+// The codec built by NewGlueCodec stamps the version the registry returned for
+// this binary's definition and frames the payload in the Glue wire format,
+// which platform-events' GlueDecodeCodec reads back.
+func TestNewGlueCodec_FakeServer_EncodeStampsVersionAndFrames(t *testing.T) {
 	versionID := uuid.New().String()
-	client := startFakeGlueServer(t, 200,
-		`{"SchemaVersionId":"`+versionID+`","Status":"AVAILABLE"}`)
-
-	// Create codec with an empty cache (versionID not pre-populated).
-	g := &GlueCodec{
-		client:       client,
-		registryName: "test-registry",
-		versionCache: map[string]string{},
-	}
+	client := startFakeGlueServer(t, 200, `{"SchemaVersionId":"`+versionID+`","Status":"AVAILABLE"}`)
+	codec, err := NewGlueCodec(context.Background(), client, "test-registry",
+		[]string{domain.EventTypeTenantEntitlementsChanged})
+	require.NoError(t, err)
 
 	payload := json.RawMessage(`{"tenant_id":"` + uuid.New().String() + `","version":1}`)
-	out, vid, err := g.Encode(context.Background(), "tenant_entitlements_changed", payload)
+	out, vid, err := codec.Encode(context.Background(), domain.EventTypeTenantEntitlementsChanged, payload)
 	require.NoError(t, err)
-	assert.Equal(t, versionID, vid, "returned version ID must match the fake server's response")
-	assert.Len(t, out, glueHeaderSize+len(payload))
+	assert.Equal(t, versionID, vid)
+	assert.Equal(t, byte(0x03), out[0], "Glue header version byte")
+
+	back, err := events.GlueDecodeCodec{}.Decode(context.Background(), domain.EventTypeTenantEntitlementsChanged, out)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(payload), string(back))
+
+	_, _, err = codec.Encode(context.Background(), "not_configured", payload)
+	assert.ErrorIs(t, err, events.ErrGlueNoSchema, "an event type it was not built for is refused")
 }
 
-// TestGlueCodec_Encode_InvalidCachedUUID covers the prependGlueHeader error
-// path in Encode by injecting a malformed UUID into the version cache.
-func TestGlueCodec_Encode_InvalidCachedUUID_ReturnsError(t *testing.T) {
-	g := &GlueCodec{
-		client:       nil,
-		registryName: "test-registry",
-		versionCache: map[string]string{
-			"tenant_entitlements_changed": "not-a-valid-uuid", // invalid UUID → prependGlueHeader fails
-		},
-	}
-	payload := json.RawMessage(`{"tenant_id":"` + uuid.New().String() + `"}`)
-	_, _, err := g.Encode(context.Background(), "tenant_entitlements_changed", payload)
-	require.Error(t, err, "Encode with invalid cached UUID must fail in prependGlueHeader")
+func TestNewGlueCodec_UnknownSchemaName_FailsBeforeCallingGlue(t *testing.T) {
+	_, err := NewGlueCodec(context.Background(), nil, "test-registry", []string{"NonExistentSchemaXYZ"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no embedded schema file")
 }

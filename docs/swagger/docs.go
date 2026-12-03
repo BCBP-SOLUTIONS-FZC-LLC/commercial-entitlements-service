@@ -24,7 +24,8 @@ const docTemplate = `{
         "/api/v1/internal/tenants/{id}/entitlements": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "entitlements"
@@ -55,7 +56,8 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "internal"
@@ -89,22 +91,19 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     },
                     "401": {
                         "description": "No x-service-token and no admitted mTLS principal",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     },
                     "403": {
                         "description": "Caller is not commercial-usage-metering (UM-OQ-3)",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -113,7 +112,8 @@ const docTemplate = `{
         "/api/v1/internal/tenants/{id}/entitlements/recompute": {
             "post": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "entitlements"
@@ -141,7 +141,8 @@ const docTemplate = `{
         "/api/v1/internal/tenants/{id}/plans/current": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "internal"
@@ -173,15 +174,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -190,7 +189,8 @@ const docTemplate = `{
         "/api/v1/operator/plans": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "plans"
@@ -215,7 +215,8 @@ const docTemplate = `{
         "/api/v1/operator/plans/{planCode}/refresh": {
             "post": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "plans"
@@ -240,15 +241,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -257,7 +256,8 @@ const docTemplate = `{
         "/api/v1/operator/quota-addon-shortfalls": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "shortfalls"
@@ -293,8 +293,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -303,7 +302,8 @@ const docTemplate = `{
         "/api/v1/operator/tenants/{id}/entitlements/addons": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "addons"
@@ -331,15 +331,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -349,7 +347,8 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "addons"
@@ -383,8 +382,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -393,7 +391,8 @@ const docTemplate = `{
         "/api/v1/operator/tenants/{id}/entitlements/addons/drawdowns": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "addons"
@@ -427,8 +426,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -437,7 +435,8 @@ const docTemplate = `{
         "/api/v1/operator/tenants/{id}/entitlements/addons/shortfalls": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "shortfalls"
@@ -471,8 +470,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -521,15 +519,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -538,7 +534,8 @@ const docTemplate = `{
         "/api/v1/operator/tenants/{id}/entitlements/overrides": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "overrides"
@@ -566,8 +563,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -576,7 +572,8 @@ const docTemplate = `{
         "/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "overrides"
@@ -608,8 +605,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -619,7 +615,8 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "overrides"
@@ -660,8 +657,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -694,8 +690,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -704,7 +699,8 @@ const docTemplate = `{
         "/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}/history": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "overrides"
@@ -739,8 +735,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -749,7 +744,8 @@ const docTemplate = `{
         "/api/v1/operator/tenants/{id}/entitlements/trial-overrides": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "trial"
@@ -783,7 +779,8 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "trial"
@@ -824,8 +821,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -858,8 +854,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -868,7 +863,8 @@ const docTemplate = `{
         "/api/v1/operator/tenants/{id}/entitlements/trial-profile": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "trial"
@@ -893,8 +889,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -904,7 +899,8 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "trial"
@@ -938,8 +934,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -965,8 +960,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -978,7 +972,8 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "shortfalls"
@@ -1026,22 +1021,19 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
                         }
                     }
                 }
@@ -1050,7 +1042,8 @@ const docTemplate = `{
         "/api/v1/tenants/{id}/entitlements": {
             "get": {
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "entitlements"
@@ -1077,6 +1070,71 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_internal_problem.FieldError": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "Code is an optional stable, machine-readable code for this field error (upper\nsnake case, e.g. \"DUPLICATE_SEQUENCE_FLOW\"). Serialised only when set.",
+                    "type": "string"
+                },
+                "field": {
+                    "description": "Field is the JSON path of the invalid field (e.g. \"deadline\", \"items[0].sku\").",
+                    "type": "string"
+                },
+                "message": {
+                    "description": "Message is a fixed phrase (\"is required\", \"must be in the future\"). It never\nechoes the rejected value, which may be PII.",
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem": {
+            "type": "object",
+            "properties": {
+                "detail": {
+                    "description": "Detail is a sentence the service wrote about this occurrence. It never\ncarries exception text, SQL, secrets or tenant information.",
+                    "type": "string"
+                },
+                "errorCode": {
+                    "description": "ErrorCode is the stable, upper snake case, machine-readable code.",
+                    "type": "string"
+                },
+                "instance": {
+                    "description": "Instance is the request path (never the query string, which may carry tokens).",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is the HTTP status code; it always equals the response status.",
+                    "type": "integer"
+                },
+                "tenantId": {
+                    "description": "TenantID is set only for a request with a verified tenant context.",
+                    "type": "string"
+                },
+                "timestamp": {
+                    "description": "Timestamp is when the problem was created, formatted with TimestampLayout.",
+                    "type": "string"
+                },
+                "title": {
+                    "description": "Title is the short, fixed summary of the type. It never varies per occurrence.",
+                    "type": "string"
+                },
+                "traceId": {
+                    "description": "TraceID correlates the response with the server's logs and traces.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is the absolute, stable type URI ({base}/{domain}/{error}), or\n\"about:blank\" for a status without a registered type (RFC 9457 §4.2.1).",
+                    "type": "string"
+                },
+                "validationErrors": {
+                    "description": "ValidationErrors lists the invalid fields of a validation-failed problem.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_internal_problem.FieldError"
+                    }
+                }
+            }
+        },
         "http.AddAddonBody": {
             "type": "object",
             "required": [

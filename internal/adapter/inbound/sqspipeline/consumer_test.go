@@ -221,7 +221,7 @@ func TestNewConsumer_WithStubSQSClient_ReturnsConsumer(t *testing.T) {
 		Concurrency: 1,
 	}
 	handlerFn := func(_ context.Context, _ events.Envelope[json.RawMessage]) error { return nil }
-	consumer, err := NewConsumer(env, &stubSQSClient{}, handlerFn, nil, nopLogger{})
+	consumer, err := NewConsumerWithClient(env, &stubSQSClient{}, handlerFn, nil, nopLogger{})
 	require.NoError(t, err)
 	assert.NotNil(t, consumer)
 }
@@ -234,7 +234,24 @@ func TestNewConsumer_WithDLQ_ReturnsConsumer(t *testing.T) {
 	}
 	handlerFn := func(_ context.Context, _ events.Envelope[json.RawMessage]) error { return nil }
 	dlq := &fakeDLQ{resolved: "https://sqs.us-east-1.amazonaws.com/123456789012/test-queue-dlq"}
-	consumer, err := NewConsumer(env, &stubSQSClient{}, handlerFn, dlq, nopLogger{})
+	consumer, err := NewConsumerWithClient(env, &stubSQSClient{}, handlerFn, dlq, nopLogger{})
+	require.NoError(t, err)
+	assert.NotNil(t, consumer)
+}
+
+// NewConsumer lets platform-events build the SQS client from the env config
+// (region, endpoint): the service passes none.
+func TestNewConsumer_LibraryBuildsTheClient(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	env := eventcfg.SQSConfigEnv{
+		QueueURL:    "http://127.0.0.1:1/000000000000/q",
+		Region:      "eu-west-1",
+		EndpointURL: "http://127.0.0.1:1",
+		Concurrency: 1,
+	}
+	handlerFn := func(_ context.Context, _ events.Envelope[json.RawMessage]) error { return nil }
+	consumer, err := NewConsumer(env, handlerFn, nil, nopLogger{})
 	require.NoError(t, err)
 	assert.NotNil(t, consumer)
 }

@@ -6,6 +6,8 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/test/dbseed"
+	"github.com/google/uuid"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -181,3 +183,99 @@ func (nopMigrateLogger) Debug(_ string, _ map[string]any) {}
 func (nopMigrateLogger) Info(_ string, _ map[string]any)  {}
 func (nopMigrateLogger) Warn(_ string, _ map[string]any)  {}
 func (nopMigrateLogger) Error(_ string, _ map[string]any) {}
+
+// processedEventsShape reads the column type of event_id, whether event_type
+// exists and the primary key's column order.
+func processedEventsShape(t *testing.T, ctx context.Context, p *dbseed.Pool) (eventIDType string, hasEventType bool, pk string) {
+	t.Helper()
+	require.NoError(t, p.RunQueryRow(ctx, func(r pgcommon.Row) error { return r.Scan(&eventIDType) },
+		`SELECT data_type FROM information_schema.columns WHERE table_name='processed_events' AND column_name='event_id'`))
+	require.NoError(t, p.RunQueryRow(ctx, func(r pgcommon.Row) error { return r.Scan(&hasEventType) },
+		`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='processed_events' AND column_name='event_type')`))
+	require.NoError(t, p.RunQueryRow(ctx, func(r pgcommon.Row) error { return r.Scan(&pk) },
+		`SELECT string_agg(a.attname, ',' ORDER BY array_position(i.indkey, a.attnum))
+		   FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+		  WHERE i.indrelid = 'processed_events'::regclass AND i.indisprimary`))
+	return
+}
+
+// Feature:           processed_events is platform-events' inbox schema (000013)
+// Scenario:          Fresh database: MigrateSchema applies inbox.ApplySchema, then 000001..000013
+// Expected Result:   The library's shape: event_id uuid, PK (event_id, consumer), no event_type
+func TestP5Mig004_ProcessedEventsIsLibraryShape_Fresh(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ctr, err := tcpostgres.Run(ctx, postgresImage, tcpostgres.WithDatabase(dbName), tcpostgres.WithUsername("postgres"),
+		tcpostgres.WithPassword(migratorPassword), tcpostgres.BasicWaitStrategies())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ctr.Terminate(context.Background()) })
+	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	require.NoError(t, err)
+	createRoleForMigration(t, ctx, dsn)
+	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil))
+
+	p, err := dbseedNew(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	typ, hasType, pk := processedEventsShape(t, ctx, p)
+	assert.Equal(t, "uuid", typ)
+	assert.False(t, hasType)
+	assert.Equal(t, "event_id,consumer", pk)
+}
+
+// Feature:           processed_events is platform-events' inbox schema (000013)
+// Scenario:          A database with 000001's table (TEXT ids, PK (consumer, event_id),
+//
+//	event_type) and a recorded event, then MigrateSchema
+//
+// Expected Result:   Converted to the library's shape; the recorded event is kept and
+//
+//	still deduplicates through inbox.Store
+func TestP5Mig005_ProcessedEventsConvertedFromOldShape(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ctr, err := tcpostgres.Run(ctx, postgresImage, tcpostgres.WithDatabase(dbName), tcpostgres.WithUsername("postgres"),
+		tcpostgres.WithPassword(migratorPassword), tcpostgres.BasicWaitStrategies())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ctr.Terminate(context.Background()) })
+	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	require.NoError(t, err)
+	createRoleForMigration(t, ctx, dsn)
+
+	p, err := dbseedNew(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	eventID := uuid.NewString()
+	require.NoError(t, p.Exec(ctx, `CREATE TABLE processed_events (
+		consumer TEXT NOT NULL, event_id TEXT NOT NULL, event_type TEXT NOT NULL DEFAULT '',
+		processed_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (consumer, event_id))`))
+	require.NoError(t, p.Exec(ctx, `CREATE INDEX idx_processed_events_cleanup ON processed_events (processed_at)`))
+	require.NoError(t, p.Exec(ctx, `INSERT INTO processed_events (consumer, event_id, event_type) VALUES ('billing-entitlements-q', $1, 'TenantPlanChanged')`, eventID))
+
+	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil))
+
+	typ, hasType, pk := processedEventsShape(t, ctx, p)
+	assert.Equal(t, "uuid", typ)
+	assert.False(t, hasType)
+	assert.Equal(t, "event_id,consumer", pk)
+
+	store, err := pgadapter.NewIdempotencyRepository(mustPool(t, ctx, dsn), nil, "billing-entitlements-q")
+	require.NoError(t, err)
+	dup, err := store.ProcessOnce(ctx, eventID, "TenantPlanChanged", func(context.Context) error {
+		t.Fatal("an event recorded before the conversion must still be a duplicate")
+		return nil
+	})
+	require.NoError(t, err)
+	assert.True(t, dup)
+}
+
+// mustPool opens a pgcommon pool on dsn for the test.
+func mustPool(t *testing.T, ctx context.Context, dsn string) *pgcommon.Pool {
+	t.Helper()
+	cfg, _ := pgcommon.ConfigFromEnv()
+	cfg.DSN = dsn
+	pool, err := pgcommon.NewPool(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
+}

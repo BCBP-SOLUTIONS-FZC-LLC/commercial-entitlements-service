@@ -76,5 +76,8 @@ type Context struct {
 	BatchLimit             int
 	OutboxRetentionDays    int
 	ProcessedEventsTTLDays int
-	InboxConsumers         []string
+	// ShortfallReviewDays is SHORTFALL_REVIEW_DAYS: an unresolved shortfall
+	// older than this counts as overdue in the shortfall-report gauges.
+	ShortfallReviewDays int
+	InboxConsumers      []string
 }

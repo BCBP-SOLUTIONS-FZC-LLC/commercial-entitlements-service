@@ -1,6 +1,9 @@
 package metrics
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -104,7 +107,30 @@ func testRegisterAll(reg *prometheus.Registry) {
 		Help: "PostgreSQL row-level security policy violations.",
 	}, []string{"violation_type"})
 
+	DependencyRequestSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "commercial_entitlements_dependency_request_seconds",
+		Help: "Outbound HTTP dependency calls.",
+	}, []string{"dependency", "operation", "outcome"})
+	ShortfallsUnresolved = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "commercial_entitlements_addon_shortfalls_unresolved",
+		Help: "Unresolved add-on shortfalls by status.",
+	}, []string{"status"})
+	ShortfallsEscalatedUnresolved = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "commercial_entitlements_addon_shortfalls_escalated_unresolved",
+		Help: "Unresolved escalated shortfalls.",
+	})
+	ShortfallsOverdue = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "commercial_entitlements_addon_shortfalls_overdue",
+		Help: "Overdue unresolved shortfalls.",
+	})
+	ShortfallTenantsCurrentPeriod = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "commercial_entitlements_addon_shortfall_tenants_current_period",
+		Help: "Tenants with a shortfall this period.",
+	})
+
 	reg.MustRegister(
+		DependencyRequestSeconds, ShortfallsUnresolved, ShortfallsEscalatedUnresolved,
+		ShortfallsOverdue, ShortfallTenantsCurrentPeriod,
 		RecomputeTotal, RecomputeDuration,
 		OverrideSetTotal, OverrideRemoveTotal, OverrideExpireTotal,
 		AddonGrantTotal, AddonRemoveTotal, AddonExpireTotal,
@@ -387,4 +413,70 @@ func metricValue(t *testing.T, m prometheus.Metric) float64 {
 		return out.Gauge.GetValue()
 	}
 	return out.Counter.GetValue()
+}
+
+// Outbound dependency outcome: transport error or 5xx is error, 4xx failure.
+func TestDependencyOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		err    error
+		want   string
+	}{
+		{200, nil, OutcomeSuccess},
+		{204, nil, OutcomeSuccess},
+		{404, nil, OutcomeFailure},
+		{403, nil, OutcomeFailure},
+		{500, nil, OutcomeError},
+		{503, nil, OutcomeError},
+		{0, errors.New("dial tcp: refused"), OutcomeError},
+	} {
+		assert.Equal(t, tc.want, DependencyOutcome(tc.status, tc.err), "status %d err %v", tc.status, tc.err)
+	}
+}
+
+func TestObserveDependency_RecordsByOutcome(t *testing.T) {
+	ensureRegistered(t)
+	before := histogramCount(t, DependencyRequestSeconds, "iam-org-membership", "plan_context", OutcomeError)
+	ObserveDependency("iam-org-membership", "plan_context", time.Now(), 503, nil)
+	ObserveDependency("iam-org-membership", "plan_context", time.Now(), 200, nil)
+	assert.Equal(t, before+1, histogramCount(t, DependencyRequestSeconds, "iam-org-membership", "plan_context", OutcomeError))
+
+	cancelled := histogramCount(t, DependencyRequestSeconds, "iam-org-membership", "plan_context", OutcomeError)
+	ObserveDependency("iam-org-membership", "plan_context", time.Now(), 0, fmt.Errorf("get: %w", context.Canceled))
+	assert.Equal(t, cancelled, histogramCount(t, DependencyRequestSeconds, "iam-org-membership", "plan_context", OutcomeError),
+		"a call we cancelled is not a dependency error")
+
+	h := DependencyRequestSeconds
+	DependencyRequestSeconds = nil
+	t.Cleanup(func() { DependencyRequestSeconds = h })
+	assert.NotPanics(t, func() { ObserveDependency("iam-catalog-admin", "get_plan", time.Now(), 200, nil) })
+}
+
+func TestSetShortfallBacklog(t *testing.T) {
+	ensureRegistered(t)
+	SetShortfallBacklog(domain.ShortfallStats{Open: 4, UnderReview: 2, EscalatedUnresolved: 1, Overdue: 3, TenantsCurrentPeriod: 6})
+	assert.Equal(t, float64(4), metricValue(t, ShortfallsUnresolved.WithLabelValues("open")))
+	assert.Equal(t, float64(2), metricValue(t, ShortfallsUnresolved.WithLabelValues("under_review")))
+	assert.Equal(t, float64(1), metricValue(t, ShortfallsEscalatedUnresolved))
+	assert.Equal(t, float64(3), metricValue(t, ShortfallsOverdue))
+	assert.Equal(t, float64(6), metricValue(t, ShortfallTenantsCurrentPeriod))
+	SetShortfallBacklog(domain.ShortfallStats{})
+	assert.Zero(t, metricValue(t, ShortfallsUnresolved.WithLabelValues("open")), "a later run resets the gauges")
+
+	u, e, o, p := ShortfallsUnresolved, ShortfallsEscalatedUnresolved, ShortfallsOverdue, ShortfallTenantsCurrentPeriod
+	ShortfallsUnresolved, ShortfallsEscalatedUnresolved, ShortfallsOverdue, ShortfallTenantsCurrentPeriod = nil, nil, nil, nil
+	t.Cleanup(func() {
+		ShortfallsUnresolved, ShortfallsEscalatedUnresolved, ShortfallsOverdue, ShortfallTenantsCurrentPeriod = u, e, o, p
+	})
+	assert.NotPanics(t, func() { SetShortfallBacklog(domain.ShortfallStats{Open: 1}) })
+}
+
+// histogramCount reads the sample count of one histogram series.
+func histogramCount(t *testing.T, h *prometheus.HistogramVec, labels ...string) uint64 {
+	t.Helper()
+	var out dto.Metric
+	if err := h.WithLabelValues(labels...).(prometheus.Metric).Write(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out.GetHistogram().GetSampleCount()
 }

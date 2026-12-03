@@ -203,6 +203,46 @@ spec:
               already recorded for another tenant or another purchase, the refund was not applied). Find the billing_ref in the
               error log and reconcile with Billing before refunding or granting manually (ENT-O5).
 
+    - name: commercial_entitlements_dependencies
+      rules:
+        - alert: CommercialEntitlementsUpstreamErrors
+          expr: |
+            sum by (domain, service, environment, dependency) (rate(commercial_entitlements_dependency_request_seconds_count{job={{ include "commercial-entitlements.fullname" . | quote }}, outcome="error"}[5m])) > {{ .Values.upstreamErrorAlert.ratePerSecond }}
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: Calls to {{ "{{ $labels.dependency }}" }} are failing
+            description: >-
+              commercial-entitlements calls to {{ "{{ $labels.dependency }}" }} fail with a 5xx,
+              timeout or transport error at {{ "{{ $value | humanize }}" }}/s (threshold
+              {{ .Values.upstreamErrorAlert.ratePerSecond }}/s). Server calls only:
+              iam-org-membership (I-17): recomputes fail and consumed events retry towards
+              their DLQ. iam-catalog-admin (CAT-I2): plan reads on a Valkey miss fail.
+              Reconciler calls (UM-I2 settlement, the jobs' I-17/CAT-I2 reads) reach
+              Prometheus through the Pushgateway, where rate() is not meaningful; UM-I2
+              failures surface as CommercialEntitlementsAddonExpiryDeferred, job failures as
+              CommercialEntitlementsReconcilerJobFailed. Check the dependency's health and
+              this service's egress.
+
+        - alert: CommercialEntitlementsConsumerLag
+          expr: |
+            histogram_quantile(0.99, sum by (le, domain, service, environment, queue) (rate(platform_event_propagation_seconds_bucket{job={{ include "commercial-entitlements.fullname" . | quote }}}[5m]))) > {{ .Values.consumerLagAlert.p99Seconds }}
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            metric_status: proposed
+          annotations:
+            summary: Events reach {{ "{{ $labels.queue }}" }} late
+            description: >-
+              p99 time from an event's creation to its first receipt on
+              {{ "{{ $labels.queue }}" }} is {{ "{{ $value | humanizeDuration }}" }} (threshold
+              {{ .Values.consumerLagAlert.p99Seconds }} s). Entitlements lag behind Billing, Core
+              or Catalog by that much. Check the producer's outbox, the queue depth
+              (platform_queue_depth) and this consumer's processing errors.
+
     - name: commercial_entitlements_cache
       rules:
         - alert: CommercialEntitlementsCacheMissSpike
@@ -269,10 +309,57 @@ spec:
               turn FEATURE_ADDON_EXPIRY_SETTLEMENT off here, or ask Commercial to
               turn theirs on (theirs goes on first).
 
+        - alert: CommercialEntitlementsAddonShortfall
+          expr: |
+            max by (domain, service, environment) (commercial_entitlements_addon_shortfalls_unresolved{status="open"}) > 0
+              or
+            max by (domain, service, environment) (commercial_entitlements_addon_shortfall_tenants_current_period) > {{ .Values.shortfallAlert.tenantsPerPeriod }}
+          for: 0m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: Add-on shortfalls await operator review (ENT-D11)
+            description: >-
+              A Usage & Metering drawdown asked for more add-on tokens than the tenant's
+              packs held, beyond the auto-accept tolerance, and the shortfall is open; or
+              more than {{ .Values.shortfallAlert.tenantsPerPeriod }} tenants had a shortfall this
+              month, which points at a cause shared across tenants. List them with
+              ENT-O6 (GET /api/v1/operator/quota-addon-shortfalls?status=open) and give each a
+              disposition with ENT-O7.
+
+        - alert: CommercialEntitlementsAddonShortfallEscalated
+          expr: |
+            max by (domain, service, environment) (commercial_entitlements_addon_shortfalls_escalated_unresolved) > 0
+          for: 0m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: Escalated add-on shortfalls are unresolved (ENT-D12)
+            description: >-
+              {{ "{{ $value }}" }} escalated shortfalls (high value, or repeated for one tenant) await
+              a disposition. They are never auto-accepted: review with Commercial, and with
+              the cause's owner (AI team for the Gateway, Usage & Metering for late records).
+
+        - alert: CommercialEntitlementsAddonShortfallsUnresolved
+          expr: |
+            max by (domain, service, environment) (commercial_entitlements_addon_shortfalls_overdue) > 0
+          for: 0m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: Add-on shortfalls unresolved past the review window (QAS-3)
+            description: >-
+              {{ "{{ $value }}" }} shortfalls have stayed open or under review for more than
+              SHORTFALL_REVIEW_DAYS ({{ .Values.env.SHORTFALL_REVIEW_DAYS }}) days. Every shortfall
+              needs a formal disposition (ENT-O7).
+
         - alert: CommercialEntitlementsReconcilerJobFailed
           expr: |
             kube_job_status_failed{
-              job_name=~"{{ include "commercial-entitlements.fullname" . }}-(override|addon|outbox|events|quota).*"
+              job_name=~"{{ include "commercial-entitlements.fullname" . }}-(override|addon|outbox|processed|quota|catalog|shortfall).*"
             } > 0
           for: 5m
           labels:
@@ -286,15 +373,23 @@ spec:
 
         - alert: CommercialEntitlementsReconcilerJobStale
           expr: |
-            time() - kube_cronjob_status_last_schedule_time{
-              cronjob=~"{{ include "commercial-entitlements.fullname" . }}-(override|addon|outbox|events|quota).*"
-            } > 7200
+            (time() - kube_cronjob_status_last_schedule_time{
+              cronjob=~"{{ include "commercial-entitlements.fullname" . }}-(override-expiry|addon-expiry|catalog-refresh|shortfall-report)"
+            } > 7200)
+              or
+            (time() - kube_cronjob_status_last_schedule_time{
+              cronjob=~"{{ include "commercial-entitlements.fullname" . }}-(outbox-prune|processed-events-prune)"
+            } > 2 * 86400)
+              or
+            (time() - kube_cronjob_status_last_schedule_time{
+              cronjob="{{ include "commercial-entitlements.fullname" . }}-quota-reset"
+            } > 32 * 86400)
           for: 10m
           labels:
             severity: warning
             team: platform
           annotations:
-            summary: commercial-entitlements reconciler CronJob {{ "{{ $labels.cronjob }}" }} not scheduled for 2h
+            summary: commercial-entitlements reconciler CronJob {{ "{{ $labels.cronjob }}" }} not scheduled on time
             description: >-
               CronJob {{ "{{ $labels.cronjob }}" }} has not run in over 2× its expected interval.
               The CronJob controller may be stuck or the namespace may have resource pressure.

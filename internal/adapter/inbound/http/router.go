@@ -10,6 +10,7 @@ import (
 
 	apispec "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/api"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
@@ -116,13 +117,13 @@ func NewRouter(cfg RouterConfig) *Router {
 				continue
 			}
 			if err := p.Health(ctx); err != nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unhealthy", "dependency": name, "error": err.Error()})
+				notReady(c, cfg.GinConfig.Logger, "readyz", "dependency", name, err)
 				return
 			}
 		}
 		for i, p := range cfg.Consumers {
 			if err := p.Health(ctx); err != nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unhealthy", "consumer": i, "error": err.Error()})
+				notReady(c, cfg.GinConfig.Logger, "readyz", "consumer", i, err)
 				return
 			}
 		}
@@ -133,7 +134,7 @@ func NewRouter(cfg RouterConfig) *Router {
 		ctx := c.Request.Context()
 		for i, p := range cfg.Liveness {
 			if err := p.Health(ctx); err != nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unhealthy", "check": i, "error": err.Error()})
+				notReady(c, cfg.GinConfig.Logger, "livez", "check", i, err)
 				return
 			}
 		}
@@ -258,4 +259,18 @@ func registerDocsRoutes(engine *gin.Engine, docs DocsConfig) {
 		}
 		AsyncAPIHandler(c)
 	})
+}
+
+// notReady answers a failed health check with a 503 NOT_READY problem that
+// names the failing check (an extension member) but carries no error text,
+// which can hold hostnames or SQL (RFC 9457 adoption §10). The cause is
+// logged instead.
+func notReady(c *gin.Context, log gincommon.Logger, probe, kind string, which any, err error) {
+	if log != nil {
+		log.Warn("health check failed", map[string]interface{}{
+			"probe": probe, kind: which, "error": err.Error(),
+		})
+	}
+	gincommon.AbortWithProblem(c, problem.NewError(problemNotReady, "A health check failed.").
+		WithExtension(kind, which))
 }

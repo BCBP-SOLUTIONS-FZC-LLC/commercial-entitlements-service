@@ -697,6 +697,10 @@ func (r *fakeShortfallRepo) ListByTenant(_ context.Context, tenantID uuid.UUID, 
 	return out, nil
 }
 
+func (r *fakeShortfallRepo) BacklogStats(_ context.Context, _, _ time.Time) (domain.ShortfallStats, error) {
+	return domain.ShortfallStats{}, nil
+}
+
 func (r *fakeShortfallRepo) CountRecentForTenant(_ context.Context, tenantID uuid.UUID, windowDays int) (int, error) {
 	if r.countFn != nil {
 		return r.countFn(tenantID, windowDays)

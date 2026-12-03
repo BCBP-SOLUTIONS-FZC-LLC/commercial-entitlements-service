@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
@@ -100,6 +101,28 @@ func (t traceInjectTransport) RoundTrip(req *http.Request) (*http.Response, erro
 
 var _ port.IAMClient = (*Client)(nil)
 
+// Dependency and operation label values of
+// commercial_entitlements_dependency_request_seconds for this client.
+const (
+	depCatalog    = "iam-catalog-admin"
+	depOrg        = "iam-org-membership"
+	opGetPlan     = "get_plan"
+	opListPlans   = "list_plans"
+	opPlanContext = "plan_context"
+)
+
+// do sends req and records the call's duration and outcome.
+func (c *Client) do(req *http.Request, dependency, operation string) (*http.Response, error) {
+	start := time.Now()
+	resp, err := c.http.Do(req)
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+	}
+	metrics.ObserveDependency(dependency, operation, start, status, err)
+	return resp, err
+}
+
 // FetchPlan fetches a single plan definition from iam-catalog-admin (CAT-I2 single).
 // Path: GET {IAM_CATALOG_BASE_URL}/api/v1/internal/plans/{planCode}
 func (c *Client) FetchPlan(ctx context.Context, planCode string) (*domain.Plan, error) {
@@ -109,7 +132,7 @@ func (c *Client) FetchPlan(ctx context.Context, planCode string) (*domain.Plan, 
 		return nil, fmt.Errorf("iam: build request: %w", err)
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req, depCatalog, opGetPlan)
 	if err != nil {
 		return nil, fmt.Errorf("iam: fetch plan %q: %w", planCode, err)
 	}
@@ -145,7 +168,7 @@ func (c *Client) FetchAllPlans(ctx context.Context) ([]*domain.Plan, error) {
 		return nil, fmt.Errorf("iam: build request: %w", err)
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req, depCatalog, opListPlans)
 	if err != nil {
 		return nil, fmt.Errorf("iam: fetch all plans: %w", err)
 	}
@@ -176,7 +199,7 @@ func (c *Client) FetchTenantSubscription(ctx context.Context, tenantID uuid.UUID
 		return nil, fmt.Errorf("iam: build request: %w", err)
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req, depOrg, opPlanContext)
 	if err != nil {
 		return nil, fmt.Errorf("iam: fetch subscription for %s: %w", tenantID, err)
 	}

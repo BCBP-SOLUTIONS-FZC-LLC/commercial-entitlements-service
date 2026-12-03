@@ -24,7 +24,7 @@ func NewEntitlementHandler(effectSvc port.EffectiveSetService) *EntitlementHandl
 //
 //	@Summary		Get effective entitlement set (internal)
 //	@Tags			entitlements
-//	@Produce		json
+//	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
 //	@Success		200		{object}	EffectiveSetResponse
 //	@Router			/api/v1/internal/tenants/{id}/entitlements [get]
@@ -43,7 +43,7 @@ func (h *EntitlementHandler) GetEffectiveSetInternal(c *gin.Context) {
 //
 //	@Summary		Get effective entitlement set (tenant)
 //	@Tags			entitlements
-//	@Produce		json
+//	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
 //	@Success		200		{object}	EffectiveSetResponse
 //	@Router			/api/v1/tenants/{id}/entitlements [get]
@@ -62,7 +62,7 @@ func (h *EntitlementHandler) GetEffectiveSetTenant(c *gin.Context) {
 //
 //	@Summary		Force recompute entitlement set
 //	@Tags			entitlements
-//	@Produce		json
+//	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
 //	@Success		200		{object}	EffectiveSetResponse
 //	@Router			/api/v1/internal/tenants/{id}/entitlements/recompute [post]

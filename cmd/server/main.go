@@ -19,7 +19,6 @@ import (
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/glue"
-	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/gin-gonic/gin"
 	temporalclient "go.temporal.io/sdk/client"
 
@@ -59,10 +58,12 @@ const requestTimeout = 30 * time.Second
 // validateRequiredEnv exits with code 1 when critical env vars are absent,
 // before the server attempts any network connections. This keeps the smoke
 // test dependency-free: run the container with no env vars, expect exit 1.
-func validateRequiredEnv() {
+func validateRequiredEnv(log gincommon.Logger) {
 	var missing []string
-	if os.Getenv("DATABASE_URL") == "" && os.Getenv("PG_HOST") == "" {
-		missing = append(missing, "DATABASE_URL (or PG_HOST)")
+	// pgcommon builds the DSN from DATABASE_URL, else PG_HOST/PG_USER/PG_DBNAME/…;
+	// empty means neither is complete.
+	if pgadapter.DSNFromEnv() == "" {
+		missing = append(missing, "DATABASE_URL (or PG_HOST, PG_USER, PG_DBNAME)")
 	}
 	if os.Getenv("IAM_CATALOG_BASE_URL") == "" {
 		missing = append(missing, "IAM_CATALOG_BASE_URL")
@@ -71,24 +72,30 @@ func validateRequiredEnv() {
 		missing = append(missing, "IAM_ORG_BASE_URL")
 	}
 	if len(missing) > 0 {
-		fmt.Fprintf(os.Stderr, "startup aborted — required env vars not set: %s\n",
-			strings.Join(missing, ", "))
+		log.Error("startup aborted: required env vars not set", map[string]interface{}{
+			"missing": strings.Join(missing, ", "),
+		})
+		_ = gincommon.Shutdown(log)
 		os.Exit(1)
 	}
 }
 
 func main() {
 	appEnv := resolveAppEnv()
-	validateRequiredEnv()
 	if !isDevLikeAppEnv(appEnv) {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
 	// ── 1. Logger ────────────────────────────────────────────────────────
+	// The one logger of the process (platform-gincommon). Every log line,
+	// including Gin's debug output and the Temporal and go-redis clients',
+	// goes through it.
 	log, err := logger.NewLogger(loggerEnv(appEnv))
 	if err != nil {
-		panic("init logger: " + err.Error())
+		panic("init logger: " + err.Error()) // no logger to report through yet
 	}
+	routeGinDebugOutput(log)
+	validateRequiredEnv(log)
 
 	cfg := gincommon.Config{
 		Logger:         log,
@@ -147,9 +154,6 @@ func main() {
 	for _, w := range pgCfgWarnings {
 		log.Warn("postgres config warning", map[string]interface{}{"key": w.Key, "reason": w.Reason})
 	}
-	dsn := pgadapter.DSNFromEnv()
-	migrationDSN := pgadapter.MigrationDSNFromEnv()
-	pgCfg.DSN = dsn
 	// Binds the tenant recorded by port.WithTenantID (the HTTP path tenant, or
 	// the tenant a service method acts for) as app.tenant_id (RLS-1).
 	pgCfg.GUCProvider = pgadapter.TenantGUCProvider
@@ -167,6 +171,12 @@ func main() {
 
 	// Schema migration (unless RUN_MIGRATIONS=false).
 	if runMigrationsAtStartup() {
+		// MIGRATION_DATABASE_URL, read by pgcommon; required outside local dev
+		// (the app DSN may be PgBouncer, which breaks the migrator's lock).
+		migrationDSN, err := pgadapter.MigrationDSN(isDevLikeAppEnv(appEnv))
+		if err != nil {
+			panic(fmt.Sprintf("migrate: %v", err))
+		}
 		if err := pgadapter.MigrateSchema(ctx, migrationDSN, log); err != nil {
 			panic(fmt.Sprintf("migrate: %v", err))
 		}
@@ -187,17 +197,22 @@ func main() {
 	if err != nil {
 		panic(fmt.Sprintf("load aws config: %v", err))
 	}
-	var sqsOpts []func(*sqs.Options)
+	// SQS and SNS clients are built by platform-events from the same env
+	// (AWS_REGION, AWS_ENDPOINT_URL). The Glue client is the one AWS client
+	// this service builds: platform-events has no Glue SDK dependency and takes
+	// the registry lookup as an events.GlueClient (eventbus.GlueRegistry).
 	var glueOpts []func(*glue.Options)
 	if ep := os.Getenv("AWS_ENDPOINT_URL"); ep != "" {
-		sqsOpts = append(sqsOpts, func(o *sqs.Options) { o.BaseEndpoint = &ep })
 		glueOpts = append(glueOpts, func(o *glue.Options) { o.BaseEndpoint = &ep })
 	}
-	sqsClient := sqs.NewFromConfig(awsCfg, sqsOpts...)
-	dlqPublisher, err := events.NewSQSDLQPublisherWithClient(events.DLQConfig{
+	sqsEnv := eventcfg.LoadSQS()
+	eventcfg.LogWarningsTo(log, sqsEnv.Warnings)
+	dlqPublisher, err := events.NewSQSDLQPublisher(events.DLQConfig{
+		Region:       sqsEnv.Region,
+		EndpointURL:  sqsEnv.EndpointURL,
 		ConsumerName: envOr("APP_NAME", "commercial-entitlements"),
 		Logger:       log,
-	}, sqsClient)
+	})
 	if err != nil {
 		panic(fmt.Sprintf("build DLQ publisher: %v", err))
 	}
@@ -296,7 +311,7 @@ func main() {
 	// Temporal starter (optional — nil if not configured).
 	var temporalStarter port.TemporalStarter
 	if temporalAddr := os.Getenv("TEMPORAL_HOST_PORT"); temporalAddr != "" {
-		tc, err := temporalclient.Dial(temporalclient.Options{HostPort: temporalAddr})
+		tc, err := temporalclient.Dial(temporalclient.Options{HostPort: temporalAddr, Logger: temporaladapter.NewLogger(log)})
 		if err != nil {
 			log.Warn("temporal dial failed — fanout workflows disabled", map[string]interface{}{"error": err.Error()})
 		} else {
@@ -351,8 +366,6 @@ func main() {
 		cons events.Consumer
 	}
 	var sqsConsumers []wiredConsumer
-	sqsEnv := eventcfg.LoadSQS()
-	eventcfg.LogWarningsTo(log, sqsEnv.Warnings)
 
 	// Per-consumer inboxes backed by platform-events inbox.Store. Each inbox
 	// is scoped to its consumer name so dedup records are independent.
@@ -405,7 +418,6 @@ func main() {
 		}
 		cons, err := sqspipeline.NewConsumer(
 			sqspipeline.EnvForQueue(sqsEnv, url, envInt(wiring.concEnv, 2)),
-			sqsClient,
 			sqspipeline.Handler(wiring.name, wiring.handleFn, consumedValidator(wiring.name), dlqPublisher, log),
 			dlqPublisher,
 			log,
@@ -643,4 +655,16 @@ type validatorFunc func(eventType string, payload []byte) error
 
 func (f validatorFunc) Validate(eventType string, payload []byte) error {
 	return f(eventType, payload)
+}
+
+// routeGinDebugOutput sends Gin's debug-mode output (route table, warnings),
+// which Gin otherwise prints to stdout, through the platform-gincommon logger.
+// Release mode (every non-dev environment) prints nothing.
+func routeGinDebugOutput(log gincommon.Logger) {
+	gin.DebugPrintFunc = func(format string, values ...any) {
+		log.Debug("gin", map[string]interface{}{"detail": strings.TrimSpace(fmt.Sprintf(format, values...))})
+	}
+	gin.DebugPrintRouteFunc = func(method, path, handler string, handlers int) {
+		log.Debug("gin route", map[string]interface{}{"method": method, "path": path, "handler": handler, "handlers": handlers})
+	}
 }

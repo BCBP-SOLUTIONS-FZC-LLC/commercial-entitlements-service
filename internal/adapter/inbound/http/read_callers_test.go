@@ -19,7 +19,8 @@ import (
 // Execution (W-4). Each is admitted by its mTLS principal and confined to
 // GET ENT-I1, like Billing.
 
-const testAIPrincipal = "cluster.local/ns/tender-app/sa/llm-retrieval-generation"
+// testAIPrincipal is in the AI team's proposed namespace (pending Platform).
+const testAIPrincipal = "cluster.local/ns/llm-rag/sa/llm-retrieval-generation"
 
 func xfccFor(principal string) string {
 	return `By=spiffe://cluster.local/ns/commercial/sa/commercial-entitlements;Hash=abc;Subject="";URI=spiffe://` + principal
@@ -78,7 +79,8 @@ func TestReadCaller_OtherInternalRoutes_403(t *testing.T) {
 
 func TestReadCaller_UnknownOrMissingPrincipal_401(t *testing.T) {
 	path := "/api/v1/internal/tenants/" + uuid.NewString() + "/entitlements"
-	for _, p := range []string{"cluster.local/ns/tender-app/sa/tender-service", ""} {
+	// The withdrawn tender-app principal is no longer the AI team's.
+	for _, p := range []string{"cluster.local/ns/tender-app/sa/tender-service", "cluster.local/ns/tender-app/sa/llm-retrieval-generation", ""} {
 		w := httptest.NewRecorder()
 		readCallersRouter().Handler().ServeHTTP(w, readRequest(http.MethodGet, path, p))
 		assert.Equal(t, http.StatusUnauthorized, w.Code, "principal %q", p)

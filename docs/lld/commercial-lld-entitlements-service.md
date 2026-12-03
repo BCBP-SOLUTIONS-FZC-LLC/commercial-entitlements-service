@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.48 |
+| Version | 1.49 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.49 | 2026-12-03 | **AI team namespace: `tender-app` withdrawn, `llm-rag` proposed (Retrieval and Generation compatibility check).** The AI team's LLD rev 2.184/2.185 withdrew `tender-app` (it is Tender's namespace) and their namespace message of 3 December proposes `llm-rag`, shared with Ingestion, pending Platform (their PL-11, Tender TND-Q66). Helm `readCallers.llm-retrieval-generation.namespace` is now `llm-rag`, so the admitted principal is `cluster.local/ns/llm-rag/sa/llm-retrieval-generation`; ServiceAccount, pod label, port and the GET-ENT-I1-only confinement are unchanged, and matching stays by ServiceAccount, pod label and principal, never the namespace alone. If Platform assigns another namespace, only that value changes. Nothing calls ENT-I1 from the AI team until they set `ENTITLEMENTS_BASE_URL` (their OQ-118). Everything else on ENT-I1 matched: path, headers (no user identity), `feature_flags` always an array, 404 `NOT_FOUND` for no snapshot. Noted to them: their client reads every 404 as no grant, so a wrong path (404 `ROUTE_NOT_FOUND`) would put granted tenants on the shared queue unalerted. **ENT-I1 errors published as built.** §5.4 ENT-I1's error table listed internal snake_case codes in a column headed `code` and a `503 upstream_unavailable` from a first-request cold compute. The wire field is `errorCode` (§17), and the cold compute is not built: a read never computes, and no snapshot is `404 NOT_FOUND`. The table now lists the `errorCode` values (`NOT_FOUND`, `ROUTE_NOT_FOUND`, `METHOD_NOT_ALLOWED`, `BAD_REQUEST`, `UNAUTHORIZED`/`FORBIDDEN`, `INTERNAL_ERROR`/`SERVICE_UNAVAILABLE`) and states them stable; §6.2, §6.3, §6.4, §8.1c, the §10 failure row and the §17 `upstream_unavailable` row are corrected the same way. Docs only, no behaviour change. |
 | 1.48 | 2026-12-03 | **Audit Log compatibility check: AL-5 delivery fixed.** Audit Log's `origin/main` (v0.6.0 content, not yet tagged) matches every entry type, actor, key and the event mapping; AL-5 delivery itself could not work. (1) Helm `AUDIT_LOG_BASE_URL` was empty in every environment, so the runner never started and entries stayed in `pending_audit_entries`; it is now `http://iam-audit-log.iam.svc.cluster.local:8080`. (2) The audit client was built without `SourceService` and `CallerDomain`: `audit.NewClient` refuses an empty source service, so `cmd/server` would have panicked once the URL was set (a unit test asserted that error). It now sends `commercial-entitlements` with caller domain `commercial` (`x-tenant-roles: commercial-system`, `x-user-id …00c1`, D-25). (3) **Migration 000012:** the app role gets `UPDATE, DELETE` on `pending_audit_entries` (the runner drains the table as the app role, and `NewRunner` refuses to start without them) `DELETE` on `entitlement_snapshots` (the membership consumer's `ForgetTenant`, F1, was denied in a deployed environment), and `DELETE` on `outbox_events` plus `SELECT, INSERT, UPDATE` on `outbox_dead_letters` (the outbox runner on the app pool dead-letters a record at MaxAttempts; denied, the record was retried forever and never reached the DLQ alerts). The integration tests had granted every privilege on every table and sequence to the app role, hiding all three; they now run with only the migrations' grants. (4) `tenant_entitlements_changed` carries envelope actor `commercial-system` (D-30), which Audit Log records as `{service_account, …00c1}` instead of an unattributed IAM system event. (5) The `expiry_deferred` `reason` (Usage & Metering's problem detail) is capped at 1024 bytes so the metadata stays under Audit Log's 8192. (6) Docs: an unknown entry type (`422 UNKNOWN_ENTRY_TYPE`) is retried until Audit Log knows it, not parked; the startup admission probe was never built; `deploy/monitoring/` is `deploy/observability/` and its prometheus-adapter rule names namespace `observability` (§7.3, §11, §12) |
 | 1.47 | 2026-12-03 | **Usage & Metering compatibility check (all eight interfaces compatible in code).** (1) §7.1.2: SNS filter policies match the wire `EventType` `tenant_entitlements_changed` (`{"EventType":["tenant_entitlements_changed"]}`); the text named `TenantEntitlementsChanged`, which never appears on the wire, so a subscription provisioned from it (Usage & Metering's `entitlement-usage-q`, Tender's) would receive nothing. (2) §5.x ENT-I3 errors now list `503` (database unavailable; retry with the same `request_id`) and the router's `404 ROUTE_NOT_FOUND` / `405 METHOD_NOT_ALLOWED`. (3) Prometheus runs in namespace `observability`, with the Pushgateway and OTel collector; the chart admits scrapes from it (`networkPolicy.metricsIngress`, `callers.istio.existingCallerNamespaces`), and §2, §10 now say so instead of `monitoring`. HLD §3.3 and the Billing and Usage & Metering charts say `monitoring`; they should align on `observability`. The gateway namespace (`gateway` here and in Billing, `envoy-gateway-system` in the HLD and Usage & Metering) stays open as HLD D-H2, pending Platform edge |
 | 1.46 | 2026-12-01 | **Usage & Metering P8 mesh note (E-1, E-2).** (1) **E-1:** where Istio is enforced (`callers.istio.enabled`: staging, prod) the reconciler CronJob pods carry `sidecar.istio.io/inject: "true"` and `sidecar.istio.io/nativeSidecar: "true"` (Kubernetes 1.29+, Istio 1.24+). Injection had depended on the namespace label: without it the reconciler's UM-I2, CAT-I2 and I-17 calls go out in plaintext and STRICT PeerAuthentication refuses them (every expiring pack deferred); with it, a classic sidecar keeps the Job pod running and, under `concurrencyPolicy: Forbid`, the job never runs again. The migrate hook Job sets `sidecar.istio.io/inject: "false"`: it talks only to Postgres, and a classic sidecar would hang the release on the hook. (2) **E-2:** UM-I2 settlement runs in the reconciler's `addon-expiry` job. `cmd/worker` wires the settler under the same flag, but the worker is not deployed; before it is deployed with `FEATURE_ADDON_EXPIRY_SETTLEMENT` on, Usage & Metering must admit its label `commercial-entitlements-worker` (§8.8, §13.1) |
@@ -1428,12 +1429,20 @@ Top-level fields: `tenant_id`, `version`, `plan_code`, `state`, `feature_flags`,
 
 **Error responses:**
 
-| Code | `code` | Condition |
-|---|---|---|
-| `404` | `tenant_not_found` | No snapshot and I-17 returns `404` (tenant unknown to Core) |
-| `503` | `upstream_unavailable` | Cannot reach Core I-17 and no snapshot exists; callers **must** refuse the gated operation with their own `503` |
+Every error is an RFC 9457 problem; callers match its **`errorCode`** field (§17). As built (rev 1.49), pinned by `TestENTI1_ErrorCodesOnTheWire`:
 
-**Cache path.** Reads from Valkey `ent:tenant:{tenant_id}` (5 min TTL). On miss reads `entitlement_snapshots`. On a first-ever request (no Valkey, no Postgres snapshot) triggers a synchronous compute (call I-17 + read plan_catalog_cache) before responding.
+| Status | `errorCode` | Condition |
+|---|---|---|
+| `404` | `NOT_FOUND` | No snapshot for the tenant (detail `no entitlement snapshot for tenant`): never computed yet, or purged after offboarding. **Callers may read this as "no entitlements held"** |
+| `404` | `ROUTE_NOT_FOUND` | Unknown path (a wrong path or base URL). Never means "no entitlements": treat it as a caller fault |
+| `405` | `METHOD_NOT_ALLOWED` | Known path, method other than `GET` |
+| `400` | `BAD_REQUEST` | `:id` is not a UUID |
+| `401` / `403` | `UNAUTHORIZED` / `FORBIDDEN` | Caller not admitted, or a read-only caller on another route |
+| `500` / `503` | `INTERNAL_ERROR` / `SERVICE_UNAVAILABLE` | Postgres unavailable or failing; callers **must** fail closed on a gated operation |
+
+These codes are stable: changing one is a contract change announced to every ENT-I1 caller first.
+
+**Cache path.** Reads from Valkey `ent:tenant:{tenant_id}` (5 min TTL). On miss reads `entitlement_snapshots` and warms Valkey. **A read never computes** (rev 1.49 correction: earlier revisions described a synchronous first-request compute calling I-17, which is not built). A snapshot is written only by a recompute: the event consumers, ENT-I1b, the operator routes and the reconciler. With no snapshot the answer is `404 NOT_FOUND`.
 
 #### ENT-I2 — `GET /api/v1/internal/plans`
 
@@ -1766,25 +1775,22 @@ Valkey GET ent:tenant:{id}
     ▼
 Postgres SELECT entitlement_snapshots WHERE tenant_id = ?
     │ HIT ──────── SET Valkey (5 min) ─────────► return snapshot
-    │ MISS (first-ever request)
+    │ MISS (no snapshot yet, or purged)
     ▼
-Call Core I-17 + read plan_catalog_cache
-    │
-    ▼
-Compute effective set → upsert snapshot → SET Valkey → return response
+404 NOT_FOUND (a read never computes; rev 1.49)
 ```
 
 ### 6.3 Cache consistency guarantees
 
 - **Override mutation (ENT-O1/O2/O3/O4/O5):** Valkey eviction runs post-commit (best-effort). If eviction fails, the TTL (5 min) is the staleness bound. The `version` field in the response allows callers to detect staleness.
 - **Event-driven recompute:** Consumer processes event → recomputes → upserts snapshot → evicts Valkey key. All within the consumer's message processing before SQS `ack`.
-- **Cold start:** If Valkey is unavailable, the service falls back to Postgres snapshot directly. If both are unavailable and no snapshot exists, the service returns `503`.
+- **Cold start:** If Valkey is unavailable, the service falls back to Postgres snapshot directly. If Postgres is unavailable the read fails (`500`/`503`). A missing snapshot is `404 NOT_FOUND`, not `503`.
 - **Enforcement ceiling key (ENT-D13, authoritative since UM-OQ-1; target behaviour ENT-D13a–d, §6.1):** Set post-commit by every recompute that writes a snapshot. To stop a stable tenant losing it to the 32-day TTL (R-1, ENT-RISK-1), two paths **refresh** it with `SET NX` + `EXPIRE`, which restores a missing key and extends the TTL but never replaces an existing value, so a refresh from an older snapshot cannot overwrite a newer ceiling: (a) a no-op recompute that is **not** inside a transaction (in inbox join mode the snapshot read may be the transaction's own uncommitted write, ENT-RISK-3, so it is skipped there); (b) the monthly `quota-reset` job, for every tenant that has a snapshot. Tenants Core no longer knows have their snapshot and ceiling deleted (F1), so they are not refreshed. If a set fails (ENT-D13d, built 1.31: retried 3× in the adapter, counted, and alerted; CACHE-1 does not apply to this key), the stale value stays until the next recompute that writes; refreshes do not correct a stale value, only a missing one. A recompute that writes a *new* set inside an inbox transaction can still put the key ahead of Postgres if that transaction rolls back (ENT-RISK-3).
 - **Usage counters at rollover (ENT-D13):** No reset is written. Counters are month-keyed (`…:{YYYY-MM}`), so the new month starts from an empty key the Rate Limit Service creates. `quota-reset` deletes month M−2 so month M−1 stays readable for Usage & Metering (UM-OQ-6). `Cache.ResetUsageCounter` was removed (EN-B 1, rev 1.35). The reset is retried on the next recompute cycle.
 
 ### 6.4 Postgres snapshot — `entitlement_snapshots`
 
-The snapshot is the durable fallback. It is always upserted after every compute (whether triggered by a mutation, an event, or a first-ever request). It is **not** the source of truth — `entitlement_overrides` is. The snapshot is rebuildable by the operator endpoint `POST /api/v1/operator/tenants/:id/snapshots/rebuild` (mesh-only, not listed in the public catalogue).
+The snapshot is the durable fallback. It is always upserted after every compute (whether triggered by a mutation, an event, ENT-I1b or the reconciler; a read never computes). It is **not** the source of truth — `entitlement_overrides` is. The snapshot is rebuildable by the operator endpoint `POST /api/v1/operator/tenants/:id/snapshots/rebuild` (mesh-only, not listed in the public catalogue).
 
 ---
 
@@ -1994,7 +2000,9 @@ sequenceDiagram
     Ent-->>Caller: 200 EffectiveSetResponse (p99 < 20 ms)
 ```
 
-### 8.1c ENT-I1 — Read effective entitlement set (first-ever request — cold compute)
+### 8.1c ENT-I1 — Read effective entitlement set (no snapshot)
+
+As built (rev 1.49): a read never computes. Earlier revisions showed a synchronous cold compute calling Core I-17 here; it is not built.
 
 ```mermaid
 sequenceDiagram
@@ -2002,23 +2010,11 @@ sequenceDiagram
     participant Ent as Entitlements
     participant Valkey
     participant DB as Postgres
-    participant Core as Core I-17
-    participant Cat as plan_catalog_cache
 
     Caller->>Ent: GET /api/v1/internal/tenants/:id/entitlements
     Ent->>Valkey: GET ent:tenant:{id} — MISS
-    Ent->>DB: SELECT entitlement_snapshots — MISS (no row yet)
-    Ent->>Core: GET /api/v1/internal/tenants/:id/plan-context
-    Core-->>Ent: {status, plan, feature_flags, record_version}
-    Ent->>DB: SELECT plan_catalog_cache WHERE code = plan
-    DB-->>Ent: plan limits + trial_profiles
-    Ent->>DB: SELECT entitlement_overrides WHERE tenant_id = ?
-    Ent->>DB: SELECT tenant_trial_assignments WHERE tenant_id = ?
-    Ent->>DB: SELECT quota_addons WHERE tenant_id = ? AND status = 'active'
-    Note over Ent: Merge → EffectiveSet
-    Ent->>DB: UPSERT entitlement_snapshots
-    Ent->>Valkey: SET ent:tenant:{id} EX 300
-    Ent-->>Caller: 200 EffectiveSetResponse (p99 < 200 ms)
+    Ent->>DB: SELECT entitlement_snapshots — MISS (no row)
+    Ent-->>Caller: 404 problem, errorCode NOT_FOUND
 ```
 
 ### 8.2 ENT-O1 — Set override (happy path)
@@ -2351,7 +2347,7 @@ Override mutation paths use `RunInTxWithRetryOpts` with up to 3 retries on `40P0
 | Scenario | Behaviour |
 |---|---|
 | I-17 unavailable, snapshot exists | Serve from Postgres snapshot; log warning `upstream_i17_unavailable` |
-| I-17 unavailable, no snapshot (first request) | Return `503 upstream_unavailable`; caller must fail closed |
+| I-17 unavailable, no snapshot | ENT-I1 does not call I-17: it answers `404 NOT_FOUND` (a read never computes, rev 1.49). The next recompute calls I-17 and retries per its trigger |
 | I-17 unavailable, consumer event arrives | Consumer retries via SQS visibility timeout (30 s × attempt); DLQ after receive 5 |
 
 ### 9.5 Valkey unavailability
@@ -2393,7 +2389,7 @@ All inbound traffic arrives over mTLS terminated by the Envoy sidecar. The servi
 | Namespace | Service account | Routes allowed |
 |---|---|---|
 | `commercial` | `commercial-usage-metering` | `/api/v1/internal/*`; the only caller of ENT-I3 (`POST …/entitlements/drawdown`) where Istio is enforced (UM-OQ-3) |
-| `tender-app` | `llm-retrieval-generation` (pods `app.kubernetes.io/name: llm-retrieval-generation`) | `GET /api/v1/internal/tenants/:id/entitlements` (ENT-I1) only — Helm `readCallers`, AI team C-1; matched by pod labels and principal, never the whole `tender-app` namespace; staging and prod only (no mesh in dev) |
+| `llm-rag` (**pending Platform**, rev 1.49) | `llm-retrieval-generation` (pods `app.kubernetes.io/name: llm-retrieval-generation`) | `GET /api/v1/internal/tenants/:id/entitlements` (ENT-I1) only — Helm `readCallers`, AI team C-1; matched by pod labels and principal, never the whole namespace (Ingestion will share it); staging and prod only (no mesh in dev) |
 | `workflow-app` | `workflow-definition-service` | `GET /api/v1/internal/tenants/:id/entitlements` (ENT-I1) only (W-3) — Helm `readCallers`, pods `app.kubernetes.io/name: workflow-definition-service`; staging and prod (rev 1.41) |
 | `workflow-app` | `workflow-execution-service-api` | `GET /api/v1/internal/tenants/:id/entitlements` (ENT-I1) only (W-4) — Helm `readCallers`, pods `app.kubernetes.io/name: workflow-execution-service` + `app.kubernetes.io/component: api` (not the workers); staging and prod (rev 1.41) |
 | Tender (identity unconfirmed) | — | Not admitted. ENT-I1 (CD-33) needs Tender's namespace, service account and pod labels |
@@ -2530,7 +2526,7 @@ All configuration is via environment variables. Loaded at startup; no runtime re
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | Entitlement events topic; empty = NoopPublisher |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | required | `billing-entitlements-q` URL |
 | `BILLING_CALLER_PRINCIPAL` | — | Billing's mTLS principal (`cluster.local/ns/billing/sa/commercial-billing`; Helm sets it when `billingCaller.enabled`). Matched against the last `X-Forwarded-Client-Cert` URI; admits Billing to `/api/v1/internal/*` where `readOnlyCallers` confines it to GET ENT-I1 (B-2). Empty disables principal admission |
-| `ENT_I1_READ_PRINCIPALS` | — | Comma-separated mTLS principals of the other ENT-I1 read callers; Helm sets it from the enabled `readCallers` where Istio is enforced (staging, prod: `cluster.local/ns/tender-app/sa/llm-retrieval-generation`). Each is admitted to `/api/v1/internal/*` and confined to GET ENT-I1 by `readOnlyCallers` (rev 1.39). Empty admits none |
+| `ENT_I1_READ_PRINCIPALS` | — | Comma-separated mTLS principals of the other ENT-I1 read callers; Helm sets it from the enabled `readCallers` where Istio is enforced (staging, prod: `cluster.local/ns/llm-rag/sa/llm-retrieval-generation`, namespace pending Platform). Each is admitted to `/api/v1/internal/*` and confined to GET ENT-I1 by `readOnlyCallers` (rev 1.39). Empty admits none |
 | `USAGE_METERING_CALLER_PRINCIPAL` | — | Usage & Metering's mTLS principal (`cluster.local/ns/commercial/sa/commercial-usage-metering`; Helm sets it when `usageMeteringCaller.enabled`, `callers.enabled` and `callers.istio.enabled`, i.e. staging and prod). Admits Usage & Metering to `/api/v1/internal/*` by principal; when set, `drawdownCallerRequired` answers `403` to any other caller on ENT-I3, `x-service-token` or not (UM-OQ-3). Empty (dev, no mesh) leaves ENT-I3 admitted as any internal route |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | required | `tenant-entitlements-q` URL |
 | `SQS_CATALOG_ENTITLEMENTS_QUEUE_URL` | required | `catalog-entitlements-q` URL |
@@ -2960,7 +2956,7 @@ All errors follow `gincommon.ErrorResponse`: `{"code": "<snake_case>", "message"
 | 409 | `optimistic_lock_conflict` | ENT-O1/O3/O4 | `record_version` mismatch; body includes current version |
 | 409 | `concurrent_update` | ENT-O1/O2/O3/O4/O5 | Deadlock/serialisation failure after 3 retries |
 | — | (none) | ENT-I3 | A replayed `request_id` is not an error: the recorded request is returned (`201`). There is no `drawdown_already_recorded` code |
-| 503 | `upstream_unavailable` | ENT-I1/T1 | Cannot reach Core I-17; no snapshot exists |
+| 503 | `upstream_unavailable` | Recompute (ENT-I1b, consumers, reconciler) | Cannot reach Core I-17. Not returned by ENT-I1/T1, which never call I-17 (rev 1.49) |
 | 503 | `db_unavailable` | All | Postgres pool unavailable |
 | — | `billing_ref_already_claimed` | Consumer-internal | `billing_ref` already held by a different tenant's pack (insert `ON CONFLICT DO NOTHING` affected 0 rows); event logged at ERROR, counted in `commercial_entitlements_billing_ref_conflict_total`, alerted (`CommercialEntitlementsBillingRefConflict`), and acknowledged (not surfaced as HTTP error; not retried) |
 

@@ -6,6 +6,11 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — AI team ENT-I1 admission namespace (Retrieval and Generation compatibility check)
+
+- **The AI team's Retrieval and Generation API is admitted from `llm-rag`, not `tender-app`.** `tender-app` is Tender's namespace and the AI team withdrew it; `llm-rag` is their proposal, pending Platform (their PL-11). Helm `readCallers.llm-retrieval-generation.namespace` and the admitted principal (`cluster.local/ns/llm-rag/sa/llm-retrieval-generation`) changed; ServiceAccount, pod label, port and the GET-ENT-I1-only confinement did not. If Platform assigns another namespace, only that value changes. The old `tender-app` principal is now refused (unit test). LLD rev 1.49.
+- **ENT-I1's error contract is stated as built (LLD §5.4).** Callers match the problem's `errorCode`: `404 NOT_FOUND` means no snapshot for the tenant, `404 ROUTE_NOT_FOUND` an unknown path; both are stable. The LLD no longer describes a first-request cold compute or a `503 upstream_unavailable` from ENT-I1: neither is built, and a read never computes. Docs only.
+
 ### Fixed — AL-5 audit delivery (Audit Log compatibility check)
 
 - **No audit entry could reach Audit Log.** Three faults, all fixed:

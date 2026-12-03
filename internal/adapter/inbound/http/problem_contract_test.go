@@ -24,14 +24,6 @@ import (
 // tests uses (gincommon's metrics identity is process-wide).
 var testGinConfig = gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"}
 
-// Build the observability middlewares once before any test runs, as
-// cmd/server does at startup: that registers JSON field names on Gin's
-// validator before it first caches a request struct, so validationErrors name
-// "reason", not "Reason", whatever order the tests run in.
-func init() {
-	_ = gincommon.ObservabilityMiddlewares(testGinConfig)
-}
-
 // panicEffectiveSvc panics on a read, to prove panics become a 500 problem.
 type panicEffectiveSvc struct{ fakeEffectiveSvc }
 

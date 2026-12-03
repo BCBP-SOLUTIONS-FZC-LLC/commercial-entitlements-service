@@ -7,7 +7,7 @@
 | Document type | Low-Level Design (LLD) |
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
-| Version | 1.56 |
+| Version | 1.57 |
 | Date | November 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
@@ -20,6 +20,7 @@
 
 | Rev | Date | Change |
 |---|---|---|
+| 1.57 | 2026-12-04 | **Platform library gaps PGC-1, PGC-2, PGC-3 and PGP-1 closed** by platform-gincommon v2.9.0 and platform-pgcommon v2.2.0; their workarounds and guard exceptions are removed. (1) PGC-1: SQS consumer spans and the outbox's span reference use `gincommon.StartSpan` (`WithSpanKind`, `WithSpanLink`, `WithSpanAttribute`) and `gincommon.SpanRefFromContext`; `cmd/server/hooks.go` no longer imports OpenTelemetry. (2) PGC-2: the reconciler pushes with `gincommon.PushMetrics` (a push replaces the group, so a failed report-only job still skips it); `prometheus/push` is gone. (3) PGP-1: `postgres.isRLSViolation` is `pgcommon.IsRLSViolation` (reads `PgError.Message`; needs English `lc_messages`); no hand-written SQLSTATE comparison remains. (4) PGC-3: `make swag` runs `tools/swaggerproblem`, which merges `problem.SwaggerDefinitions()` into the Swagger 2.0 document: every error response points at a shared `#/responses/<Name>` (`problem.StandardResponses`) or `#/definitions/ProblemDetails`, and the definitions named after gincommon's internal package are dropped. `check-telemetry` and `check-database` now allow no exceptions. Open gaps 16 → 13. |
 | 1.56 | 2026-12-04 | **All events, outbox and dedup go through platform-events.** Publishing (outbox `Enqueue` in `eventbus/publisher.go`, `outbox.Runner`, `events.NewSNSPublisher`), consuming (`events` SQS consumers, `WithDLQForwarding`), dedup (`inbox.Store.Process`) and pruning (`Runner.PrunePublished`, `Store.Prune`) already did. (1) **Glue codec:** the service's own Glue wire-format codec (header framing, version cache, lookup) is replaced by platform-events' `events.GlueCodec` (v2.4.0); the service supplies only its normalised schema definitions and an `events.GlueClient` adapter over the AWS Glue client (`eventbus.GlueRegistry`), which the library leaves to services. (2) **SQS clients:** consumers (`events.NewSQSConsumer`) and the DLQ publisher (`events.NewSQSDLQPublisher`) build their SQS clients from `AWS_REGION`/`AWS_ENDPOINT_URL`; `cmd/server` no longer imports the SQS SDK (only the Glue client remains). `sqspipeline.NewConsumerWithClient` is kept for tests. (3) **Dedup schema:** `processed_events` is the library's (`inbox.ApplySchema` in `MigrateSchema`; `000013` converts 000001's table: `event_id uuid`, `PRIMARY KEY (event_id, consumer)`, no `event_type`), so the library owns its ledger's shape (§4.2). (4) **Guards:** `check-forbidden-events-bypass.sh` rejects the SNS/SQS SDK everywhere, the Glue SDK outside the adapter and its client wiring, and hand-built envelopes including `Envelope[T]{…}` (one allowed use: the inbox repository's dedup key); `check-outbox-access.sh` also rejects SQL on `outbox_dead_letters` and `processed_events` and no longer misses commented lines; `check-events-platform.sh` allows `inbox.ApplySchema` in `migrate.go`. All three run as `make check-events` in `make ci`. |
 | 1.55 | 2026-12-04 | **All database connections, configuration and operations go through platform-pgcommon.** Connections, transactions, retries and migrations already did (`pgcommon.NewPool`, `RunInTx*`, `pgcommon/migrate`; no pgx, `database/sql` or other driver in production code). (1) **Configuration:** the system pool is read by `pgcommon.ConfigFromEnvWith` under its own names (`SYSTEM_DATABASE_URL` or `SYSTEM_PG_*`; `postgres.SystemPoolConfigFromEnv`), replacing an `os.Getenv` and a `ConfigFromEnv` whose warnings were dropped; an unset system DSN no longer assembles the app role's `PG_*`. The reconciler's and worker's "required outside dev" checks and the server's required-env check use pgcommon's parsed DSN (the server's accepted `PG_HOST` alone, which builds no DSN). (2) **Migrations:** `MIGRATION_DATABASE_URL` is required outside local dev (`pgcommon.MigrationDSNFromEnvStrict`, `postgres.MigrationDSN`) in `cmd/migrate` and the server's `RUN_MIGRATIONS` path; it fell back to the app DSN, which may be PgBouncer. (3) **Errors:** database unavailability is `pgcommon.IsUnavailable` (v2.1.0), which also covers connect (dial/TLS) and network errors; they surfaced unclassified (the code carried a `TODO(pgcommon)` for `IsConnectError`). (4) Removed the unused `itoa` SQL helper. (5) `check-database-access.sh` (CI, now also `make check-database` in `make ci`) also rejects any other driver/pool/toolkit/migrator import, direct `DATABASE_URL`/`PG_*`/`SYSTEM_*` reads and hand-rolled SQLSTATE comparisons; the RLS check is the one exception (PGP-1). Open gaps 15 → 16. |
 | 1.54 | 2026-12-04 | **All logs, metrics and traces go through platform-gincommon.** (1) The Temporal SDK (server, worker, expiry, catalog-refresh) logs through `temporal.NewLogger` (it used its own stdout logger); go-redis through the Valkey adapter (stderr); Gin's debug output through the logger. (2) The binaries' remaining `fmt.Fprint*(os.Stderr, …)` after the logger exists are logger errors; the server's required-env check runs after the logger is built. (3) The service metrics use gincommon's type aliases; production code no longer imports the Prometheus client, except `prometheus/push` (PGC-2). (4) `make check-telemetry` / CI step rejects any other logger, stdout/stderr write, Prometheus or OpenTelemetry import; allowed exceptions are the `init logger` fallback, `cmd/server/hooks.go` (PGC-1) and the Pushgateway push (PGC-2). (5) §11.2 and §11.4 corrected: the logger is Zap-based (not zerolog) and outbound HTTP spans come from `gincommon.NewTracer`/`InjectTraceContext` (not `otelhttp`). Open gaps 13 → 15 (PGC-1, PGC-2). |
@@ -290,13 +291,14 @@ commercial-entitlements/
 │   ├── architecture/             # README + mermaid diagrams
 │   ├── observability/            # README, metric-registry.md, migration.md, runbooks.md
 │   ├── runbook-*.md              # outbox dead letter, recompute latency, RLS cross-tenant, schema registry
-│   └── swagger/                  # generated (make swag)
+│   └── swagger/                  # generated (make swag: swag init + tools/swaggerproblem)
 ├── deploy/
 │   ├── helm/                     # API Deployment, HPA (2–8), 7 CronJobs (via cmd/reconciler), migrate Job, PDB,
 │   │                             #   NetworkPolicy, AuthorizationPolicy, ServiceMonitor, PrometheusRule (+ platform-audit rules),
 │   │                             #   optional Ingress/HTTPRoute + Envoy Gateway policies (ingress.enabled, default false)
 │   ├── observability/            # alert rules (+ promtool tests app-alerts.test.yml, make alerts-test), SLO rules, Grafana dashboards, prometheus-adapter rule
 │   └── aws-iam/                  # IAM policy for SNS/SQS/Glue
+├── tools/swaggerproblem/         # make swag step: merges problem.SwaggerDefinitions() into docs/swagger/ (PGC-3)
 ├── test/
 │   ├── unit/                     # mocks — no Docker
 │   ├── postgres/                 # testcontainers Postgres — repositories, RLS, migrations (-tags=integration)
@@ -2493,7 +2495,7 @@ As built, `operatorRequired` on the `/api/v1/operator/*` route group checks that
 
 ## 11. Observability
 
-**All telemetry goes through platform-gincommon (rev 1.54).** One logger per process (`logger.NewLogger`), one metrics registerer and gatherer (`gincommon.MetricsRegisterer`/`MetricsGatherer`, with the service's metrics built by `gincommon.New*` and its type aliases), one tracer provider (`gincommon.InitTracingWithConfig`, spans from `gincommon.NewTracer`/`NewSpanTracer`). The libraries are wired to them: platform-events, platform-pgcommon and platform-audit metrics register on `MetricsRegisterer`, and their components get the logger and `NewSpanTracer`; the Temporal SDK logs through `temporal.NewLogger` (it printed to stdout), go-redis through the Valkey adapter (it printed to stderr), Gin's debug output through `log.Debug`. Nothing else writes to stdout/stderr, except a binary's one-line `init logger` fallback when the logger itself cannot be built. `make check-telemetry` (`.github/scripts/check-telemetry.sh`, run in `make ci` and `validate-quality.yml`) rejects any other logger, stdout/stderr write, Prometheus or OpenTelemetry import. Two library gaps are allowed exceptions (§16.1, PGC-1, PGC-2).
+**All telemetry goes through platform-gincommon (rev 1.54).** One logger per process (`logger.NewLogger`), one metrics registerer and gatherer (`gincommon.MetricsRegisterer`/`MetricsGatherer`, with the service's metrics built by `gincommon.New*` and its type aliases), one tracer provider (`gincommon.InitTracingWithConfig`, spans from `gincommon.NewTracer`/`NewSpanTracer`). The libraries are wired to them: platform-events, platform-pgcommon and platform-audit metrics register on `MetricsRegisterer`, and their components get the logger and `NewSpanTracer`; the Temporal SDK logs through `temporal.NewLogger` (it printed to stdout), go-redis through the Valkey adapter (it printed to stderr), Gin's debug output through `log.Debug`. Nothing else writes to stdout/stderr, except a binary's one-line `init logger` fallback when the logger itself cannot be built. `make check-telemetry` (`.github/scripts/check-telemetry.sh`, run in `make ci` and `validate-quality.yml`) rejects any other logger, stdout/stderr write, Prometheus or OpenTelemetry import, with no exceptions (the library gaps PGC-1 and PGC-2 closed in rev 1.57; §16.1).
 
 ### 11.1 SLOs
 
@@ -2603,7 +2605,7 @@ Also in rev 1.52: `CommercialEntitlementsReconcilerJobFailed` / `…Stale` cover
 
 ### 11.4 Distributed tracing
 
-`gincommon.InitTracingWithConfig` initialises the OTLP exporter in every binary. Outbound HTTP calls (I-17, CAT-I2, UM-I2) get a client span from `gincommon.NewTracer` and the W3C `traceparent` from `gincommon.InjectTraceContext` (`iamclient`, `usagemetering`); Postgres spans come from platform-pgcommon with `gincommon.NewSpanTracer`; each reconciler run is one `reconciler.<job>` span. SQS consumer spans are created in `cmd/server/hooks.go` on `gincommon.NewTracer`, of kind consumer and linked to the producer span from the event envelope; that file names OpenTelemetry option types because platform-gincommon has no helper for span kind, links or span id (PGC-1). Temporal workflows and activities are not traced (no interceptor).
+`gincommon.InitTracingWithConfig` initialises the OTLP exporter in every binary. Outbound HTTP calls (I-17, CAT-I2, UM-I2) get a client span from `gincommon.NewTracer` and the W3C `traceparent` from `gincommon.InjectTraceContext` (`iamclient`, `usagemetering`); Postgres spans come from platform-pgcommon with `gincommon.NewSpanTracer`; each reconciler run is one `reconciler.<job>` span. SQS consumer spans are created in `cmd/server/hooks.go` with `gincommon.StartSpan`, of kind consumer (`WithSpanKind`), with `messaging.destination.name` (`WithSpanAttribute`) and linked to the producer span from the event envelope (`WithSpanLink`); the outbox records the current span's ids from `gincommon.SpanRefFromContext`. No OpenTelemetry import (rev 1.57, PGC-1 closed). Temporal workflows and activities are not traced (no interceptor).
 
 ### 11.5 Health endpoints
 
@@ -2848,7 +2850,7 @@ This service does not store `tenants.residency_mode`. It is read from I-17 at co
 
 ### 16.1 Open items
 
-**Total open gaps: 16** | **Updated: 2026-12-04**
+**Total open gaps: 13** | **Updated: 2026-12-04**
 
 | Category | Items | Count |
 |---|---|---|
@@ -2856,12 +2858,10 @@ This service does not store `tenants.residency_mode`. It is read from I-17 at co
 | Infra / Cluster operator | Temporal namespace, retention, `TEMPORAL_HOSTPORT`, mTLS certificate, NetworkPolicy egress, server version | 6 |
 | Commercial + AI team (UM-OQ-1 follow-ups) | UM-OQ-14, UM-OQ-15 (Entitlements builds), UM-OQ-16 (AI team) | 3 |
 | Commercial Entitlements — design targets (rev 1.51) | TGT-1 Temporal fan-out, TGT-2 ENT-O5 `shortfall_id`, TGT-5 per-route latency SLOs (TGT-3 and TGT-4 built in rev 1.52) | 3 |
-| Platform (platform-gincommon) | PGC-1 span kind/links/span id helpers, PGC-2 Pushgateway helper (rev 1.54) | 2 |
-| Platform (platform-pgcommon) | PGP-1 RLS-violation classifier (rev 1.55) | 1 |
 
 **Not counted as gaps:** ENT-D6 live DB calls (operations task at go-live, not development); Workflow team sign-off (standard housekeeping, unblocked on LLD publication); ENT-D7 (code complete, closed 2026-11-22).
 
-Previously resolved: ENT-D1, ENT-D4, ENT-D7 (17 Nov), ENT-D8, ENT-D9, ENT-D11, ENT-D12, B-2, ENT-D13 (18 Nov; confirmed as authoritative by UM-OQ-1, 30 Nov); ENT-D10 Commercial confirmations recorded (22 Nov); ENT-D2 + B-3 closed by the Tender team (27 Nov)
+Previously resolved: ENT-D1, ENT-D4, ENT-D7 (17 Nov), ENT-D8, ENT-D9, ENT-D11, ENT-D12, B-2, ENT-D13 (18 Nov; confirmed as authoritative by UM-OQ-1, 30 Nov); ENT-D10 Commercial confirmations recorded (22 Nov); ENT-D2 + B-3 closed by the Tender team (27 Nov); PGC-1, PGC-2, PGC-3 (platform-gincommon v2.9.0) and PGP-1 (platform-pgcommon v2.2.0) closed (4 Dec, rev 1.57)
 
 #### Commercial Entitlements — design targets kept in rev 1.51 (5 gaps)
 
@@ -2877,18 +2877,14 @@ Rev 1.51 decided every part of the design that was not built: the rest was dropp
 | TGT-4 | ~~Shortfall, upstream-error and consumer-lag alerts~~ **Built rev 1.52** (§11.3) | Commercial Entitlements | — | §11.3 |
 | TGT-5 | Per-route latency SLOs (recording and alert rules per route) | Commercial Entitlements with Platform observability | Before production go-live | §11.1, §21.1 |
 
-#### Platform library gaps — platform-pgcommon (rev 1.55, 1 gap)
+#### Platform library gaps — closed in rev 1.57
 
-| # | Gap | Workaround in this service | Proposed library API | Owner |
-|---|---|---|---|---|
-| PGP-1 | No classifier for a row-level security policy violation (SQLSTATE 42501 with "row-level security"; a plain permission denial is also 42501) | `postgres.isRLSViolation` compares `pgcommon.SQLState(err)` with `42501` and checks the message, the one SQLSTATE comparison `check-database-access.sh` allows | `pgcommon.IsRLSViolation(err)` (and `IsInsufficientPrivilege`) | Platform (pgcommon) |
-
-#### Platform library gaps — platform-gincommon (rev 1.54, 2 gaps)
-
-| # | Gap | Workaround in this service | Proposed library API | Owner |
-|---|---|---|---|---|
-| PGC-1 | `gincommon.Tracer` is OpenTelemetry's `trace.Tracer`, with no helper for span kind, span links or reading a span's id | `cmd/server/hooks.go` imports `go.opentelemetry.io/otel/trace` (and `attribute`) to start SQS consumer spans of kind consumer, link the producer span and read the current span id for the outbox; spans still come from `gincommon.NewTracer` and its provider | `gincommon.StartConsumerSpan(ctx, name, queue, link SpanRef)`, `gincommon.SpanRefFromContext(ctx)` | Platform (gincommon) |
-| PGC-2 | No Pushgateway helper | `cmd/reconciler/main.go` imports `prometheus/push` to push `gincommon.MetricsGatherer()` (the collectors stay gincommon's) | `gincommon.PushMetrics(ctx, url, job string, grouping map[string]string) error` | Platform (gincommon) |
+| # | Gap | Closed by | Now |
+|---|---|---|---|
+| PGC-1 | No helper for span kind, span links or reading a span's id (`gincommon.Tracer` is OpenTelemetry's `trace.Tracer`) | platform-gincommon v2.9.0: `StartSpan`, `WithSpanKind`/`WithSpanLink`/`WithSpanAttribute`, `SpanRefFromContext` | `cmd/server/hooks.go` uses them; no OpenTelemetry import |
+| PGC-2 | No Pushgateway helper | platform-gincommon v2.9.0: `PushMetrics(ctx, PushConfig)` | `cmd/reconciler` pushes with it; no `prometheus/push` import |
+| PGC-3 | The Problem Details schema had no Swagger 2.0 form; `swag` named definitions after gincommon's internal package | platform-gincommon v2.9.0: `problem.SwaggerDefinitions()`, `problem.StandardResponses()` | `make swag` merges them with `tools/swaggerproblem` |
+| PGP-1 | No classifier for a row-level security violation (a plain permission denial is also SQLSTATE 42501) | platform-pgcommon v2.2.0: `IsRLSViolation`, `IsInsufficientPrivilege` | `postgres.isRLSViolation` calls it; needs English `lc_messages` |
 
 #### Commercial Team with Platform (1 gap)
 

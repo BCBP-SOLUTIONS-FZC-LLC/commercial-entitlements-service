@@ -35,7 +35,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/logger"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgmetrics"
-	"github.com/prometheus/client_golang/prometheus/push"
 )
 
 // buildVersion is injected at build time.
@@ -355,13 +354,15 @@ func pushMetrics(ctx context.Context, jobName string, log port.SlogStyleLogger) 
 		return
 	}
 	// Detached from the run's context: a run that used up its deadline must
-	// still push its metrics (e.g. the ENT-D8 deferral gauges).
-	pushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	if err := push.New(url, "commercial-entitlements-reconciler").
-		Grouping("cronjob", jobName).
-		Gatherer(gincommon.MetricsGatherer()).
-		PushContext(pushCtx); err != nil {
+	// still push its metrics (e.g. the ENT-D8 deferral gauges). The push goes
+	// through platform-gincommon (v2.9.0, PGC-2 closed) and replaces the
+	// job's group.
+	if err := gincommon.PushMetrics(context.WithoutCancel(ctx), gincommon.PushConfig{
+		URL:      url,
+		Job:      "commercial-entitlements-reconciler",
+		Grouping: map[string]string{"cronjob": jobName},
+		Timeout:  10 * time.Second,
+	}); err != nil {
 		log.Warn("pushgateway push failed", "job", jobName, "error", err.Error())
 	}
 }

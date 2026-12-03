@@ -4,7 +4,7 @@ Every HTTP error is an RFC 9457 problem, `Content-Type: application/problem+json
 
 - **Source of the codes:** `internal/adapter/inbound/http/codes.go` (constants), `errors.go` (the domain error → problem type table).
 - **Type URIs:** `https://errors.company.com/entitlements/<name>` for this service's types; `https://errors.company.com/platform/<name>` for the platform's.
-- **Schema:** the shared Problem Details schema from platform-gincommon (`problem.Problem`), referenced by every error response in `docs/swagger/`.
+- **Schema:** platform-gincommon's shared Swagger 2.0 contract (`problem.SwaggerDefinitions`), merged into `docs/swagger/` by `make swag` (`tools/swaggerproblem`): every error response references `#/responses/<Name>` (BadRequest, Unauthorized, Forbidden, NotFound, Conflict, UnprocessableEntity, TooManyRequests, InternalServerError) or, for 405 and 503, `#/definitions/ProblemDetails`.
 
 ## Service codes
 

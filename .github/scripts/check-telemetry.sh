@@ -7,14 +7,12 @@
 #      os.Stdout/os.Stderr.Write*), except the "init logger" fallback a binary
 #      prints when the platform-gincommon logger itself cannot be built;
 #   3. the Prometheus client (use gincommon.New*/NewShared*, its type aliases,
-#      MetricsRegisterer and MetricsGatherer);
+#      MetricsRegisterer, MetricsGatherer and PushMetrics);
 #   4. OpenTelemetry (use gincommon.InitTracingWithConfig, NewTracer,
-#      NewSpanTracer, InjectTraceContext, RecordSpanError, SpanTraceID).
-# Allowed exceptions, each a platform-gincommon gap recorded in the LLD (§16):
-#   - cmd/server/hooks.go: OTel span kind, links and span id for SQS consumer
-#     spans (gincommon.Tracer is trace.Tracer, with no option helpers);
-#   - cmd/reconciler/main.go: prometheus/push to send gincommon.MetricsGatherer()
-#     to the Pushgateway (gincommon has no push helper).
+#      NewSpanTracer, StartSpan + With* options, SpanRefFromContext,
+#      InjectTraceContext, RecordSpanError, SpanTraceID).
+# No exceptions: platform-gincommon v2.9.0 closed the two gaps that needed
+# them (PGC-1 span kind/links/span id, PGC-2 Pushgateway push).
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -37,11 +35,11 @@ report "Logger other than platform-gincommon imported. Use the logger from platf
 hits=$(src | xargs -0 grep -nE 'fmt\.Print(ln|f)?\(|fmt\.Fprint(ln|f)?\(os\.(Stdout|Stderr)|os\.(Stdout|Stderr)\.Write' | grep -v '"init logger: "' || true)
 report "Direct stdout/stderr output. Log through the platform-gincommon logger." "$hits"
 
-hits=$(src | xargs -0 grep -nE '"github\.com/prometheus/client_golang[^"]*"' | grep -vE '^cmd/reconciler/main\.go:[0-9]+:[[:space:]]*"github\.com/prometheus/client_golang/prometheus/push"' || true)
-report "Prometheus client imported. Use platform-gincommon's metrics API (gincommon.New*, NewShared*, type aliases, MetricsRegisterer, MetricsGatherer)." "$hits"
+hits=$(src | xargs -0 grep -nE '"github\.com/prometheus/client_golang[^"]*"' || true)
+report "Prometheus client imported. Use platform-gincommon's metrics API (gincommon.New*, NewShared*, type aliases, MetricsRegisterer, MetricsGatherer, PushMetrics)." "$hits"
 
-hits=$(src | xargs -0 grep -nE '"go\.opentelemetry\.io/[^"]*"' | grep -vE '^cmd/server/hooks\.go:' || true)
-report "OpenTelemetry imported. Use platform-gincommon's tracing API (InitTracingWithConfig, NewTracer, NewSpanTracer, InjectTraceContext, RecordSpanError, SpanTraceID)." "$hits"
+hits=$(src | xargs -0 grep -nE '"go\.opentelemetry\.io/[^"]*"' || true)
+report "OpenTelemetry imported. Use platform-gincommon's tracing API (InitTracingWithConfig, NewTracer, NewSpanTracer, StartSpan, SpanRefFromContext, InjectTraceContext, RecordSpanError, SpanTraceID)." "$hits"
 
 if [ "$fail" -ne 0 ]; then
   exit 1

@@ -1,1195 +1,1183 @@
 basePath: /
 definitions:
-  github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_internal_problem.FieldError:
-    properties:
-      code:
-        description: |-
-          Code is an optional stable, machine-readable code for this field error (upper
-          snake case, e.g. "DUPLICATE_SEQUENCE_FLOW"). Serialised only when set.
-        type: string
-      field:
-        description: Field is the JSON path of the invalid field (e.g. "deadline",
-          "items[0].sku").
-        type: string
-      message:
-        description: |-
-          Message is a fixed phrase ("is required", "must be in the future"). It never
-          echoes the rejected value, which may be PII.
-        type: string
-    type: object
-  github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem:
-    properties:
-      detail:
-        description: |-
-          Detail is a sentence the service wrote about this occurrence. It never
-          carries exception text, SQL, secrets or tenant information.
-        type: string
-      errorCode:
-        description: ErrorCode is the stable, upper snake case, machine-readable code.
-        type: string
-      instance:
-        description: Instance is the request path (never the query string, which may
-          carry tokens).
-        type: string
-      status:
-        description: Status is the HTTP status code; it always equals the response
-          status.
-        type: integer
-      tenantId:
-        description: TenantID is set only for a request with a verified tenant context.
-        type: string
-      timestamp:
-        description: Timestamp is when the problem was created, formatted with TimestampLayout.
-        type: string
-      title:
-        description: Title is the short, fixed summary of the type. It never varies
-          per occurrence.
-        type: string
-      traceId:
-        description: TraceID correlates the response with the server's logs and traces.
-        type: string
-      type:
-        description: |-
-          Type is the absolute, stable type URI ({base}/{domain}/{error}), or
-          "about:blank" for a status without a registered type (RFC 9457 §4.2.1).
-        type: string
-      validationErrors:
-        description: ValidationErrors lists the invalid fields of a validation-failed
-          problem.
-        items:
-          $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_internal_problem.FieldError'
-        type: array
-    type: object
-  http.AddAddonBody:
-    properties:
-      expires_at:
-        type: string
-      limit_key:
-        type: string
-      reason:
-        type: string
-      total_tokens:
-        type: integer
-    required:
-    - limit_key
-    - reason
-    - total_tokens
-    type: object
-  http.AddonResourceEligibilityResponse:
-    properties:
-      eligible:
-        type: boolean
-      reason:
-        type: string
-    type: object
-  http.AddonResponse:
-    properties:
-      consumed_tokens:
-        description: |-
-          ConsumedTokens = total − remaining − refunded (drawn by usage). For an
-          expired, revoked or forfeited pack it also includes the forfeited balance.
-        type: integer
-      created_at:
-        type: string
-      expires_at:
-        type: string
-      granted_by:
-        type: string
-      id:
-        type: string
-      limit_key:
-        type: string
-      reason:
-        type: string
-      record_version:
-        type: integer
-      refunded_tokens:
-        description: RefundedTokens is the sum of applied Billing refunds (refund
-          ledger).
-        type: integer
-      remaining_tokens:
-        description: RemainingTokens is the effective, still-usable balance.
-        type: integer
-      removable:
-        description: 'Removable: active and nothing drawn — ENT-O5 DELETE would succeed.'
-        type: boolean
-      status:
-        type: string
-      tenant_id:
-        type: string
-      total_tokens:
-        description: TotalTokens is the original purchased/granted quantity; immutable.
-        type: integer
-      updated_at:
-        type: string
-    type: object
-  http.AssignTrialProfileBody:
-    properties:
-      ends_at:
-        type: string
-      plan_code:
-        type: string
-      profile:
-        type: string
-      reason:
-        type: string
-      starts_at:
-        type: string
-    required:
-    - ends_at
-    - plan_code
-    - profile
-    - reason
-    - starts_at
-    type: object
-  http.DrawdownResponse:
-    properties:
-      id:
-        type: string
-      limit_key:
-        type: string
-      period_start:
-        type: string
-      recorded_at:
-        type: string
-      request_id:
-        type: string
-      tenant_id:
-        type: string
-      tokens_consumed:
-        type: integer
-    type: object
-  http.EffectiveSetResponse:
-    properties:
-      addon_eligibility:
-        additionalProperties:
-          $ref: '#/definitions/http.AddonResourceEligibilityResponse'
-        description: |-
-          AddonEligibility reports per-resource eligibility for quota add-on purchases.
-          Billing reads llm_tokens in v1 for the BIL-ADD-1 check (BL-OQ-3).
+    ProblemDetails:
+        additionalProperties: true
+        description: RFC 9457 problem details with the platform extensions. A problem type may add its own extension members (RFC 9457 §3.2), sent at the top level after the members below; a service documents them by extending this schema with allOf. Clients ignore extension members they do not know.
+        properties:
+            detail:
+                description: Occurrence-specific explanation. Absent on 5xx internal errors.
+                example: Tender 123 was not found.
+                type: string
+            errorCode:
+                description: Stable machine-readable error code.
+                example: TENDER_NOT_FOUND
+                pattern: ^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$
+                type: string
+            instance:
+                description: Request path of the occurrence.
+                example: /api/tenders/123
+                format: uri-reference
+                type: string
+            status:
+                description: HTTP status code of this response.
+                example: 404
+                format: int32
+                maximum: 599
+                minimum: 400
+                type: integer
+            tenantId:
+                description: Tenant of the verified request context, when there is one.
+                example: tenant-001
+                type: string
+            timestamp:
+                description: When the problem was created (RFC 3339, UTC).
+                example: "2026-10-15T10:45:22Z"
+                format: date-time
+                type: string
+            title:
+                description: Fixed summary of the problem type.
+                example: Not Found
+                type: string
+            traceId:
+                description: Correlation id for logs and traces (W3C trace-id or x-request-id).
+                example: 4bf92f3577b34da6a3ce929d0e0e4736
+                type: string
+            type:
+                description: Stable type URI, https://errors.company.com/{domain}/{error}, or about:blank.
+                example: https://errors.company.com/platform/not-found
+                format: uri-reference
+                type: string
+            validationErrors:
+                description: Invalid fields of a validation-failed problem.
+                items:
+                    $ref: '#/definitions/ValidationError'
+                type: array
+        required:
+            - type
+            - title
+            - status
         type: object
-      cause:
-        type: string
-      computed_at:
-        type: string
-      feature_flags:
-        items:
-          type: string
-        type: array
-      limits:
-        additionalProperties:
-          $ref: '#/definitions/http.LimitValueResponse'
+    ValidationError:
+        properties:
+            code:
+                description: Optional stable machine-readable code of this field error.
+                example: DUPLICATE_SEQUENCE_FLOW
+                type: string
+            field:
+                description: JSON path of the invalid field.
+                example: deadline
+                type: string
+            message:
+                description: Fixed message; never the rejected value.
+                example: must be in the future
+                type: string
+        required:
+            - field
+            - message
         type: object
-      model_tier:
-        type: string
-      plan_code:
-        type: string
-      state:
-        description: |-
-          State is the tenant's entitlement state (LLD §5.4, EC-4). Information
-          only: no state changes a limit. read_only is never emitted.
-        enum:
-        - active
-        - trial
-        - grace_period
-        - suspended
-        - offboarded
-        - provisioning
-        type: string
-      tenant_id:
-        type: string
-      trial_profile:
-        type: string
-      version:
-        type: integer
-    type: object
-  http.LimitValueResponse:
-    properties:
-      addon_balance:
-        description: |-
-          AddonBalance is the remaining add-on balance included in Value (EN-4,
-          agreed with Usage & Metering as UM-5). Only on llm_token_quota_monthly;
-          omitted when 0 and when Value is null.
-        example: 1000000
-        minimum: 0
-        type: integer
-      value:
-        description: null means unlimited
-        type: integer
-    type: object
-  http.OverrideHistoryResponse:
-    properties:
-      action:
-        type: string
-      actor_id:
-        type: string
-      created_at:
-        type: string
-      id:
-        type: integer
-      limit_key:
-        type: string
-      new_value:
-        type: integer
-      old_value:
-        type: integer
-      reason:
-        type: string
-      tenant_id:
-        type: string
-    type: object
-  http.OverrideResponse:
-    properties:
-      expires_at:
-        type: string
-      limit_key:
-        type: string
-      reason:
-        type: string
-      record_version:
-        type: integer
-      set_by:
-        type: string
-      tenant_id:
-        type: string
-      updated_at:
-        type: string
-      value:
-        type: integer
-    type: object
-  http.PlanResponse:
-    properties:
-      api_rate_limit_rps:
-        type: integer
-      api_request_budget_monthly:
-        type: integer
-      code:
-        type: string
-      display_name:
-        type: string
-      llm_token_quota_monthly:
-        type: integer
-      model_tier:
-        type: string
-      record_version:
-        type: integer
-      tender_limit:
-        type: integer
-      workflow_template_limit:
-        type: integer
-    type: object
-  http.RecordDrawdownBody:
-    properties:
-      limit_key:
-        type: string
-      period_start:
-        type: string
-      request_id:
-        description: idempotency key
-        type: string
-      tokens_consumed:
-        type: integer
-    required:
-    - limit_key
-    - period_start
-    - tokens_consumed
-    type: object
-  http.ResolveShortfallBody:
-    properties:
-      disposition_ref:
-        description: |-
-          DispositionRef is required for every resolution but accepted_loss: the
-          ENT-O5 correction, Usage & Metering's correction_id (a UUID), or the
-          Billing case.
-        type: string
-      reason:
-        type: string
-      resolution:
-        description: Resolution is required when status is resolved.
-        enum:
-        - accepted_loss
-        - entitlement_correction
-        - metering_correction
-        - billing_escalation
-        type: string
-      status:
-        description: Status is under_review or resolved.
-        enum:
-        - under_review
-        - resolved
-        type: string
-    required:
-    - reason
-    - status
-    type: object
-  http.SetOverrideBody:
-    properties:
-      expires_at:
-        type: string
-      reason:
-        type: string
-      value:
-        description: null = unlimited
-        type: integer
-    required:
-    - reason
-    type: object
-  http.SetTrialOverrideBody:
-    properties:
-      reason:
-        description: Reason is optional; recorded on the AL-5 audit entry when given.
-        example: Partner evaluation needs a higher token quota
-        type: string
-      value:
-        description: null = unlimited
-        type: integer
-    type: object
-  http.ShortfallPageResponse:
-    properties:
-      items:
-        items:
-          $ref: '#/definitions/http.ShortfallResponse'
-        type: array
-      next_cursor:
-        type: string
-    type: object
-  http.ShortfallResponse:
-    properties:
-      auto_accepted:
-        type: boolean
-      available:
-        type: integer
-      created_at:
-        type: string
-      disposition_by:
-        type: string
-      disposition_owner:
-        enum:
-        - commercial
-        - entitlements
-        - usage_metering
-        type: string
-      disposition_ref:
-        type: string
-      drawdown_id:
-        type: string
-      escalated:
-        type: boolean
-      id:
-        type: string
-      limit_key:
-        type: string
-      reason:
-        type: string
-      record_version:
-        type: integer
-      requested:
-        type: integer
-      resolution:
-        enum:
-        - accepted_loss
-        - entitlement_correction
-        - metering_correction
-        - billing_escalation
-        type: string
-      resolved_at:
-        type: string
-      shortfall:
-        type: integer
-      status:
-        enum:
-        - open
-        - under_review
-        - resolved
-        type: string
-      tenant_id:
-        type: string
-      updated_at:
-        type: string
-    type: object
-  http.TrialAssignmentResponse:
-    properties:
-      ends_at:
-        type: string
-      plan_code:
-        type: string
-      profile:
-        type: string
-      record_version:
-        type: integer
-      set_by:
-        type: string
-      starts_at:
-        type: string
-      tenant_id:
-        type: string
-      updated_at:
-        type: string
-    type: object
-  http.TrialOverrideResponse:
-    properties:
-      limit_key:
-        type: string
-      set_by:
-        type: string
-      tenant_id:
-        type: string
-      updated_at:
-        type: string
-      value:
-        type: integer
-    type: object
+    http.AddAddonBody:
+        properties:
+            expires_at:
+                type: string
+            limit_key:
+                type: string
+            reason:
+                type: string
+            total_tokens:
+                type: integer
+        required:
+            - limit_key
+            - reason
+            - total_tokens
+        type: object
+    http.AddonResourceEligibilityResponse:
+        properties:
+            eligible:
+                type: boolean
+            reason:
+                type: string
+        type: object
+    http.AddonResponse:
+        properties:
+            consumed_tokens:
+                description: |-
+                    ConsumedTokens = total − remaining − refunded (drawn by usage). For an
+                    expired, revoked or forfeited pack it also includes the forfeited balance.
+                type: integer
+            created_at:
+                type: string
+            expires_at:
+                type: string
+            granted_by:
+                type: string
+            id:
+                type: string
+            limit_key:
+                type: string
+            reason:
+                type: string
+            record_version:
+                type: integer
+            refunded_tokens:
+                description: RefundedTokens is the sum of applied Billing refunds (refund ledger).
+                type: integer
+            remaining_tokens:
+                description: RemainingTokens is the effective, still-usable balance.
+                type: integer
+            removable:
+                description: 'Removable: active and nothing drawn — ENT-O5 DELETE would succeed.'
+                type: boolean
+            status:
+                type: string
+            tenant_id:
+                type: string
+            total_tokens:
+                description: TotalTokens is the original purchased/granted quantity; immutable.
+                type: integer
+            updated_at:
+                type: string
+        type: object
+    http.AssignTrialProfileBody:
+        properties:
+            ends_at:
+                type: string
+            plan_code:
+                type: string
+            profile:
+                type: string
+            reason:
+                type: string
+            starts_at:
+                type: string
+        required:
+            - ends_at
+            - plan_code
+            - profile
+            - reason
+            - starts_at
+        type: object
+    http.DrawdownResponse:
+        properties:
+            id:
+                type: string
+            limit_key:
+                type: string
+            period_start:
+                type: string
+            recorded_at:
+                type: string
+            request_id:
+                type: string
+            tenant_id:
+                type: string
+            tokens_consumed:
+                type: integer
+        type: object
+    http.EffectiveSetResponse:
+        properties:
+            addon_eligibility:
+                additionalProperties:
+                    $ref: '#/definitions/http.AddonResourceEligibilityResponse'
+                description: |-
+                    AddonEligibility reports per-resource eligibility for quota add-on purchases.
+                    Billing reads llm_tokens in v1 for the BIL-ADD-1 check (BL-OQ-3).
+                type: object
+            cause:
+                type: string
+            computed_at:
+                type: string
+            feature_flags:
+                items:
+                    type: string
+                type: array
+            limits:
+                additionalProperties:
+                    $ref: '#/definitions/http.LimitValueResponse'
+                type: object
+            model_tier:
+                type: string
+            plan_code:
+                type: string
+            state:
+                description: |-
+                    State is the tenant's entitlement state (LLD §5.4, EC-4). Information
+                    only: no state changes a limit. read_only is never emitted.
+                enum:
+                    - active
+                    - trial
+                    - grace_period
+                    - suspended
+                    - offboarded
+                    - provisioning
+                type: string
+            tenant_id:
+                type: string
+            trial_profile:
+                type: string
+            version:
+                type: integer
+        type: object
+    http.LimitValueResponse:
+        properties:
+            addon_balance:
+                description: |-
+                    AddonBalance is the remaining add-on balance included in Value (EN-4,
+                    agreed with Usage & Metering as UM-5). Only on llm_token_quota_monthly;
+                    omitted when 0 and when Value is null.
+                example: 1e+06
+                minimum: 0
+                type: integer
+            value:
+                description: null means unlimited
+                type: integer
+        type: object
+    http.OverrideHistoryResponse:
+        properties:
+            action:
+                type: string
+            actor_id:
+                type: string
+            created_at:
+                type: string
+            id:
+                type: integer
+            limit_key:
+                type: string
+            new_value:
+                type: integer
+            old_value:
+                type: integer
+            reason:
+                type: string
+            tenant_id:
+                type: string
+        type: object
+    http.OverrideResponse:
+        properties:
+            expires_at:
+                type: string
+            limit_key:
+                type: string
+            reason:
+                type: string
+            record_version:
+                type: integer
+            set_by:
+                type: string
+            tenant_id:
+                type: string
+            updated_at:
+                type: string
+            value:
+                type: integer
+        type: object
+    http.PlanResponse:
+        properties:
+            api_rate_limit_rps:
+                type: integer
+            api_request_budget_monthly:
+                type: integer
+            code:
+                type: string
+            display_name:
+                type: string
+            llm_token_quota_monthly:
+                type: integer
+            model_tier:
+                type: string
+            record_version:
+                type: integer
+            tender_limit:
+                type: integer
+            workflow_template_limit:
+                type: integer
+        type: object
+    http.RecordDrawdownBody:
+        properties:
+            limit_key:
+                type: string
+            period_start:
+                type: string
+            request_id:
+                description: idempotency key
+                type: string
+            tokens_consumed:
+                type: integer
+        required:
+            - limit_key
+            - period_start
+            - tokens_consumed
+        type: object
+    http.ResolveShortfallBody:
+        properties:
+            disposition_ref:
+                description: |-
+                    DispositionRef is required for every resolution but accepted_loss: the
+                    ENT-O5 correction, Usage & Metering's correction_id (a UUID), or the
+                    Billing case.
+                type: string
+            reason:
+                type: string
+            resolution:
+                description: Resolution is required when status is resolved.
+                enum:
+                    - accepted_loss
+                    - entitlement_correction
+                    - metering_correction
+                    - billing_escalation
+                type: string
+            status:
+                description: Status is under_review or resolved.
+                enum:
+                    - under_review
+                    - resolved
+                type: string
+        required:
+            - reason
+            - status
+        type: object
+    http.SetOverrideBody:
+        properties:
+            expires_at:
+                type: string
+            reason:
+                type: string
+            value:
+                description: null = unlimited
+                type: integer
+        required:
+            - reason
+        type: object
+    http.SetTrialOverrideBody:
+        properties:
+            reason:
+                description: Reason is optional; recorded on the AL-5 audit entry when given.
+                example: Partner evaluation needs a higher token quota
+                type: string
+            value:
+                description: null = unlimited
+                type: integer
+        type: object
+    http.ShortfallPageResponse:
+        properties:
+            items:
+                items:
+                    $ref: '#/definitions/http.ShortfallResponse'
+                type: array
+            next_cursor:
+                type: string
+        type: object
+    http.ShortfallResponse:
+        properties:
+            auto_accepted:
+                type: boolean
+            available:
+                type: integer
+            created_at:
+                type: string
+            disposition_by:
+                type: string
+            disposition_owner:
+                enum:
+                    - commercial
+                    - entitlements
+                    - usage_metering
+                type: string
+            disposition_ref:
+                type: string
+            drawdown_id:
+                type: string
+            escalated:
+                type: boolean
+            id:
+                type: string
+            limit_key:
+                type: string
+            reason:
+                type: string
+            record_version:
+                type: integer
+            requested:
+                type: integer
+            resolution:
+                enum:
+                    - accepted_loss
+                    - entitlement_correction
+                    - metering_correction
+                    - billing_escalation
+                type: string
+            resolved_at:
+                type: string
+            shortfall:
+                type: integer
+            status:
+                enum:
+                    - open
+                    - under_review
+                    - resolved
+                type: string
+            tenant_id:
+                type: string
+            updated_at:
+                type: string
+        type: object
+    http.TrialAssignmentResponse:
+        properties:
+            ends_at:
+                type: string
+            plan_code:
+                type: string
+            profile:
+                type: string
+            record_version:
+                type: integer
+            set_by:
+                type: string
+            starts_at:
+                type: string
+            tenant_id:
+                type: string
+            updated_at:
+                type: string
+        type: object
+    http.TrialOverrideResponse:
+        properties:
+            limit_key:
+                type: string
+            set_by:
+                type: string
+            tenant_id:
+                type: string
+            updated_at:
+                type: string
+            value:
+                type: integer
+        type: object
 host: localhost:8080
 info:
-  contact:
-    email: sharmila.dayalan@bcbpsolutions.com
-    name: BCBP Solutions Platform Team
-  description: |-
-    Manages per-tenant entitlement sets for the XpertPMS commercial domain.
+    contact:
+        email: sharmila.dayalan@bcbpsolutions.com
+        name: BCBP Solutions Platform Team
+    description: |-
+        Manages per-tenant entitlement sets for the XpertPMS commercial domain.
 
-    **Capabilities.** Plan-based limits · manual operator overrides · quota addon packs · trial profile assignment · drawdown recording · shortfall raise/resolve · plan catalog read-through.
+        **Capabilities.** Plan-based limits · manual operator overrides · quota addon packs · trial profile assignment · drawdown recording · shortfall raise/resolve · plan catalog read-through.
 
-    **Route prefixes.** `/api/v1/internal/*` — in-mesh services (mTLS, no JWT). `/api/v1/tenants/*` — tenant-scoped JWT callers. `/api/v1/operator/*` — platform operators.
+        **Route prefixes.** `/api/v1/internal/*` — in-mesh services (mTLS, no JWT). `/api/v1/tenants/*` — tenant-scoped JWT callers. `/api/v1/operator/*` — platform operators.
 
-    **Tenant isolation.** Every resource is scoped by `x-tenant-id`; cross-tenant reads are blocked by row-level security (RLS-1..RLS-6).
+        **Tenant isolation.** Every resource is scoped by `x-tenant-id`; cross-tenant reads are blocked by row-level security (RLS-1..RLS-6).
 
-    Every mutation echoes `record_version` for optimistic-locking (CONC-1).
-  license:
-    name: Proprietary
-  title: Commercial Entitlements Service
-  version: "1.0"
+        Every mutation echoes `record_version` for optimistic-locking (CONC-1).
+    license:
+        name: Proprietary
+    title: Commercial Entitlements Service
+    version: "1.0"
 paths:
-  /api/v1/internal/tenants/{id}/entitlements:
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.EffectiveSetResponse'
-      summary: Get effective entitlement set (internal)
-      tags:
-      - entitlements
-  /api/v1/internal/tenants/{id}/entitlements/drawdown:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Drawdown request
-        in: body
-        name: body
-        required: true
+    /api/v1/internal/tenants/{id}/entitlements:
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.EffectiveSetResponse'
+            summary: Get effective entitlement set (internal)
+            tags:
+                - entitlements
+    /api/v1/internal/tenants/{id}/entitlements/drawdown:
+        post:
+            consumes:
+                - application/json
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Drawdown request
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/http.RecordDrawdownBody'
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/http.DrawdownResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "401":
+                    $ref: '#/responses/Unauthorized'
+                "403":
+                    $ref: '#/responses/Forbidden'
+            summary: Record a quota drawdown (internal)
+            tags:
+                - internal
+    /api/v1/internal/tenants/{id}/entitlements/recompute:
+        post:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.EffectiveSetResponse'
+            summary: Force recompute entitlement set
+            tags:
+                - entitlements
+    /api/v1/internal/tenants/{id}/plans/current:
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Plan code
+                  in: query
+                  name: plan_code
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.PlanResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "404":
+                    $ref: '#/responses/NotFound'
+            summary: Get plan definition for the tenant's current plan (internal)
+            tags:
+                - internal
+    /api/v1/operator/plans:
+        get:
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        additionalProperties:
+                            items:
+                                type: string
+                            type: array
+                        type: object
+            summary: List all cached plan codes
+            tags:
+                - plans
+    /api/v1/operator/plans/{planCode}/refresh:
+        post:
+            parameters:
+                - description: Plan code
+                  in: path
+                  name: planCode
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.PlanResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "404":
+                    $ref: '#/responses/NotFound'
+            summary: Refresh a plan definition from IAM and warm local cache
+            tags:
+                - plans
+    /api/v1/operator/quota-addon-shortfalls:
+        get:
+            parameters:
+                - description: open (default), under_review or resolved
+                  in: query
+                  name: status
+                  type: string
+                - description: Page size, 1..200 (default 50)
+                  in: query
+                  name: limit
+                  type: integer
+                - description: next_cursor from the previous page
+                  in: query
+                  name: cursor
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.ShortfallPageResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+            summary: List quota shortfalls across tenants (ENT-O6)
+            tags:
+                - shortfalls
+    /api/v1/operator/tenants/{id}/entitlements/addons:
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        items:
+                            $ref: '#/definitions/http.AddonResponse'
+                        type: array
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "404":
+                    $ref: '#/responses/NotFound'
+            summary: List quota addon packs
+            tags:
+                - addons
+        post:
+            consumes:
+                - application/json
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Addon grant request
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/http.AddAddonBody'
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/http.AddonResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+            summary: Grant a quota addon pack
+            tags:
+                - addons
+    /api/v1/operator/tenants/{id}/entitlements/addons/{addonId}:
+        delete:
+            consumes:
+                - application/json
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Addon UUID
+                  in: path
+                  name: addonId
+                  required: true
+                  type: string
+                - description: Optional reason
+                  in: body
+                  name: body
+                  schema:
+                    additionalProperties:
+                        type: string
+                    type: object
+            responses:
+                "204":
+                    description: No Content
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "404":
+                    $ref: '#/responses/NotFound'
+            summary: Remove a quota addon pack
+            tags:
+                - addons
+    /api/v1/operator/tenants/{id}/entitlements/addons/drawdowns:
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Filter by limit key
+                  in: query
+                  name: limit_key
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        items:
+                            $ref: '#/definitions/http.DrawdownResponse'
+                        type: array
+                "400":
+                    $ref: '#/responses/BadRequest'
+            summary: List quota drawdown records
+            tags:
+                - addons
+    /api/v1/operator/tenants/{id}/entitlements/addons/shortfalls:
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Filter by status (open, under_review, resolved)
+                  in: query
+                  name: status
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        items:
+                            $ref: '#/definitions/http.ShortfallResponse'
+                        type: array
+                "400":
+                    $ref: '#/responses/BadRequest'
+            summary: List one tenant's quota shortfalls
+            tags:
+                - shortfalls
+    /api/v1/operator/tenants/{id}/entitlements/overrides:
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        items:
+                            $ref: '#/definitions/http.OverrideResponse'
+                        type: array
+                "400":
+                    $ref: '#/responses/BadRequest'
+            summary: List active overrides for a tenant
+            tags:
+                - overrides
+    /api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}:
+        delete:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Limit key
+                  in: path
+                  name: limitKey
+                  required: true
+                  type: string
+            responses:
+                "204":
+                    description: No Content
+                "404":
+                    $ref: '#/responses/NotFound'
+            summary: Remove a limit override
+            tags:
+                - overrides
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Limit key (e.g. llm_token_quota_monthly)
+                  in: path
+                  name: limitKey
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.OverrideResponse'
+                "404":
+                    $ref: '#/responses/NotFound'
+            summary: Get a single active override
+            tags:
+                - overrides
+        put:
+            consumes:
+                - application/json
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Limit key
+                  in: path
+                  name: limitKey
+                  required: true
+                  type: string
+                - description: Override value and reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/http.SetOverrideBody'
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.OverrideResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+            summary: Set or update a limit override
+            tags:
+                - overrides
+    /api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}/history:
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Limit key
+                  in: path
+                  name: limitKey
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        items:
+                            $ref: '#/definitions/http.OverrideHistoryResponse'
+                        type: array
+                "400":
+                    $ref: '#/responses/BadRequest'
+            summary: Get override history for a limit key
+            tags:
+                - overrides
+    /api/v1/operator/tenants/{id}/entitlements/trial-overrides:
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        items:
+                            $ref: '#/definitions/http.TrialOverrideResponse'
+                        type: array
+            summary: List trial-scoped limit overrides
+            tags:
+                - trial
+    /api/v1/operator/tenants/{id}/entitlements/trial-overrides/{limitKey}:
+        delete:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Limit key
+                  in: path
+                  name: limitKey
+                  required: true
+                  type: string
+            responses:
+                "204":
+                    description: No Content
+                "404":
+                    $ref: '#/responses/NotFound'
+            summary: Remove a trial-scoped limit override
+            tags:
+                - trial
+        put:
+            consumes:
+                - application/json
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Limit key
+                  in: path
+                  name: limitKey
+                  required: true
+                  type: string
+                - description: Override value (null = unlimited)
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/http.SetTrialOverrideBody'
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.TrialOverrideResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+            summary: Set a trial-scoped limit override
+            tags:
+                - trial
+    /api/v1/operator/tenants/{id}/entitlements/trial-profile:
+        delete:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            responses:
+                "204":
+                    description: No Content
+                "404":
+                    $ref: '#/responses/NotFound'
+            summary: Purge all trial data for a tenant
+            tags:
+                - trial
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.TrialAssignmentResponse'
+                "404":
+                    $ref: '#/responses/NotFound'
+            summary: Get the current trial profile assignment
+            tags:
+                - trial
+        put:
+            consumes:
+                - application/json
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Trial profile assignment
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/http.AssignTrialProfileBody'
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.TrialAssignmentResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+            summary: Assign or update a trial profile
+            tags:
+                - trial
+    /api/v1/operator/tenants/{id}/quota-addon-shortfalls/{shortfall_id}:
+        patch:
+            consumes:
+                - application/json
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Shortfall UUID
+                  in: path
+                  name: shortfall_id
+                  required: true
+                  type: string
+                - description: record_version the operator read
+                  in: header
+                  name: If-Match
+                  required: true
+                  type: string
+                - description: under_review, or resolved with a resolution
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/http.ResolveShortfallBody'
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.ShortfallResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "404":
+                    $ref: '#/responses/NotFound'
+                "409":
+                    $ref: '#/responses/Conflict'
+            summary: Review or resolve a quota shortfall (ENT-O7)
+            tags:
+                - shortfalls
+    /api/v1/tenants/{id}/entitlements:
+        get:
+            parameters:
+                - description: Tenant UUID
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+                - application/problem+json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/http.EffectiveSetResponse'
+            summary: Get effective entitlement set (tenant)
+            tags:
+                - entitlements
+responses:
+    BadRequest:
+        description: The request is malformed or failed validation.
         schema:
-          $ref: '#/definitions/http.RecordDrawdownBody'
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/http.DrawdownResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-        "401":
-          description: No x-service-token and no admitted mTLS principal
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-        "403":
-          description: Caller is not commercial-usage-metering (UM-OQ-3)
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Record a quota drawdown (internal)
-      tags:
-      - internal
-  /api/v1/internal/tenants/{id}/entitlements/recompute:
-    post:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.EffectiveSetResponse'
-      summary: Force recompute entitlement set
-      tags:
-      - entitlements
-  /api/v1/internal/tenants/{id}/plans/current:
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Plan code
-        in: query
-        name: plan_code
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.PlanResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Get plan definition for the tenant's current plan (internal)
-      tags:
-      - internal
-  /api/v1/operator/plans:
-    get:
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              items:
-                type: string
-              type: array
-            type: object
-      summary: List all cached plan codes
-      tags:
-      - plans
-  /api/v1/operator/plans/{planCode}/refresh:
-    post:
-      parameters:
-      - description: Plan code
-        in: path
-        name: planCode
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.PlanResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Refresh a plan definition from IAM and warm local cache
-      tags:
-      - plans
-  /api/v1/operator/quota-addon-shortfalls:
-    get:
-      parameters:
-      - description: open (default), under_review or resolved
-        in: query
-        name: status
-        type: string
-      - description: Page size, 1..200 (default 50)
-        in: query
-        name: limit
-        type: integer
-      - description: next_cursor from the previous page
-        in: query
-        name: cursor
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.ShortfallPageResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: List quota shortfalls across tenants (ENT-O6)
-      tags:
-      - shortfalls
-  /api/v1/operator/tenants/{id}/entitlements/addons:
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/http.AddonResponse'
-            type: array
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: List quota addon packs
-      tags:
-      - addons
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Addon grant request
-        in: body
-        name: body
-        required: true
+            $ref: '#/definitions/ProblemDetails'
+    Conflict:
+        description: The request conflicts with the current state of the resource.
         schema:
-          $ref: '#/definitions/http.AddAddonBody'
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/http.AddonResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Grant a quota addon pack
-      tags:
-      - addons
-  /api/v1/operator/tenants/{id}/entitlements/addons/{addonId}:
-    delete:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Addon UUID
-        in: path
-        name: addonId
-        required: true
-        type: string
-      - description: Optional reason
-        in: body
-        name: body
+            $ref: '#/definitions/ProblemDetails'
+    Forbidden:
+        description: The identity may not perform this operation.
         schema:
-          additionalProperties:
-            type: string
-          type: object
-      responses:
-        "204":
-          description: No Content
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Remove a quota addon pack
-      tags:
-      - addons
-  /api/v1/operator/tenants/{id}/entitlements/addons/drawdowns:
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Filter by limit key
-        in: query
-        name: limit_key
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/http.DrawdownResponse'
-            type: array
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: List quota drawdown records
-      tags:
-      - addons
-  /api/v1/operator/tenants/{id}/entitlements/addons/shortfalls:
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Filter by status (open, under_review, resolved)
-        in: query
-        name: status
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/http.ShortfallResponse'
-            type: array
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: List one tenant's quota shortfalls
-      tags:
-      - shortfalls
-  /api/v1/operator/tenants/{id}/entitlements/overrides:
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/http.OverrideResponse'
-            type: array
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: List active overrides for a tenant
-      tags:
-      - overrides
-  /api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}:
-    delete:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Limit key
-        in: path
-        name: limitKey
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Remove a limit override
-      tags:
-      - overrides
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Limit key (e.g. llm_token_quota_monthly)
-        in: path
-        name: limitKey
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.OverrideResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Get a single active override
-      tags:
-      - overrides
-    put:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Limit key
-        in: path
-        name: limitKey
-        required: true
-        type: string
-      - description: Override value and reason
-        in: body
-        name: body
-        required: true
+            $ref: '#/definitions/ProblemDetails'
+    InternalServerError:
+        description: Unexpected server error.
         schema:
-          $ref: '#/definitions/http.SetOverrideBody'
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.OverrideResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Set or update a limit override
-      tags:
-      - overrides
-  /api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}/history:
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Limit key
-        in: path
-        name: limitKey
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/http.OverrideHistoryResponse'
-            type: array
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Get override history for a limit key
-      tags:
-      - overrides
-  /api/v1/operator/tenants/{id}/entitlements/trial-overrides:
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/http.TrialOverrideResponse'
-            type: array
-      summary: List trial-scoped limit overrides
-      tags:
-      - trial
-  /api/v1/operator/tenants/{id}/entitlements/trial-overrides/{limitKey}:
-    delete:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Limit key
-        in: path
-        name: limitKey
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Remove a trial-scoped limit override
-      tags:
-      - trial
-    put:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Limit key
-        in: path
-        name: limitKey
-        required: true
-        type: string
-      - description: Override value (null = unlimited)
-        in: body
-        name: body
-        required: true
+            $ref: '#/definitions/ProblemDetails'
+    NotFound:
+        description: Resource not found.
         schema:
-          $ref: '#/definitions/http.SetTrialOverrideBody'
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.TrialOverrideResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Set a trial-scoped limit override
-      tags:
-      - trial
-  /api/v1/operator/tenants/{id}/entitlements/trial-profile:
-    delete:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Purge all trial data for a tenant
-      tags:
-      - trial
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.TrialAssignmentResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Get the current trial profile assignment
-      tags:
-      - trial
-    put:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Trial profile assignment
-        in: body
-        name: body
-        required: true
+            $ref: '#/definitions/ProblemDetails'
+    TooManyRequests:
+        description: Rate limit exceeded.
         schema:
-          $ref: '#/definitions/http.AssignTrialProfileBody'
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.TrialAssignmentResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Assign or update a trial profile
-      tags:
-      - trial
-  /api/v1/operator/tenants/{id}/quota-addon-shortfalls/{shortfall_id}:
-    patch:
-      consumes:
-      - application/json
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Shortfall UUID
-        in: path
-        name: shortfall_id
-        required: true
-        type: string
-      - description: record_version the operator read
-        in: header
-        name: If-Match
-        required: true
-        type: string
-      - description: under_review, or resolved with a resolution
-        in: body
-        name: body
-        required: true
+            $ref: '#/definitions/ProblemDetails'
+    Unauthorized:
+        description: The request has no valid identity.
         schema:
-          $ref: '#/definitions/http.ResolveShortfallBody'
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.ShortfallResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem'
-      summary: Review or resolve a quota shortfall (ENT-O7)
-      tags:
-      - shortfalls
-  /api/v1/tenants/{id}/entitlements:
-    get:
-      parameters:
-      - description: Tenant UUID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      - application/problem+json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.EffectiveSetResponse'
-      summary: Get effective entitlement set (tenant)
-      tags:
-      - entitlements
-tags:
-- description: 'In-mesh service-to-service routes. ENT-I1: GET/POST /api/v1/internal/tenants/:id/entitlements, ENT-I2: GET .../plans/current, ENT-I3: POST .../entitlements/drawdown.'
-  name: internal
-- description: 'Tenant-scoped read routes (JWT required). ENT-T1: GET /api/v1/tenants/:id/entitlements.'
-  name: tenant
-- description: 'Platform operator routes (platform_operator role). ENT-O1..O7: manual overrides, trial profiles, quota addons, shortfall resolution, plan catalog management.'
-  name: operator
-- description: 'Manual entitlement override management. ENT-O2: GET/PUT/DELETE /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey.'
-  name: overrides
-- description: 'Quota addon pack management. ENT-O5: GET/POST/DELETE /api/v1/operator/tenants/:id/entitlements/addons.'
-  name: addons
-- description: 'Quota shortfalls (ENT-D11). ENT-O6: GET /operator/quota-addon-shortfalls (all tenants) and GET .../entitlements/addons/shortfalls (one tenant); ENT-O7: PATCH .../quota-addon-shortfalls/:shortfall_id.'
-  name: shortfalls
-- description: 'Trial profile and override management. ENT-O3: PUT/GET/DELETE .../trial-profile, ENT-O4: PUT/GET/DELETE .../trial-overrides/:limitKey.'
-  name: trial
-- description: 'Plan catalog. GET /api/v1/operator/plans, POST .../plans/:planCode/refresh.'
-  name: plans
-- description: Entitlement snapshot reads and recompute triggers.
-  name: entitlements
-- description: Health checks and operational endpoints (unauthenticated).
-  name: infra
+            $ref: '#/definitions/ProblemDetails'
+    UnprocessableEntity:
+        description: A business rule rejected the request.
+        schema:
+            $ref: '#/definitions/ProblemDetails'
 securityDefinitions:
-  TenantID:
-    description: Tenant UUID injected by the API gateway. Establishes the RLS scope
-      (RLS-6).
-    in: header
-    name: x-tenant-id
-    type: apiKey
-  TenantRoles:
-    description: Comma-separated role list. Operator routes require `platform_operator`;
-      internal routes require `iam-system`.
-    in: header
-    name: x-tenant-roles
-    type: apiKey
-  UserID:
-    description: Authenticated user UUID. Use `iam-system` for in-mesh service calls
-      on `/api/v1/internal/*`.
-    in: header
-    name: x-user-id
-    type: apiKey
+    TenantID:
+        description: Tenant UUID injected by the API gateway. Establishes the RLS scope (RLS-6).
+        in: header
+        name: x-tenant-id
+        type: apiKey
+    TenantRoles:
+        description: Comma-separated role list. Operator routes require `platform_operator`; internal routes require `iam-system`.
+        in: header
+        name: x-tenant-roles
+        type: apiKey
+    UserID:
+        description: Authenticated user UUID. Use `iam-system` for in-mesh service calls on `/api/v1/internal/*`.
+        in: header
+        name: x-user-id
+        type: apiKey
 swagger: "2.0"
+tags:
+    - description: 'In-mesh service-to-service routes. ENT-I1: GET/POST /api/v1/internal/tenants/:id/entitlements, ENT-I2: GET .../plans/current, ENT-I3: POST .../entitlements/drawdown.'
+      name: internal
+    - description: 'Tenant-scoped read routes (JWT required). ENT-T1: GET /api/v1/tenants/:id/entitlements.'
+      name: tenant
+    - description: 'Platform operator routes (platform_operator role). ENT-O1..O7: manual overrides, trial profiles, quota addons, shortfall resolution, plan catalog management.'
+      name: operator
+    - description: 'Manual entitlement override management. ENT-O2: GET/PUT/DELETE /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey.'
+      name: overrides
+    - description: 'Quota addon pack management. ENT-O5: GET/POST/DELETE /api/v1/operator/tenants/:id/entitlements/addons.'
+      name: addons
+    - description: 'Quota shortfalls (ENT-D11). ENT-O6: GET /operator/quota-addon-shortfalls (all tenants) and GET .../entitlements/addons/shortfalls (one tenant); ENT-O7: PATCH .../quota-addon-shortfalls/:shortfall_id.'
+      name: shortfalls
+    - description: 'Trial profile and override management. ENT-O3: PUT/GET/DELETE .../trial-profile, ENT-O4: PUT/GET/DELETE .../trial-overrides/:limitKey.'
+      name: trial
+    - description: Plan catalog. GET /api/v1/operator/plans, POST .../plans/:planCode/refresh.
+      name: plans
+    - description: Entitlement snapshot reads and recompute triggers.
+      name: entitlements
+    - description: Health checks and operational endpoints (unauthenticated).
+      name: infra

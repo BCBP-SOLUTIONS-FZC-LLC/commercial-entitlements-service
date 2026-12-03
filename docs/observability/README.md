@@ -13,7 +13,7 @@ How this service implements the standard defined and enforced by [platform-ginco
 | Renamed and removed metric names | [`migration.md`](migration.md) |
 | Alert runbooks | [`runbooks.md`](runbooks.md) |
 
-**Single path (LLD §11, rev 1.54):** every log line, metric and span goes through platform-gincommon — its logger (`logger.NewLogger`, also used by the libraries, the Temporal SDK, go-redis and Gin), its registerer and gatherer (`gincommon.MetricsRegisterer`/`MetricsGatherer`, collectors from `gincommon.New*`), and its tracer provider (`gincommon.InitTracingWithConfig`, `NewTracer`, `NewSpanTracer`). `make check-telemetry` enforces it. Exceptions are the library gaps PGC-1 (consumer span kind and links, `cmd/server/hooks.go`) and PGC-2 (Pushgateway push, `cmd/reconciler/main.go`).
+**Single path (LLD §11, rev 1.54):** every log line, metric and span goes through platform-gincommon — its logger (`logger.NewLogger`, also used by the libraries, the Temporal SDK, go-redis and Gin), its registerer and gatherer (`gincommon.MetricsRegisterer`/`MetricsGatherer`, collectors from `gincommon.New*`), and its tracer provider (`gincommon.InitTracingWithConfig`, `NewTracer`, `NewSpanTracer`). `make check-telemetry` enforces it, with no exceptions: consumer spans use `gincommon.StartSpan` and the reconciler pushes with `gincommon.PushMetrics` (platform-gincommon v2.9.0, LLD rev 1.57).
 
 ## Platform libraries
 

@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
@@ -233,12 +232,12 @@ func wrapConnErr(err error) error {
 }
 
 // isRLSViolation reports whether err is a PostgreSQL row-level security policy
-// violation. SQLSTATE 42501 (insufficient_privilege) checked via pgcommon.SQLState
-// plus the "row-level security" message substring to distinguish an RLS block
-// from a schema-level permission denial (both return 42501, only the former
-// mentions "row-level security" in the message text).
+// violation, as platform-pgcommon classifies it (v2.2.0, PGP-1 closed): a
+// 42501 whose server message names row-level security, read from the
+// *pgconn.PgError, so wrapping does not matter. It relies on English
+// lc_messages (RDS default); with another locale an RLS block is not counted.
 func isRLSViolation(err error) bool {
-	return pgcommon.SQLState(err) == "42501" && strings.Contains(err.Error(), "row-level security")
+	return pgcommon.IsRLSViolation(err)
 }
 
 // isDBUnavailable reports whether err is a database availability failure, as

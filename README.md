@@ -266,7 +266,7 @@ make run         # start the server on :8080 (metrics on :9090)
 | `make check-metrics` | Validate metric names, suffixes, labels, tier compliance |
 | `make check-telemetry` | Logs, metrics and traces only through platform-gincommon (no other logger, stdout/stderr write, Prometheus or OTel import) |
 | `make alerts-test` | `promtool check rules` + `promtool test rules` on `deploy/observability/app-alerts.yml` / `app-alerts.test.yml` (needs `promtool`) |
-| `make swag` | Regenerate `docs/swagger/` from handler annotations |
+| `make swag` | Regenerate `docs/swagger/` from handler annotations and merge the shared Problem Details contract (`tools/swaggerproblem`) |
 | `make test-unit` | Unit tests only, no Docker |
 | `make test` | Full test suite (Docker required) |
 | `make test-ci` | Same, with `-race` + coverage (what CI runs) |

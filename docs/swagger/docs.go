@@ -4,1144 +4,104 @@ package swagger
 import "github.com/swaggo/swag"
 
 const docTemplate = `{
-    "schemes": {{ marshal .Schemes }},
-    "swagger": "2.0",
-    "info": {
-        "description": "{{escape .Description}}",
-        "title": "{{.Title}}",
-        "contact": {
-            "name": "BCBP Solutions Platform Team",
-            "email": "sharmila.dayalan@bcbpsolutions.com"
-        },
-        "license": {
-            "name": "Proprietary"
-        },
-        "version": "{{.Version}}"
-    },
-    "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
-    "paths": {
-        "/api/v1/internal/tenants/{id}/entitlements": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "entitlements"
-                ],
-                "summary": "Get effective entitlement set (internal)",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.EffectiveSetResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/internal/tenants/{id}/entitlements/drawdown": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "internal"
-                ],
-                "summary": "Record a quota drawdown (internal)",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Drawdown request",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/http.RecordDrawdownBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/http.DrawdownResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    },
-                    "401": {
-                        "description": "No x-service-token and no admitted mTLS principal",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    },
-                    "403": {
-                        "description": "Caller is not commercial-usage-metering (UM-OQ-3)",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/internal/tenants/{id}/entitlements/recompute": {
-            "post": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "entitlements"
-                ],
-                "summary": "Force recompute entitlement set",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.EffectiveSetResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/internal/tenants/{id}/plans/current": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "internal"
-                ],
-                "summary": "Get plan definition for the tenant's current plan (internal)",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Plan code",
-                        "name": "plan_code",
-                        "in": "query",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.PlanResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/plans": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "plans"
-                ],
-                "summary": "List all cached plan codes",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "array",
-                                "items": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/plans/{planCode}/refresh": {
-            "post": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "plans"
-                ],
-                "summary": "Refresh a plan definition from IAM and warm local cache",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Plan code",
-                        "name": "planCode",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.PlanResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/quota-addon-shortfalls": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "shortfalls"
-                ],
-                "summary": "List quota shortfalls across tenants (ENT-O6)",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "open (default), under_review or resolved",
-                        "name": "status",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Page size, 1..200 (default 50)",
-                        "name": "limit",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "next_cursor from the previous page",
-                        "name": "cursor",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.ShortfallPageResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/addons": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "addons"
-                ],
-                "summary": "List quota addon packs",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/http.AddonResponse"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            },
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "addons"
-                ],
-                "summary": "Grant a quota addon pack",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Addon grant request",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/http.AddAddonBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/http.AddonResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/addons/drawdowns": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "addons"
-                ],
-                "summary": "List quota drawdown records",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Filter by limit key",
-                        "name": "limit_key",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/http.DrawdownResponse"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/addons/shortfalls": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "shortfalls"
-                ],
-                "summary": "List one tenant's quota shortfalls",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Filter by status (open, under_review, resolved)",
-                        "name": "status",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/http.ShortfallResponse"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/addons/{addonId}": {
-            "delete": {
-                "consumes": [
-                    "application/json"
-                ],
-                "tags": [
-                    "addons"
-                ],
-                "summary": "Remove a quota addon pack",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Addon UUID",
-                        "name": "addonId",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Optional reason",
-                        "name": "body",
-                        "in": "body",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/overrides": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "overrides"
-                ],
-                "summary": "List active overrides for a tenant",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/http.OverrideResponse"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "overrides"
-                ],
-                "summary": "Get a single active override",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Limit key (e.g. llm_token_quota_monthly)",
-                        "name": "limitKey",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.OverrideResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            },
-            "put": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "overrides"
-                ],
-                "summary": "Set or update a limit override",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Limit key",
-                        "name": "limitKey",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Override value and reason",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/http.SetOverrideBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.OverrideResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "tags": [
-                    "overrides"
-                ],
-                "summary": "Remove a limit override",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Limit key",
-                        "name": "limitKey",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}/history": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "overrides"
-                ],
-                "summary": "Get override history for a limit key",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Limit key",
-                        "name": "limitKey",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/http.OverrideHistoryResponse"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/trial-overrides": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "trial"
-                ],
-                "summary": "List trial-scoped limit overrides",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/http.TrialOverrideResponse"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/trial-overrides/{limitKey}": {
-            "put": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "trial"
-                ],
-                "summary": "Set a trial-scoped limit override",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Limit key",
-                        "name": "limitKey",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Override value (null = unlimited)",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/http.SetTrialOverrideBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.TrialOverrideResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "tags": [
-                    "trial"
-                ],
-                "summary": "Remove a trial-scoped limit override",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Limit key",
-                        "name": "limitKey",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/entitlements/trial-profile": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "trial"
-                ],
-                "summary": "Get the current trial profile assignment",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.TrialAssignmentResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            },
-            "put": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "trial"
-                ],
-                "summary": "Assign or update a trial profile",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Trial profile assignment",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/http.AssignTrialProfileBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.TrialAssignmentResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "tags": [
-                    "trial"
-                ],
-                "summary": "Purge all trial data for a tenant",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/operator/tenants/{id}/quota-addon-shortfalls/{shortfall_id}": {
-            "patch": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "shortfalls"
-                ],
-                "summary": "Review or resolve a quota shortfall (ENT-O7)",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Shortfall UUID",
-                        "name": "shortfall_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "record_version the operator read",
-                        "name": "If-Match",
-                        "in": "header",
-                        "required": true
-                    },
-                    {
-                        "description": "under_review, or resolved with a resolution",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/http.ResolveShortfallBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.ShortfallResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/tenants/{id}/entitlements": {
-            "get": {
-                "produces": [
-                    "application/json",
-                    "application/problem+json"
-                ],
-                "tags": [
-                    "entitlements"
-                ],
-                "summary": "Get effective entitlement set (tenant)",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Tenant UUID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.EffectiveSetResponse"
-                        }
-                    }
-                }
-            }
-        }
-    },
     "definitions": {
-        "github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_internal_problem.FieldError": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "description": "Code is an optional stable, machine-readable code for this field error (upper\nsnake case, e.g. \"DUPLICATE_SEQUENCE_FLOW\"). Serialised only when set.",
-                    "type": "string"
-                },
-                "field": {
-                    "description": "Field is the JSON path of the invalid field (e.g. \"deadline\", \"items[0].sku\").",
-                    "type": "string"
-                },
-                "message": {
-                    "description": "Message is a fixed phrase (\"is required\", \"must be in the future\"). It never\nechoes the rejected value, which may be PII.",
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem": {
-            "type": "object",
+        "ProblemDetails": {
+            "additionalProperties": true,
+            "description": "RFC 9457 problem details with the platform extensions. A problem type may add its own extension members (RFC 9457 §3.2), sent at the top level after the members below; a service documents them by extending this schema with allOf. Clients ignore extension members they do not know.",
             "properties": {
                 "detail": {
-                    "description": "Detail is a sentence the service wrote about this occurrence. It never\ncarries exception text, SQL, secrets or tenant information.",
+                    "description": "Occurrence-specific explanation. Absent on 5xx internal errors.",
+                    "example": "Tender 123 was not found.",
                     "type": "string"
                 },
                 "errorCode": {
-                    "description": "ErrorCode is the stable, upper snake case, machine-readable code.",
+                    "description": "Stable machine-readable error code.",
+                    "example": "TENDER_NOT_FOUND",
+                    "pattern": "^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$",
                     "type": "string"
                 },
                 "instance": {
-                    "description": "Instance is the request path (never the query string, which may carry tokens).",
+                    "description": "Request path of the occurrence.",
+                    "example": "/api/tenders/123",
+                    "format": "uri-reference",
                     "type": "string"
                 },
                 "status": {
-                    "description": "Status is the HTTP status code; it always equals the response status.",
+                    "description": "HTTP status code of this response.",
+                    "example": 404,
+                    "format": "int32",
+                    "maximum": 599,
+                    "minimum": 400,
                     "type": "integer"
                 },
                 "tenantId": {
-                    "description": "TenantID is set only for a request with a verified tenant context.",
+                    "description": "Tenant of the verified request context, when there is one.",
+                    "example": "tenant-001",
                     "type": "string"
                 },
                 "timestamp": {
-                    "description": "Timestamp is when the problem was created, formatted with TimestampLayout.",
+                    "description": "When the problem was created (RFC 3339, UTC).",
+                    "example": "2026-10-15T10:45:22Z",
+                    "format": "date-time",
                     "type": "string"
                 },
                 "title": {
-                    "description": "Title is the short, fixed summary of the type. It never varies per occurrence.",
+                    "description": "Fixed summary of the problem type.",
+                    "example": "Not Found",
                     "type": "string"
                 },
                 "traceId": {
-                    "description": "TraceID correlates the response with the server's logs and traces.",
+                    "description": "Correlation id for logs and traces (W3C trace-id or x-request-id).",
+                    "example": "4bf92f3577b34da6a3ce929d0e0e4736",
                     "type": "string"
                 },
                 "type": {
-                    "description": "Type is the absolute, stable type URI ({base}/{domain}/{error}), or\n\"about:blank\" for a status without a registered type (RFC 9457 §4.2.1).",
+                    "description": "Stable type URI, https://errors.company.com/{domain}/{error}, or about:blank.",
+                    "example": "https://errors.company.com/platform/not-found",
+                    "format": "uri-reference",
                     "type": "string"
                 },
                 "validationErrors": {
-                    "description": "ValidationErrors lists the invalid fields of a validation-failed problem.",
-                    "type": "array",
+                    "description": "Invalid fields of a validation-failed problem.",
                     "items": {
-                        "$ref": "#/definitions/github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_internal_problem.FieldError"
-                    }
+                        "$ref": "#/definitions/ValidationError"
+                    },
+                    "type": "array"
                 }
-            }
+            },
+            "required": [
+                "type",
+                "title",
+                "status"
+            ],
+            "type": "object"
+        },
+        "ValidationError": {
+            "properties": {
+                "code": {
+                    "description": "Optional stable machine-readable code of this field error.",
+                    "example": "DUPLICATE_SEQUENCE_FLOW",
+                    "type": "string"
+                },
+                "field": {
+                    "description": "JSON path of the invalid field.",
+                    "example": "deadline",
+                    "type": "string"
+                },
+                "message": {
+                    "description": "Fixed message; never the rejected value.",
+                    "example": "must be in the future",
+                    "type": "string"
+                }
+            },
+            "required": [
+                "field",
+                "message"
+            ],
+            "type": "object"
         },
         "http.AddAddonBody": {
-            "type": "object",
-            "required": [
-                "limit_key",
-                "reason",
-                "total_tokens"
-            ],
             "properties": {
                 "expires_at": {
                     "type": "string"
@@ -1155,10 +115,15 @@ const docTemplate = `{
                 "total_tokens": {
                     "type": "integer"
                 }
-            }
+            },
+            "required": [
+                "limit_key",
+                "reason",
+                "total_tokens"
+            ],
+            "type": "object"
         },
         "http.AddonResourceEligibilityResponse": {
-            "type": "object",
             "properties": {
                 "eligible": {
                     "type": "boolean"
@@ -1166,10 +131,10 @@ const docTemplate = `{
                 "reason": {
                     "type": "string"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.AddonResponse": {
-            "type": "object",
             "properties": {
                 "consumed_tokens": {
                     "description": "ConsumedTokens = total − remaining − refunded (drawn by usage). For an\nexpired, revoked or forfeited pack it also includes the forfeited balance.",
@@ -1221,17 +186,10 @@ const docTemplate = `{
                 "updated_at": {
                     "type": "string"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.AssignTrialProfileBody": {
-            "type": "object",
-            "required": [
-                "ends_at",
-                "plan_code",
-                "profile",
-                "reason",
-                "starts_at"
-            ],
             "properties": {
                 "ends_at": {
                     "type": "string"
@@ -1248,10 +206,17 @@ const docTemplate = `{
                 "starts_at": {
                     "type": "string"
                 }
-            }
+            },
+            "required": [
+                "ends_at",
+                "plan_code",
+                "profile",
+                "reason",
+                "starts_at"
+            ],
+            "type": "object"
         },
         "http.DrawdownResponse": {
-            "type": "object",
             "properties": {
                 "id": {
                     "type": "string"
@@ -1274,17 +239,17 @@ const docTemplate = `{
                 "tokens_consumed": {
                     "type": "integer"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.EffectiveSetResponse": {
-            "type": "object",
             "properties": {
                 "addon_eligibility": {
-                    "description": "AddonEligibility reports per-resource eligibility for quota add-on purchases.\nBilling reads llm_tokens in v1 for the BIL-ADD-1 check (BL-OQ-3).",
-                    "type": "object",
                     "additionalProperties": {
                         "$ref": "#/definitions/http.AddonResourceEligibilityResponse"
-                    }
+                    },
+                    "description": "AddonEligibility reports per-resource eligibility for quota add-on purchases.\nBilling reads llm_tokens in v1 for the BIL-ADD-1 check (BL-OQ-3).",
+                    "type": "object"
                 },
                 "cause": {
                     "type": "string"
@@ -1293,16 +258,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "feature_flags": {
-                    "type": "array",
                     "items": {
                         "type": "string"
-                    }
+                    },
+                    "type": "array"
                 },
                 "limits": {
-                    "type": "object",
                     "additionalProperties": {
                         "$ref": "#/definitions/http.LimitValueResponse"
-                    }
+                    },
+                    "type": "object"
                 },
                 "model_tier": {
                     "type": "string"
@@ -1312,7 +277,6 @@ const docTemplate = `{
                 },
                 "state": {
                     "description": "State is the tenant's entitlement state (LLD §5.4, EC-4). Information\nonly: no state changes a limit. read_only is never emitted.",
-                    "type": "string",
                     "enum": [
                         "active",
                         "trial",
@@ -1320,7 +284,8 @@ const docTemplate = `{
                         "suspended",
                         "offboarded",
                         "provisioning"
-                    ]
+                    ],
+                    "type": "string"
                 },
                 "tenant_id": {
                     "type": "string"
@@ -1331,25 +296,25 @@ const docTemplate = `{
                 "version": {
                     "type": "integer"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.LimitValueResponse": {
-            "type": "object",
             "properties": {
                 "addon_balance": {
-                    "description": "AddonBalance is the remaining add-on balance included in Value (EN-4,\nagreed with Usage \u0026 Metering as UM-5). Only on llm_token_quota_monthly;\nomitted when 0 and when Value is null.",
-                    "type": "integer",
+                    "description": "AddonBalance is the remaining add-on balance included in Value (EN-4,\nagreed with Usage & Metering as UM-5). Only on llm_token_quota_monthly;\nomitted when 0 and when Value is null.",
+                    "example": 1000000,
                     "minimum": 0,
-                    "example": 1000000
+                    "type": "integer"
                 },
                 "value": {
                     "description": "null means unlimited",
                     "type": "integer"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.OverrideHistoryResponse": {
-            "type": "object",
             "properties": {
                 "action": {
                     "type": "string"
@@ -1378,10 +343,10 @@ const docTemplate = `{
                 "tenant_id": {
                     "type": "string"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.OverrideResponse": {
-            "type": "object",
             "properties": {
                 "expires_at": {
                     "type": "string"
@@ -1407,10 +372,10 @@ const docTemplate = `{
                 "value": {
                     "type": "integer"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.PlanResponse": {
-            "type": "object",
             "properties": {
                 "api_rate_limit_rps": {
                     "type": "integer"
@@ -1439,15 +404,10 @@ const docTemplate = `{
                 "workflow_template_limit": {
                     "type": "integer"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.RecordDrawdownBody": {
-            "type": "object",
-            "required": [
-                "limit_key",
-                "period_start",
-                "tokens_consumed"
-            ],
             "properties": {
                 "limit_key": {
                     "type": "string"
@@ -1462,17 +422,18 @@ const docTemplate = `{
                 "tokens_consumed": {
                     "type": "integer"
                 }
-            }
+            },
+            "required": [
+                "limit_key",
+                "period_start",
+                "tokens_consumed"
+            ],
+            "type": "object"
         },
         "http.ResolveShortfallBody": {
-            "type": "object",
-            "required": [
-                "reason",
-                "status"
-            ],
             "properties": {
                 "disposition_ref": {
-                    "description": "DispositionRef is required for every resolution but accepted_loss: the\nENT-O5 correction, Usage \u0026 Metering's correction_id (a UUID), or the\nBilling case.",
+                    "description": "DispositionRef is required for every resolution but accepted_loss: the\nENT-O5 correction, Usage & Metering's correction_id (a UUID), or the\nBilling case.",
                     "type": "string"
                 },
                 "reason": {
@@ -1480,29 +441,30 @@ const docTemplate = `{
                 },
                 "resolution": {
                     "description": "Resolution is required when status is resolved.",
-                    "type": "string",
                     "enum": [
                         "accepted_loss",
                         "entitlement_correction",
                         "metering_correction",
                         "billing_escalation"
-                    ]
+                    ],
+                    "type": "string"
                 },
                 "status": {
                     "description": "Status is under_review or resolved.",
-                    "type": "string",
                     "enum": [
                         "under_review",
                         "resolved"
-                    ]
+                    ],
+                    "type": "string"
                 }
-            }
+            },
+            "required": [
+                "reason",
+                "status"
+            ],
+            "type": "object"
         },
         "http.SetOverrideBody": {
-            "type": "object",
-            "required": [
-                "reason"
-            ],
             "properties": {
                 "expires_at": {
                     "type": "string"
@@ -1514,38 +476,41 @@ const docTemplate = `{
                     "description": "null = unlimited",
                     "type": "integer"
                 }
-            }
+            },
+            "required": [
+                "reason"
+            ],
+            "type": "object"
         },
         "http.SetTrialOverrideBody": {
-            "type": "object",
             "properties": {
                 "reason": {
                     "description": "Reason is optional; recorded on the AL-5 audit entry when given.",
-                    "type": "string",
-                    "example": "Partner evaluation needs a higher token quota"
+                    "example": "Partner evaluation needs a higher token quota",
+                    "type": "string"
                 },
                 "value": {
                     "description": "null = unlimited",
                     "type": "integer"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.ShortfallPageResponse": {
-            "type": "object",
             "properties": {
                 "items": {
-                    "type": "array",
                     "items": {
                         "$ref": "#/definitions/http.ShortfallResponse"
-                    }
+                    },
+                    "type": "array"
                 },
                 "next_cursor": {
                     "type": "string"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.ShortfallResponse": {
-            "type": "object",
             "properties": {
                 "auto_accepted": {
                     "type": "boolean"
@@ -1560,12 +525,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "disposition_owner": {
-                    "type": "string",
                     "enum": [
                         "commercial",
                         "entitlements",
                         "usage_metering"
-                    ]
+                    ],
+                    "type": "string"
                 },
                 "disposition_ref": {
                     "type": "string"
@@ -1592,13 +557,13 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "resolution": {
-                    "type": "string",
                     "enum": [
                         "accepted_loss",
                         "entitlement_correction",
                         "metering_correction",
                         "billing_escalation"
-                    ]
+                    ],
+                    "type": "string"
                 },
                 "resolved_at": {
                     "type": "string"
@@ -1607,12 +572,12 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "status": {
-                    "type": "string",
                     "enum": [
                         "open",
                         "under_review",
                         "resolved"
-                    ]
+                    ],
+                    "type": "string"
                 },
                 "tenant_id": {
                     "type": "string"
@@ -1620,10 +585,10 @@ const docTemplate = `{
                 "updated_at": {
                     "type": "string"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.TrialAssignmentResponse": {
-            "type": "object",
             "properties": {
                 "ends_at": {
                     "type": "string"
@@ -1649,10 +614,10 @@ const docTemplate = `{
                 "updated_at": {
                     "type": "string"
                 }
-            }
+            },
+            "type": "object"
         },
         "http.TrialOverrideResponse": {
-            "type": "object",
             "properties": {
                 "limit_key": {
                     "type": "string"
@@ -1669,29 +634,1102 @@ const docTemplate = `{
                 "value": {
                     "type": "integer"
                 }
+            },
+            "type": "object"
+        }
+    },
+    "host": "{{.Host}}",
+    "info": {
+        "contact": {
+            "email": "sharmila.dayalan@bcbpsolutions.com",
+            "name": "BCBP Solutions Platform Team"
+        },
+        "description": "{{escape .Description}}",
+        "license": {
+            "name": "Proprietary"
+        },
+        "title": "{{.Title}}",
+        "version": "{{.Version}}"
+    },
+    "paths": {
+        "/api/v1/internal/tenants/{id}/entitlements": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.EffectiveSetResponse"
+                        }
+                    }
+                },
+                "summary": "Get effective entitlement set (internal)",
+                "tags": [
+                    "entitlements"
+                ]
+            }
+        },
+        "/api/v1/internal/tenants/{id}/entitlements/drawdown": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Drawdown request",
+                        "in": "body",
+                        "name": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.RecordDrawdownBody"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/http.DrawdownResponse"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    },
+                    "401": {
+                        "$ref": "#/responses/Unauthorized"
+                    },
+                    "403": {
+                        "$ref": "#/responses/Forbidden"
+                    }
+                },
+                "summary": "Record a quota drawdown (internal)",
+                "tags": [
+                    "internal"
+                ]
+            }
+        },
+        "/api/v1/internal/tenants/{id}/entitlements/recompute": {
+            "post": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.EffectiveSetResponse"
+                        }
+                    }
+                },
+                "summary": "Force recompute entitlement set",
+                "tags": [
+                    "entitlements"
+                ]
+            }
+        },
+        "/api/v1/internal/tenants/{id}/plans/current": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Plan code",
+                        "in": "query",
+                        "name": "plan_code",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.PlanResponse"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    }
+                },
+                "summary": "Get plan definition for the tenant's current plan (internal)",
+                "tags": [
+                    "internal"
+                ]
+            }
+        },
+        "/api/v1/operator/plans": {
+            "get": {
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "additionalProperties": {
+                                "items": {
+                                    "type": "string"
+                                },
+                                "type": "array"
+                            },
+                            "type": "object"
+                        }
+                    }
+                },
+                "summary": "List all cached plan codes",
+                "tags": [
+                    "plans"
+                ]
+            }
+        },
+        "/api/v1/operator/plans/{planCode}/refresh": {
+            "post": {
+                "parameters": [
+                    {
+                        "description": "Plan code",
+                        "in": "path",
+                        "name": "planCode",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.PlanResponse"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    }
+                },
+                "summary": "Refresh a plan definition from IAM and warm local cache",
+                "tags": [
+                    "plans"
+                ]
+            }
+        },
+        "/api/v1/operator/quota-addon-shortfalls": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "open (default), under_review or resolved",
+                        "in": "query",
+                        "name": "status",
+                        "type": "string"
+                    },
+                    {
+                        "description": "Page size, 1..200 (default 50)",
+                        "in": "query",
+                        "name": "limit",
+                        "type": "integer"
+                    },
+                    {
+                        "description": "next_cursor from the previous page",
+                        "in": "query",
+                        "name": "cursor",
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.ShortfallPageResponse"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    }
+                },
+                "summary": "List quota shortfalls across tenants (ENT-O6)",
+                "tags": [
+                    "shortfalls"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/addons": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "items": {
+                                "$ref": "#/definitions/http.AddonResponse"
+                            },
+                            "type": "array"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    }
+                },
+                "summary": "List quota addon packs",
+                "tags": [
+                    "addons"
+                ]
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Addon grant request",
+                        "in": "body",
+                        "name": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.AddAddonBody"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/http.AddonResponse"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    }
+                },
+                "summary": "Grant a quota addon pack",
+                "tags": [
+                    "addons"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/addons/drawdowns": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Filter by limit key",
+                        "in": "query",
+                        "name": "limit_key",
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "items": {
+                                "$ref": "#/definitions/http.DrawdownResponse"
+                            },
+                            "type": "array"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    }
+                },
+                "summary": "List quota drawdown records",
+                "tags": [
+                    "addons"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/addons/shortfalls": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Filter by status (open, under_review, resolved)",
+                        "in": "query",
+                        "name": "status",
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "items": {
+                                "$ref": "#/definitions/http.ShortfallResponse"
+                            },
+                            "type": "array"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    }
+                },
+                "summary": "List one tenant's quota shortfalls",
+                "tags": [
+                    "shortfalls"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/addons/{addonId}": {
+            "delete": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Addon UUID",
+                        "in": "path",
+                        "name": "addonId",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Optional reason",
+                        "in": "body",
+                        "name": "body",
+                        "schema": {
+                            "additionalProperties": {
+                                "type": "string"
+                            },
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    }
+                },
+                "summary": "Remove a quota addon pack",
+                "tags": [
+                    "addons"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/overrides": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "items": {
+                                "$ref": "#/definitions/http.OverrideResponse"
+                            },
+                            "type": "array"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    }
+                },
+                "summary": "List active overrides for a tenant",
+                "tags": [
+                    "overrides"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}": {
+            "delete": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Limit key",
+                        "in": "path",
+                        "name": "limitKey",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    }
+                },
+                "summary": "Remove a limit override",
+                "tags": [
+                    "overrides"
+                ]
+            },
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Limit key (e.g. llm_token_quota_monthly)",
+                        "in": "path",
+                        "name": "limitKey",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.OverrideResponse"
+                        }
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    }
+                },
+                "summary": "Get a single active override",
+                "tags": [
+                    "overrides"
+                ]
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Limit key",
+                        "in": "path",
+                        "name": "limitKey",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Override value and reason",
+                        "in": "body",
+                        "name": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.SetOverrideBody"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.OverrideResponse"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    }
+                },
+                "summary": "Set or update a limit override",
+                "tags": [
+                    "overrides"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}/history": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Limit key",
+                        "in": "path",
+                        "name": "limitKey",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "items": {
+                                "$ref": "#/definitions/http.OverrideHistoryResponse"
+                            },
+                            "type": "array"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    }
+                },
+                "summary": "Get override history for a limit key",
+                "tags": [
+                    "overrides"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/trial-overrides": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "items": {
+                                "$ref": "#/definitions/http.TrialOverrideResponse"
+                            },
+                            "type": "array"
+                        }
+                    }
+                },
+                "summary": "List trial-scoped limit overrides",
+                "tags": [
+                    "trial"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/trial-overrides/{limitKey}": {
+            "delete": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Limit key",
+                        "in": "path",
+                        "name": "limitKey",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    }
+                },
+                "summary": "Remove a trial-scoped limit override",
+                "tags": [
+                    "trial"
+                ]
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Limit key",
+                        "in": "path",
+                        "name": "limitKey",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Override value (null = unlimited)",
+                        "in": "body",
+                        "name": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.SetTrialOverrideBody"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.TrialOverrideResponse"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    }
+                },
+                "summary": "Set a trial-scoped limit override",
+                "tags": [
+                    "trial"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/entitlements/trial-profile": {
+            "delete": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    }
+                },
+                "summary": "Purge all trial data for a tenant",
+                "tags": [
+                    "trial"
+                ]
+            },
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.TrialAssignmentResponse"
+                        }
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    }
+                },
+                "summary": "Get the current trial profile assignment",
+                "tags": [
+                    "trial"
+                ]
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Trial profile assignment",
+                        "in": "body",
+                        "name": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.AssignTrialProfileBody"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.TrialAssignmentResponse"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    }
+                },
+                "summary": "Assign or update a trial profile",
+                "tags": [
+                    "trial"
+                ]
+            }
+        },
+        "/api/v1/operator/tenants/{id}/quota-addon-shortfalls/{shortfall_id}": {
+            "patch": {
+                "consumes": [
+                    "application/json"
+                ],
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "Shortfall UUID",
+                        "in": "path",
+                        "name": "shortfall_id",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "record_version the operator read",
+                        "in": "header",
+                        "name": "If-Match",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "description": "under_review, or resolved with a resolution",
+                        "in": "body",
+                        "name": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.ResolveShortfallBody"
+                        }
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.ShortfallResponse"
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/responses/BadRequest"
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    },
+                    "409": {
+                        "$ref": "#/responses/Conflict"
+                    }
+                },
+                "summary": "Review or resolve a quota shortfall (ENT-O7)",
+                "tags": [
+                    "shortfalls"
+                ]
+            }
+        },
+        "/api/v1/tenants/{id}/entitlements": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.EffectiveSetResponse"
+                        }
+                    }
+                },
+                "summary": "Get effective entitlement set (tenant)",
+                "tags": [
+                    "entitlements"
+                ]
             }
         }
     },
+    "responses": {
+        "BadRequest": {
+            "description": "The request is malformed or failed validation.",
+            "schema": {
+                "$ref": "#/definitions/ProblemDetails"
+            }
+        },
+        "Conflict": {
+            "description": "The request conflicts with the current state of the resource.",
+            "schema": {
+                "$ref": "#/definitions/ProblemDetails"
+            }
+        },
+        "Forbidden": {
+            "description": "The identity may not perform this operation.",
+            "schema": {
+                "$ref": "#/definitions/ProblemDetails"
+            }
+        },
+        "InternalServerError": {
+            "description": "Unexpected server error.",
+            "schema": {
+                "$ref": "#/definitions/ProblemDetails"
+            }
+        },
+        "NotFound": {
+            "description": "Resource not found.",
+            "schema": {
+                "$ref": "#/definitions/ProblemDetails"
+            }
+        },
+        "TooManyRequests": {
+            "description": "Rate limit exceeded.",
+            "schema": {
+                "$ref": "#/definitions/ProblemDetails"
+            }
+        },
+        "Unauthorized": {
+            "description": "The request has no valid identity.",
+            "schema": {
+                "$ref": "#/definitions/ProblemDetails"
+            }
+        },
+        "UnprocessableEntity": {
+            "description": "A business rule rejected the request.",
+            "schema": {
+                "$ref": "#/definitions/ProblemDetails"
+            }
+        }
+    },
+    "schemes": {{ marshal .Schemes }},
     "securityDefinitions": {
         "TenantID": {
             "description": "Tenant UUID injected by the API gateway. Establishes the RLS scope (RLS-6).",
-            "type": "apiKey",
+            "in": "header",
             "name": "x-tenant-id",
-            "in": "header"
+            "type": "apiKey"
         },
         "TenantRoles": {
             "description": "Comma-separated role list. Operator routes require ` + "`" + `platform_operator` + "`" + `; internal routes require ` + "`" + `iam-system` + "`" + `.",
-            "type": "apiKey",
+            "in": "header",
             "name": "x-tenant-roles",
-            "in": "header"
+            "type": "apiKey"
         },
         "UserID": {
             "description": "Authenticated user UUID. Use ` + "`" + `iam-system` + "`" + ` for in-mesh service calls on ` + "`" + `/api/v1/internal/*` + "`" + `.",
-            "type": "apiKey",
+            "in": "header",
             "name": "x-user-id",
-            "in": "header"
+            "type": "apiKey"
         }
-    }
+    },
+    "swagger": "2.0",
+    "tags": [
+        {
+            "description": "In-mesh service-to-service routes. ENT-I1: GET/POST /api/v1/internal/tenants/:id/entitlements, ENT-I2: GET .../plans/current, ENT-I3: POST .../entitlements/drawdown.",
+            "name": "internal"
+        },
+        {
+            "description": "Tenant-scoped read routes (JWT required). ENT-T1: GET /api/v1/tenants/:id/entitlements.",
+            "name": "tenant"
+        },
+        {
+            "description": "Platform operator routes (platform_operator role). ENT-O1..O7: manual overrides, trial profiles, quota addons, shortfall resolution, plan catalog management.",
+            "name": "operator"
+        },
+        {
+            "description": "Manual entitlement override management. ENT-O2: GET/PUT/DELETE /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey.",
+            "name": "overrides"
+        },
+        {
+            "description": "Quota addon pack management. ENT-O5: GET/POST/DELETE /api/v1/operator/tenants/:id/entitlements/addons.",
+            "name": "addons"
+        },
+        {
+            "description": "Quota shortfalls (ENT-D11). ENT-O6: GET /operator/quota-addon-shortfalls (all tenants) and GET .../entitlements/addons/shortfalls (one tenant); ENT-O7: PATCH .../quota-addon-shortfalls/:shortfall_id.",
+            "name": "shortfalls"
+        },
+        {
+            "description": "Trial profile and override management. ENT-O3: PUT/GET/DELETE .../trial-profile, ENT-O4: PUT/GET/DELETE .../trial-overrides/:limitKey.",
+            "name": "trial"
+        },
+        {
+            "description": "Plan catalog. GET /api/v1/operator/plans, POST .../plans/:planCode/refresh.",
+            "name": "plans"
+        },
+        {
+            "description": "Entitlement snapshot reads and recompute triggers.",
+            "name": "entitlements"
+        },
+        {
+            "description": "Health checks and operational endpoints (unauthenticated).",
+            "name": "infra"
+        }
+    ]
 }`
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it

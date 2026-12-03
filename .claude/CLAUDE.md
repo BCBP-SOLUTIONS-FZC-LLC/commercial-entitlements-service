@@ -31,6 +31,10 @@ make lint           # golangci-lint ./...
 make arch-lint      # go-arch-lint boundary check
 make fmt-check      # CI gofmt gate
 make check-metrics  # validate metric names, suffixes, labels, tier compliance
+make check-telemetry # logs, metrics, traces only through platform-gincommon
+make check-database  # DB connections, config, operations only through platform-pgcommon
+make check-events    # events, outbox, dedup only through platform-events
+make alerts-test    # promtool check + unit tests for deploy/observability/app-alerts.yml (app-alerts.test.yml)
 make swag           # regenerate docs/swagger/ from annotations
 make ci             # tidy + fmt-check + vet + lint + arch-lint + check-metrics + test-ci + build
 ```
@@ -40,7 +44,7 @@ make ci             # tidy + fmt-check + vet + lint + arch-lint + check-metrics 
 | Binary | Source | Purpose |
 |--------|--------|---------|
 | `server` (`bin/commercial-entitlements`) | `cmd/server` | HTTP API + 4 SQS consumers + outbox runner + AL-5 audit runner (all on the app pool) |
-| `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`, 6 jobs), BYPASSRLS system pool |
+| `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`, 7 jobs), BYPASSRLS system pool |
 | `worker` | `cmd/worker` | Temporal worker: `CatalogFanoutWorkflow`, `ExpiryFanoutWorkflow` |
 | `migrate` | `cmd/migrate` | Schema migration (Helm pre-upgrade hook) |
 | `expiry` | `cmd/expiry` | Starts the `ExpiryFanoutWorkflow` on Temporal (the Helm CronJobs use `reconciler` instead) |

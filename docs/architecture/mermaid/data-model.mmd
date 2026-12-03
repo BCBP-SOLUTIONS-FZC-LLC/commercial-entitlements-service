@@ -147,9 +147,8 @@ erDiagram
     }
 
     processed_events {
+        uuid event_id PK
         text consumer PK
-        text event_id PK
-        text event_type
         timestamptz processed_at
     }
 

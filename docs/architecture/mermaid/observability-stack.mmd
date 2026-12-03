@@ -1,8 +1,8 @@
 flowchart TD
     subgraph service["commercial-entitlements pod"]
-        APP["application code\ncommercial_entitlements_* Tier 3 metrics\n(registry.go, business.go)"]
+        APP["application code\ncommercial_entitlements_* Tier 3 metrics\nincl. dependency_request_seconds (I-17, CAT-I2, UM-I2)\n(registry.go, business.go)"]
         GINCOMMON["platform-gincommon\nplatform_http_* (HTTP layer)\nplatform_build_info, platform_library_info\nMetricsHandler() on :9090/metrics"]
-        EVENTS["platform-events/v2\nplatform_messages_*, platform_outbox_*\nplatform_dlq_messages_total\nplatform_duplicate_messages_total"]
+        EVENTS["platform-events/v2\nplatform_messages_*, platform_outbox_*\nplatform_dlq_messages_total\nplatform_duplicate_messages_total\nplatform_event_propagation_seconds (consumer lag)"]
         PGCOMMON["platform-pgcommon/v2\nplatform_db_pool_*, platform_db_queries_total\nplatform_db_query_duration_seconds"]
         AUDIT["platform-audit\nplatform_audit_* (audit delivery, lag, liveness)"]
         OTEL["OTel SDK\nOTLP gRPC → otel-collector:4317\ntrace_id in every structured log"]
@@ -10,12 +10,12 @@ flowchart TD
     end
 
     subgraph reconciler["cmd/reconciler pod (CronJob)"]
-        REC_APP["reconciler jobs\ncommercial_entitlements_* Tier 3 counters"]
+        REC_APP["reconciler jobs\ncommercial_entitlements_* Tier 3 counters\nshortfall-report: addon_shortfall* backlog gauges"]
         PUSHGW["Prometheus Pushgateway (namespace observability)\nPROMETHEUS_PUSHGATEWAY_URL\ngrouped by cronjob label"]
     end
 
     SCRAPE["Prometheus\n(ServiceMonitor → :9090/metrics)\nscrape interval 30s"]
-    RULES["PrometheusRule (Helm prometheusrule*.yaml)\ndeploy/observability/: app-alerts.yml\nslo-rules.yml · schema-registry-alerts.yml\nplatform-audit-rules.yml"]
+    RULES["PrometheusRule (Helm prometheusrule*.yaml)\ndeploy/observability/: app-alerts.yml\n(unit tests app-alerts.test.yml, make alerts-test)\nslo-rules.yml · schema-registry-alerts.yml\nplatform-audit-rules.yml"]
     AM["Alertmanager\nseverity: critical | warning"]
     GRAFANA["Grafana (deploy/observability/dashboards/)\nbusiness-health.json\ndata-integrity.json\nhttp-latency.json\nplatform-audit.json"]
     TEMPO["Tempo\ntrace_id lookup"]

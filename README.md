@@ -45,7 +45,7 @@ make migrate      # apply pending schema migrations
 make run          # run cmd/server on :8080 (metrics on :9090)
 make test-unit    # unit tests — no Docker needed
 make test         # full test suite — requires Docker
-make ci           # tidy + fmt-check + vet + lint + arch-lint + check-metrics + test-ci + build
+make ci           # tidy + fmt-check + vet + lint + arch-lint + check-metrics + check-telemetry + check-database + check-events + test-ci + build
 ```
 
 See `Makefile` for the complete target list (`make help`).
@@ -70,7 +70,7 @@ See `Makefile` for the complete target list (`make help`).
 | Binary | Source | Purpose |
 |--------|--------|---------|
 | `server` | `cmd/server` | HTTP API + 4 SQS consumers + transactional outbox runner + audit runner |
-| `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`) for expiry, pruning, catalog refresh, and quota-reset |
+| `reconciler` | `cmd/reconciler` | CronJob dispatcher (`--job=<name>`) for expiry, pruning, catalog refresh, quota-reset, and the shortfall backlog report |
 | `worker` | `cmd/worker` | Temporal worker: `CatalogFanoutWorkflow` and `ExpiryFanoutWorkflow` |
 | `migrate` | `cmd/migrate` | Schema migration (Helm pre-install/pre-upgrade Job) |
 | `expiry` | `cmd/expiry` | Starts `ExpiryFanoutWorkflow` on Temporal (expire overrides and addon packs, recompute affected tenants); needs Temporal and `cmd/worker` |
@@ -145,7 +145,7 @@ Local ports are the `docker-compose.yml` host ports.
 
 ## API surface
 
-Three route groups, all under `/api/v1/`. All routes are **internal-only** (in-mesh mTLS + NetworkPolicy). No JWT parsing: internal routes admit a caller by `x-service-token` or its mTLS principal (`X-Forwarded-Client-Cert`); tenant and operator routes read the gateway-injected identity headers (`x-user-id`, `x-tenant-id`, `x-tenant-roles`, `401` when missing). Errors are RFC 9457 problems; the `errorCode` field separates `404 NOT_FOUND` (no such resource) from `404 ROUTE_NOT_FOUND` (unknown path).
+Three route groups, all under `/api/v1/`. All routes are **internal-only** (in-mesh mTLS + NetworkPolicy). No JWT parsing: internal routes admit a caller by `x-service-token` or its mTLS principal (`X-Forwarded-Client-Cert`); tenant and operator routes read the gateway-injected identity headers (`x-user-id`, `x-tenant-id`, `x-tenant-roles`, `401` when missing). Errors are RFC 9457 problems (`application/problem+json`, platform-gincommon) with one `errorCode` per error; the catalogue is [`docs/errors.md`](docs/errors.md). On ENT-I1, `404 NOT_FOUND` means no entitlements held and `404 ROUTE_NOT_FOUND` an unknown path.
 
 ### Internal routes — `/api/v1/internal/tenants/:id/`
 
@@ -264,13 +264,17 @@ make run         # start the server on :8080 (metrics on :9090)
 | `make lint` | `golangci-lint` |
 | `make arch-lint` | `go-arch-lint` against `.go-arch-lint.yml` (same script CI runs) |
 | `make check-metrics` | Validate metric names, suffixes, labels, tier compliance |
+| `make check-telemetry` | Logs, metrics and traces only through platform-gincommon (no other logger, stdout/stderr write, Prometheus or OTel import) |
+| `make alerts-test` | `promtool check rules` + `promtool test rules` on `deploy/observability/app-alerts.yml` / `app-alerts.test.yml` (needs `promtool`) |
 | `make swag` | Regenerate `docs/swagger/` from handler annotations |
 | `make test-unit` | Unit tests only, no Docker |
 | `make test` | Full test suite (Docker required) |
 | `make test-ci` | Same, with `-race` + coverage (what CI runs) |
 | `make build` | Compile all 6 binaries to `bin/` |
 | `make docker-up` / `make docker-down` | Start/stop local infrastructure |
-| `make ci` | Full CI gate: tidy + fmt-check + vet + lint + arch-lint + check-metrics + test-ci + build |
+| `make check-events` | Events, outbox and dedup only through platform-events |
+| `make check-database` | Database connections, configuration and operations only through platform-pgcommon |
+| `make ci` | Full CI gate: tidy + fmt-check + vet + lint + arch-lint + check-metrics + check-telemetry + check-database + check-events + test-ci + build |
 
 ### Calling the API locally
 
@@ -364,7 +368,7 @@ go test ./test/postgres/... -tags=integration -run TestP5Rls001_SnapshotTenantIs
 - **Metrics:** `commercial_entitlements_*` (Tier 3, `gincommon.NewCounterVec` etc.) + `platform_*` (Tier 1, via `events.InitMetrics`, `pgmetrics.InitWithIdentity`, `audit.InitMetrics`). Domain: `commercial`. Scrape: `METRICS_PORT` (default 9090).
 - **Tracing:** OTel via `gincommon.InitTracingWithConfig`. W3C `traceparent` propagated to IAM client and SQS consumer spans.
 - **Logging:** Structured JSON via `port.Logger` → `platform-gincommon/pkg/logger`.
-- **Alerts:** `deploy/observability/app-alerts.yml`, `deploy/helm/templates/prometheusrule.yaml`.
+- **Alerts:** `deploy/observability/app-alerts.yml` (unit tests: `app-alerts.test.yml`, `make alerts-test`), `deploy/helm/templates/prometheusrule.yaml`. Outbound I-17 / CAT-I2 / UM-I2 calls are timed by `commercial_entitlements_dependency_request_seconds{dependency,operation,outcome}` (`CommercialEntitlementsUpstreamErrors`); consumer lag is the Tier 1 `platform_event_propagation_seconds` from platform-events (`CommercialEntitlementsConsumerLag`); the shortfall backlog gauges set by `shortfall-report` drive `CommercialEntitlementsAddonShortfall`, `…AddonShortfallEscalated` and `…AddonShortfallsUnresolved`.
 
 **SLOs:**
 
@@ -414,7 +418,7 @@ Full invariant list: `.claude/CLAUDE.md` · LLD: `docs/lld/commercial-lld-entitl
 **Binaries per Helm release:**
 - `Deployment` — `cmd/server` (HTTP + 4 SQS consumers + outbox runner + audit runner)
 - `Job` (pre-install/pre-upgrade hook) — `cmd/migrate` (runs `postgres.MigrateSchema` once per release; opts out of Istio sidecar injection)
-- 6 `CronJob`s — `cmd/reconciler --job=<name>`; where Istio is enforced (`callers.istio.enabled`) their pods get an explicit native Istio sidecar (`sidecar.istio.io/inject` + `nativeSidecar`) so the sidecar exits with the job
+- 7 `CronJob`s — `cmd/reconciler --job=<name>`; where Istio is enforced (`callers.istio.enabled`) their pods get an explicit native Istio sidecar (`sidecar.istio.io/inject` + `nativeSidecar`) so the sidecar exits with the job
 
 **Schema migration:**
 - `Deployment` sets `RUN_MIGRATIONS=false` to skip auto-migration in replicas.
@@ -441,6 +445,7 @@ Schedules are `cronjobs.<name>.schedule` in `deploy/helm/values.yaml`; each run 
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | `0 4 * * *` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` |
 | `catalog-refresh` | `commercial-entitlements-catalog-refresh` | `15 * * * *` | Apply changed Catalog plan definitions to every tenant on the plan, without Temporal (option A, ENT-RISK-4); also the backstop for a lost `PlanCatalogChanged` |
 | `quota-reset` | `commercial-entitlements-quota-reset` | `0 0 1 * *` | SCAN+DEL Valkey `quota:usage:*:{key}:{M−2}` at billing period rollover (ENT-D13; M−1 kept for Usage & Metering, UM-OQ-6), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) |
+| `shortfall-report` | `commercial-entitlements-shortfall-report` | `45 * * * *` | Read-only: count the unresolved add-on shortfall backlog across tenants (`ShortfallRepository.BacklogStats`, system pool) and set the `commercial_entitlements_addon_shortfall*` gauges (ENT-D11, QAS-3) |
 
 ---
 
@@ -449,8 +454,8 @@ Schedules are `cronjobs.<name>.schedule` in `deploy/helm/values.yaml`; each run 
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATABASE_URL` | — | App pool DSN (PgBouncer); required |
-| `MIGRATION_DATABASE_URL` | — | Direct Postgres DSN for schema migrations (bypasses PgBouncer) |
-| `SYSTEM_DATABASE_URL` | — | BYPASSRLS pool for the reconciler and the Temporal worker; required in non-dev (both refuse to start without it) |
+| `MIGRATION_DATABASE_URL` | — (app DSN in local dev only) | Direct Postgres DSN for schema migrations (bypasses PgBouncer); required outside dev by `cmd/migrate` and the server's `RUN_MIGRATIONS` path |
+| `SYSTEM_DATABASE_URL` (or `SYSTEM_PG_*`) | — | BYPASSRLS pool for the reconciler and the Temporal worker, read by platform-pgcommon; required in non-dev (both refuse to start without it) |
 | `PG_MAX_CONNS` / `PG_MIN_CONNS` | `10` / `0` under PgBouncer (pgcommon; Helm `20` / `0`) | Pool sizing |
 | `PG_STATEMENT_TIMEOUT` / `PG_LOCK_TIMEOUT` | unset (Helm: `5s` / unset) | Per-transaction Postgres timeouts (pgcommon) |
 | `RUN_MIGRATIONS` | `true` | Set `false` in Kubernetes replicas (the Helm migrate Job owns the schema) |
@@ -471,6 +476,7 @@ Schedules are `cronjobs.<name>.schedule` in `deploy/helm/values.yaml`; each run 
 | `FEATURE_AUDIT_EXPIRY_DEFERRED` | `false` | Write AL-5 `billing.token_addon.expiry_deferred` on a pack's first deferral (reconciler `addon-expiry`). On once `iam-audit-log` v0.6.0 is deployed in the environment |
 | `AUDIT_LOG_BASE_URL` / `AUDIT_LOG_TIMEOUT_MS` | — / `5000` (Helm: `http://iam-audit-log.iam.svc.cluster.local:8080`) | AL-5 delivery by the platform-audit runner in `cmd/server` (source service `commercial-entitlements`, caller domain `commercial`). Empty disables delivery; entries stay in `pending_audit_entries` |
 | `SHORTFALL_TOLERANCE_TOKENS` / `SHORTFALL_TOLERANCE_PCT` / `SHORTFALL_HIGH_VALUE_TOKENS` / `SHORTFALL_REPEAT_COUNT` / `SHORTFALL_REPEAT_WINDOW_MONTHS` | `10000` / `1` / `250000` / `2` / `3` | ENT-D11/D12 shortfall auto-accept and escalation thresholds (`cmd/server/config.go`) |
+| `SHORTFALL_REVIEW_DAYS` | `7` | Reconciler `shortfall-report`: an unresolved shortfall older than this many days counts as overdue (`commercial_entitlements_addon_shortfalls_overdue`) |
 | `USAGE_METERING_BASE_URL` | — (Helm: `http://commercial-usage-metering.commercial.svc:8080`) | Usage & Metering API base URL for UM-I2 (reconciler `addon-expiry` only) |
 | `USAGE_METERING_TIMEOUT` | `30s` | Per-call UM-I2 timeout |
 | `SQS_TENANT_ENTITLEMENTS_QUEUE_URL` | — | Tenant lifecycle events queue |
@@ -484,7 +490,7 @@ Schedules are `cronjobs.<name>.schedule` in `deploy/helm/values.yaml`; each run 
 | `OUTBOX_RETENTION_DAYS` | `8` | `outbox-prune` job retention |
 | `PROCESSED_EVENTS_TTL_DAYS` | `8` | Consumer dedup retention (must be > 7-day SQS maximum retention) |
 | `RECONCILER_JOB` / `RECONCILER_TIMEOUT` / `RECONCILER_BATCH_LIMIT` / `RECONCILER_STATEMENT_TIMEOUT` | — / `15m` / `500` / `2m` | Reconciler dispatcher tunables |
-| `PROMETHEUS_PUSHGATEWAY_URL` | — (Helm: `http://pushgateway.observability.svc.cluster.local:9091`) | Where each reconciler run pushes metrics; empty skips the push. Needed for every reconciler metric and the ENT-D8 deferral alert |
+| `PROMETHEUS_PUSHGATEWAY_URL` | — (Helm: `http://pushgateway.observability.svc.cluster.local:9091`) | Where each reconciler run pushes metrics; empty skips the push. Needed for every reconciler metric, the ENT-D8 deferral alert and the shortfall alerts |
 | `APP_NAME` / `APP_ENV` / `APP_PORT` | `commercial-entitlements` / `dev` / `8080` | Service identity and HTTP port |
 | `OBSERVABILITY_DOMAIN` | `commercial` | `domain` const label on metrics and traces |
 | `METRICS_PORT` | `9090` | Dedicated `/metrics` listener (separate from `APP_PORT`) |
@@ -550,7 +556,7 @@ Read paths (ENT-I1, ENT-T1) have **no** synchronous cross-service dependency —
 
 | System | Role |
 |---|---|
-| **PostgreSQL** (`commercial_entitlements` DB) | Primary store — 13 service tables (migrations 000001–000012) + platform tables (`outbox_events`, `outbox_dead_letters`, `pending_audit_entries`), `FORCE ROW LEVEL SECURITY` on every tenant-scoped table; `app.tenant_id` GUC bound transaction-locally; PgBouncer transaction pooling |
+| **PostgreSQL** (`commercial_entitlements` DB) | Primary store — 13 service tables (migrations 000001–000013) + platform tables (`outbox_events`, `outbox_dead_letters`, `pending_audit_entries`), `FORCE ROW LEVEL SECURITY` on every tenant-scoped table; `app.tenant_id` GUC bound transaction-locally; PgBouncer transaction pooling |
 | **Valkey** (Redis-compatible) | Advisory cache (`ent:tenant:*` 5 min; `ent:plans:*` 10 min; `quota:tenant:*` 32 days; `quota:usage:*` TTL set by the Rate Limit Service, month M−2 deleted by `quota-reset`) — a miss or outage falls through to Postgres, never a hard failure (CACHE-1) |
 | **AWS SNS** | One topic: `entitlement-events` (1 event type via `events.Publisher`) |
 | **AWS SQS** | 4 inbound queues (billing, tenant, catalog, membership — each with a `-dlq`, `maxReceiveCount=5`) |

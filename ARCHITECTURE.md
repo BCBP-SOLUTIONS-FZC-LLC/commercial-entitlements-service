@@ -2,7 +2,7 @@
 
 This document describes the internal structure, dependency rules, and runtime data flows of `commercial-entitlements`.
 
-`commercial-entitlements` is a **private Go service** (`github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements`, Go 1.27.4) deployed as a containerised microservice (HPA 2–8 replicas). It owns the **entitlement layer** of the XpertPMS commercial domain — per-tenant entitlement snapshots, quota addon packs, manual overrides, trial assignments, drawdown requests, and shortfall workflows. It is the source of truth for plan-based limits and the token ceiling consumed by Billing, Usage & Metering, the Rate Limit Service and other services. It ships as **six binaries from one image**: `cmd/server` (the full HTTP surface — internal/tenant/operator — plus four inbound SQS consumers, the transactional outbox runner, the platform-audit AL-5 runner, and an optional Temporal workflow starter), `cmd/reconciler` (a single binary dispatched by `--job=<name>`, covering 6 CronJobs), `cmd/worker` (Temporal worker for the catalog and expiry fan-out workflows), `cmd/migrate` (applies the schema once per release as a Helm pre-install/pre-upgrade hook Job), `cmd/expiry` (starts the Temporal expiry fan-out workflow), and `cmd/catalog-refresh` (re-fetches cached plans from Catalog into Postgres + Valkey and starts the Temporal catalog fan-out per plan). Helm deploys only `server`, `migrate` and the reconciler CronJobs.
+`commercial-entitlements` is a **private Go service** (`github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements`, Go 1.27.4) deployed as a containerised microservice (HPA 2–8 replicas). It owns the **entitlement layer** of the XpertPMS commercial domain — per-tenant entitlement snapshots, quota addon packs, manual overrides, trial assignments, drawdown requests, and shortfall workflows. It is the source of truth for plan-based limits and the token ceiling consumed by Billing, Usage & Metering, the Rate Limit Service and other services. It ships as **six binaries from one image**: `cmd/server` (the full HTTP surface — internal/tenant/operator — plus four inbound SQS consumers, the transactional outbox runner, the platform-audit AL-5 runner, and an optional Temporal workflow starter), `cmd/reconciler` (a single binary dispatched by `--job=<name>`, covering 7 CronJobs), `cmd/worker` (Temporal worker for the catalog and expiry fan-out workflows), `cmd/migrate` (applies the schema once per release as a Helm pre-install/pre-upgrade hook Job), `cmd/expiry` (starts the Temporal expiry fan-out workflow), and `cmd/catalog-refresh` (re-fetches cached plans from Catalog into Postgres + Valkey and starts the Temporal catalog fan-out per plan). Helm deploys only `server`, `migrate` and the reconciler CronJobs.
 
 **Owns:** entitlement snapshots (`entitlement_snapshots`), overrides (`entitlement_overrides`, `entitlement_override_history`), quota addons (`quota_addons`, `quota_addon_refunds`, `quota_addon_drawdown_requests`, `quota_addon_drawdowns`, `quota_addon_shortfalls`), token counter resets (`quota_counter_resets`), trial assignments (`tenant_trial_assignments`, `trial_entitlement_overrides`), applied plan definitions (`plan_catalog_cache`), inbox dedup (`processed_events`), transactional outbox (`outbox_events`, `outbox_dead_letters`), audit outbox (`pending_audit_entries`).
 
@@ -20,7 +20,7 @@ The service is organised in concentric Clean Architecture layers. Inner layers h
 graph TD
     subgraph cmd["Composition Roots — cmd/ (six binaries, one image)"]
         server["cmd/server\nwire all deps: pgcommon.NewPool + GUCProvider = TenantGUCProvider (RLS-1, RLS-6)\nRUN_MIGRATIONS false (Helm hook owns it)\n4 SQS consumers (billing/tenant/catalog/membership-entitlements-q)\noutbox runner + platform-audit AL-5 runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (≤30s) → outbox + audit runners → pool (10s)\nterminationGracePeriodSeconds=75"]
-        reconciler["cmd/reconciler\n--job=<name> dispatch, 6 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset · catalog-refresh\nBYPASSRLS SYSTEM_DATABASE_URL pool\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
+        reconciler["cmd/reconciler\n--job=<name> dispatch, 7 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset · catalog-refresh\n  shortfall-report (read-only backlog gauges)\nBYPASSRLS SYSTEM_DATABASE_URL pool\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
         worker["cmd/worker\nTemporal workflow worker\nCatalogFanoutWorkflow · ExpiryFanoutWorkflow"]
         migrate_bin["cmd/migrate\nMIGRATION_DATABASE_URL direct\nHelm pre-install/pre-upgrade hook Job (activeDeadlineSeconds 900)"]
         expiry_bin["cmd/expiry\nstarts ExpiryFanoutWorkflow on Temporal"]
@@ -34,13 +34,13 @@ graph TD
     end
 
     subgraph adapters_out["Outbound Adapters — internal/adapter/outbound/"]
-        postgres["postgres/\nSnapshot · Override · Addon · Drawdown · Shortfall · Trial\nCatalogCache · Refund · CounterReset · Idempotency repositories\nTxRunner · TenantGUCProvider\nOptimistic locking (record_version) (CONC-1)\nmigrations/ 000001..000012 (embedded)"]
+        postgres["postgres/\nSnapshot · Override · Addon · Drawdown · Shortfall · Trial\nCatalogCache · Refund · CounterReset · Idempotency repositories\nTxRunner · TenantGUCProvider\nOptimistic locking (record_version) (CONC-1)\nmigrations/ 000001..000013 (embedded)"]
         valkey["valkey/\nCache\neff-set: ent:tenant:{id}  TTL 300s\nplan-def: ent:plans:{code}  TTL 600s\ntoken ceiling: quota:tenant:{id}:llm_token_quota_monthly  TTL 32d\nusage-ctr: quota:usage:{id}:{key}:{period}  TTL by Rate Limit Service; M−2 deleted by quota-reset"]
         eventbus["eventbus/\nPublisher.Enqueue → outbox.Enqueue in the caller's tx (EVT-10)\nValidatingCodec (embedded schemas) · GlueCodec (commercial-entitlements-events)\nschemas/*.json embedded via go:embed"]
-        iamclient["iamclient/\nClient (HTTP)\nCatalog: GET /api/v1/internal/plans[/:code] (IAM_CATALOG_BASE_URL)\nCore: GET /api/v1/internal/tenants/:id/plan-context (I-17, IAM_ORG_BASE_URL)"]
-        usagemetering["usagemetering/\nUM-I2 settlement client (HTTP)\nPOST …/usage/addon-settlements before pack expiry (ENT-D8)"]
+        iamclient["iamclient/\nClient (HTTP)\nCatalog: GET /api/v1/internal/plans[/:code] (IAM_CATALOG_BASE_URL)\nCore: GET /api/v1/internal/tenants/:id/plan-context (I-17, IAM_ORG_BASE_URL)\ncalls timed by dependency_request_seconds"]
+        usagemetering["usagemetering/\nUM-I2 settlement client (HTTP)\nPOST …/usage/addon-settlements before pack expiry (ENT-D8)\ncalls timed by dependency_request_seconds"]
         auditrecorder["auditrecorder/\nplatform-audit auditoutbox.Enqueuer\npending_audit_entries in business tx (PA-INV-3)\nAL-5 client: source commercial-entitlements, caller domain commercial"]
-        metrics["metrics/\nregistry.go — 23 commercial_entitlements_* Tier 3 collectors\nbusiness.go — nil-safe helpers + prewarm"]
+        metrics["metrics/\nregistry.go — 28 commercial_entitlements_* Tier 3 collectors\nbusiness.go — nil-safe helpers + prewarm"]
     end
 
     subgraph temporal_grp["Temporal Adapter — internal/adapter/temporal/"]
@@ -156,7 +156,7 @@ graph LR
 
 > Source: [`docs/architecture/mermaid/data-model.mmd`](docs/architecture/mermaid/data-model.mmd)
 
-Thirteen tables in `commercial_entitlements` (migrations 000001–000012, all but `plan_catalog_cache` and `processed_events` with RLS enabled + forced):
+Thirteen tables in `commercial_entitlements` (migrations 000001–000013, all but `plan_catalog_cache` and `processed_events` with RLS enabled + forced):
 
 | Table | Concurrency guard | Purpose |
 |---|---|---|
@@ -172,7 +172,7 @@ Thirteen tables in `commercial_entitlements` (migrations 000001–000012, all bu
 | `tenant_trial_assignments` | `record_version` (trigger-bumped) | Trial profile assignment |
 | `trial_entitlement_overrides` | — | Per-limit trial overrides (ENT-INV-5) |
 | `plan_catalog_cache` | — | Last Catalog definition applied to every tenant on the plan (`catalog-refresh` job) |
-| `processed_events` | PK `(consumer, event_id)` | Inbox dedup (platform-events) |
+| `processed_events` | PK `(event_id, consumer)`, `event_id uuid` — platform-events' inbox schema (`inbox.ApplySchema`, 000013) | Inbox dedup (platform-events) |
 
 Plus platform library tables: `outbox_events`, `outbox_dead_letters`, `pending_audit_entries` (app-role grants completed by migration 000012).
 
@@ -236,6 +236,6 @@ See [`docs/observability/README.md`](docs/observability/README.md) for the full 
 | `service` | `commercial-entitlements` |
 | `environment` | `APP_ENV` (`local\|dev\|test\|staging\|prod`) |
 
-Three-tier metrics: Tier 1 `platform_*` (platform libraries), no Tier 2 yet, Tier 3 `commercial_entitlements_*` (23 collectors in `internal/adapter/outbound/metrics/registry.go`).
+Three-tier metrics: Tier 1 `platform_*` (platform libraries), no Tier 2 yet, Tier 3 `commercial_entitlements_*` (28 collectors in `internal/adapter/outbound/metrics/registry.go`). Outbound I-17 / CAT-I2 / UM-I2 calls are timed by `commercial_entitlements_dependency_request_seconds{dependency,operation,outcome}`; consumer lag is the Tier 1 `platform_event_propagation_seconds` emitted by platform-events.
 
-Reconciler CronJobs share the server identity and push to `PROMETHEUS_PUSHGATEWAY_URL`, grouped by `cronjob`.
+Reconciler CronJobs share the server identity and push to `PROMETHEUS_PUSHGATEWAY_URL`, grouped by `cronjob`; the read-only `shortfall-report` job pushes the `commercial_entitlements_addon_shortfall*` backlog gauges behind the shortfall alerts. Alert rules: `deploy/observability/app-alerts.yml`, unit-tested by `app-alerts.test.yml` (`make alerts-test`).

@@ -1,7 +1,7 @@
 graph TD
     subgraph cmd["Composition Roots — cmd/ (six binaries, one image)"]
         server["cmd/server\nwire all deps: pgcommon.NewPool + GUCProvider = TenantGUCProvider (RLS-1, RLS-6)\nRUN_MIGRATIONS false (Helm hook owns it)\n4 SQS consumers (billing/tenant/catalog/membership-entitlements-q)\noutbox runner + platform-audit AL-5 runner\nTemporal client starter (optional, skipped when TEMPORAL_HOST_PORT unset)\ngraceful shutdown: SIGTERM → HTTP + SQS drain (≤30s) → outbox + audit runners → pool (10s)\nterminationGracePeriodSeconds=75"]
-        reconciler["cmd/reconciler\n--job=<name> dispatch, 6 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset · catalog-refresh\nBYPASSRLS SYSTEM_DATABASE_URL pool\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
+        reconciler["cmd/reconciler\n--job=<name> dispatch, 7 CronJobs:\n  override-expiry · addon-expiry\n  outbox-prune · processed-events-prune · quota-reset · catalog-refresh\n  shortfall-report (read-only backlog gauges)\nBYPASSRLS SYSTEM_DATABASE_URL pool\nRECONCILER_STATEMENT_TIMEOUT (2m)"]
         worker["cmd/worker\nTemporal workflow worker\nCatalogFanoutWorkflow · ExpiryFanoutWorkflow"]
         migrate_bin["cmd/migrate\nMIGRATION_DATABASE_URL direct\nHelm pre-install/pre-upgrade hook Job (activeDeadlineSeconds 900)"]
         expiry_bin["cmd/expiry\nstarts ExpiryFanoutWorkflow on Temporal"]
@@ -15,13 +15,13 @@ graph TD
     end
 
     subgraph adapters_out["Outbound Adapters — internal/adapter/outbound/"]
-        postgres["postgres/\nSnapshot · Override · Addon · Drawdown · Shortfall · Trial\nCatalogCache · Refund · CounterReset · Idempotency repositories\nTxRunner · TenantGUCProvider\nOptimistic locking (record_version) (CONC-1)\nmigrations/ 000001..000012 (embedded)"]
+        postgres["postgres/\nSnapshot · Override · Addon · Drawdown · Shortfall · Trial\nCatalogCache · Refund · CounterReset · Idempotency repositories\nTxRunner · TenantGUCProvider\nOptimistic locking (record_version) (CONC-1)\nmigrations/ 000001..000013 (embedded)"]
         valkey["valkey/\nCache\neff-set: ent:tenant:{id}  TTL 300s\nplan-def: ent:plans:{code}  TTL 600s\ntoken ceiling: quota:tenant:{id}:llm_token_quota_monthly  TTL 32d\nusage-ctr: quota:usage:{id}:{key}:{period}  TTL by Rate Limit Service; M−2 deleted by quota-reset"]
         eventbus["eventbus/\nPublisher.Enqueue → outbox.Enqueue in the caller's tx (EVT-10)\nValidatingCodec (embedded schemas) · GlueCodec (commercial-entitlements-events)\nschemas/*.json embedded via go:embed"]
-        iamclient["iamclient/\nClient (HTTP)\nCatalog: GET /api/v1/internal/plans[/:code] (IAM_CATALOG_BASE_URL)\nCore: GET /api/v1/internal/tenants/:id/plan-context (I-17, IAM_ORG_BASE_URL)"]
-        usagemetering["usagemetering/\nUM-I2 settlement client (HTTP)\nPOST …/usage/addon-settlements before pack expiry (ENT-D8)"]
+        iamclient["iamclient/\nClient (HTTP)\nCatalog: GET /api/v1/internal/plans[/:code] (IAM_CATALOG_BASE_URL)\nCore: GET /api/v1/internal/tenants/:id/plan-context (I-17, IAM_ORG_BASE_URL)\ncalls timed by dependency_request_seconds"]
+        usagemetering["usagemetering/\nUM-I2 settlement client (HTTP)\nPOST …/usage/addon-settlements before pack expiry (ENT-D8)\ncalls timed by dependency_request_seconds"]
         auditrecorder["auditrecorder/\nplatform-audit auditoutbox.Enqueuer\npending_audit_entries in business tx (PA-INV-3)\nAL-5 client: source commercial-entitlements, caller domain commercial"]
-        metrics["metrics/\nregistry.go — 23 commercial_entitlements_* Tier 3 collectors\nbusiness.go — nil-safe helpers + prewarm"]
+        metrics["metrics/\nregistry.go — 28 commercial_entitlements_* Tier 3 collectors\nbusiness.go — nil-safe helpers + prewarm"]
     end
 
     subgraph temporal_grp["Temporal Adapter — internal/adapter/temporal/"]

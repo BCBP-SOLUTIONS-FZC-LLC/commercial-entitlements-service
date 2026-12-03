@@ -1,7 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "InboundPlanCatalogChangedPayload",
-  "description": "PlanCatalogChanged from iam-catalog-admin (iam-catalog-events -> catalog-entitlements-q). Mirrors the producer's required fields (internal/adapter/outbound/events/schemas/plan_catalog_changed.json); enums are left open so a new plan code or change type is not dead-lettered.",
   "type": "object",
   "required": [
     "code",

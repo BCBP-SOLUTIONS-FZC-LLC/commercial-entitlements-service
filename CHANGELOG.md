@@ -6,13 +6,17 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — Notification namespace is `notification`, not `tender-app` (LLD rev 1.59)
+
+- Notification's first hand-off named `tender-app`; it runs in its own `notification` namespace (their HLD v0.8, C-COM-5). As built, the `readCallers` entries would have refused every Notification call. `notification-router` and `notification-dispatcher` now use namespace `notification` (principals `cluster.local/ns/notification/sa/notification-router` and `…/notification-dispatcher`); pod labels and the GET-ENT-I1-only confinement are unchanged. The old `tender-app` principals are refused (unit and helm tests). The two earlier changelog entries below that name `tender-app` for Notification were corrected in place.
+
 ### Changed (2026-12-05 — Notification confirmed the pod labels)
 
-- Notification confirmed `app.kubernetes.io/name: notification-router` and `notification-dispatcher` in `tender-app`; `readCallers` is unchanged and the "assumed" notes are replaced by "confirmed". Notification calls ENT-I1 with only `x-tenant-id` and `x-request-id`, reads `custom_branding` (and `chat_integrations` if Product gates it) from `feature_flags`, caches 300 s and falls back to the platform brand on any failure.
+- Notification confirmed `app.kubernetes.io/name: notification-router` and `notification-dispatcher` in `notification`; `readCallers` is unchanged and the "assumed" notes are replaced by "confirmed". Notification calls ENT-I1 with only `x-tenant-id` and `x-request-id`, reads `custom_branding` (and `chat_integrations` if Product gates it) from `feature_flags`, caches 300 s and falls back to the platform brand on any failure.
 
 ### Changed — Notification admitted to ENT-I1 (hand-off C-COM-3, LLD rev 1.58)
 
-- Helm `readCallers` gains `notification-router` and `notification-dispatcher` (`tender-app`), GET ENT-I1 only, staging and prod; `ENT_I1_READ_PRINCIPALS` carries both principals. Pod labels are assumed and must be confirmed by Notification. No code, route, event or schema change.
+- Helm `readCallers` gains `notification-router` and `notification-dispatcher` (`notification`), GET ENT-I1 only, staging and prod; `ENT_I1_READ_PRINCIPALS` carries both principals. Pod labels are assumed and must be confirmed by Notification. No code, route, event or schema change.
 
 ### Changed — platform library gaps closed: platform-gincommon v2.9.0, platform-pgcommon v2.2.0 (LLD rev 1.57)
 

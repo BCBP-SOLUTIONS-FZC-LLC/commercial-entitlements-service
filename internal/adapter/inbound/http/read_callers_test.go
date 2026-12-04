@@ -21,8 +21,8 @@ import (
 
 // testAIPrincipal is in the AI team's proposed namespace (pending Platform).
 const (
-	testNotificationRouter     = "cluster.local/ns/tender-app/sa/notification-router"
-	testNotificationDispatcher = "cluster.local/ns/tender-app/sa/notification-dispatcher"
+	testNotificationRouter     = "cluster.local/ns/notification/sa/notification-router"
+	testNotificationDispatcher = "cluster.local/ns/notification/sa/notification-dispatcher"
 )
 
 const testAIPrincipal = "cluster.local/ns/llm-rag/sa/llm-retrieval-generation"
@@ -131,11 +131,17 @@ func TestReadCaller_Notification_OtherInternalRoutes_403(t *testing.T) {
 	}
 }
 
-// The Tender Service shares the tender-app namespace: it is not admitted by
-// namespace, only the two Notification service accounts are.
-func TestReadCaller_TenderAppNeighbours_401(t *testing.T) {
+// Only the two Notification service accounts, in the `notification` namespace,
+// are admitted. The namespace the first hand-off named (tender-app) is
+// refused, as is any other service account in `notification`.
+func TestReadCaller_NotificationNamespace_OnlyTheTwoAccounts(t *testing.T) {
 	path := "/api/v1/internal/tenants/" + uuid.NewString() + "/entitlements"
-	for _, p := range []string{"cluster.local/ns/tender-app/sa/tender-service", "cluster.local/ns/tender-app/sa/notification-other"} {
+	for _, p := range []string{
+		"cluster.local/ns/tender-app/sa/notification-router",
+		"cluster.local/ns/tender-app/sa/notification-dispatcher",
+		"cluster.local/ns/tender-app/sa/tender-service",
+		"cluster.local/ns/notification/sa/notification-other",
+	} {
 		w := httptest.NewRecorder()
 		readCallersRouter().Handler().ServeHTTP(w, readRequest(http.MethodGet, path, p))
 		assert.Equal(t, http.StatusUnauthorized, w.Code, "principal %q", p)

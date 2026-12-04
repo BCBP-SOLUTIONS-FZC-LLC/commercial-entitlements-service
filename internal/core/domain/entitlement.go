@@ -93,16 +93,20 @@ var EffectiveSetCauses = []EffectiveSetCause{
 // point in time. It is derived by the EffectiveSetService from plan baseline,
 // trial-profile, trial overrides, operator overrides, and addon quota balance.
 type EffectiveSet struct {
-	TenantID     uuid.UUID               `json:"tenant_id"`
-	Version      int64                   `json:"version"`
-	PlanCode     string                  `json:"plan_code"`
-	State        EntitlementState        `json:"state"`
-	FeatureFlags []string                `json:"feature_flags"`
-	ModelTier    string                  `json:"model_tier"`
-	Limits       map[LimitKey]LimitValue `json:"limits"`
-	TrialProfile *string                 `json:"trial_profile,omitempty"`
-	Cause        EffectiveSetCause       `json:"cause"`
-	ComputedAt   time.Time               `json:"computed_at"`
+	TenantID     uuid.UUID        `json:"tenant_id"`
+	Version      int64            `json:"version"`
+	PlanCode     string           `json:"plan_code"`
+	State        EntitlementState `json:"state"`
+	FeatureFlags []string         `json:"feature_flags"`
+	ModelTier    string           `json:"model_tier"`
+	// CustomBranding is the plan's branding level, passed through as Catalog
+	// defines it ("none", "logo"; C-COM-6). Consumers treat anything but "none"
+	// as branded. "none" when the snapshot predates the column.
+	CustomBranding string                  `json:"custom_branding"`
+	Limits         map[LimitKey]LimitValue `json:"limits"`
+	TrialProfile   *string                 `json:"trial_profile,omitempty"`
+	Cause          EffectiveSetCause       `json:"cause"`
+	ComputedAt     time.Time               `json:"computed_at"`
 	// AddonEligibility reports per-resource eligibility for quota add-on purchases.
 	// Billing reads llm_tokens in v1 for the BIL-ADD-1 check (BL-OQ-3).
 	// Keys: "llm_tokens", "api_requests". Reasons: "trial" (api_requests only:

@@ -191,6 +191,25 @@ func TestGetEffectiveSet_UnmarshalError(t *testing.T) {
 
 // ── SetEffectiveSet ───────────────────────────────────────────────────────────
 
+// C-COM-6: the branding level survives the Valkey round trip; a set cached
+// before the field existed decodes to "" (the HTTP layer answers "none").
+func TestEffectiveSet_CustomBrandingRoundTrip(t *testing.T) {
+	c := newTestCache(t)
+	ctx := context.Background()
+	tenantID := uuid.New()
+	es := sampleEffectiveSet(tenantID)
+	es.CustomBranding = "logo"
+	require.NoError(t, c.SetEffectiveSet(ctx, tenantID, es))
+	got, err := c.GetEffectiveSet(ctx, tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, "logo", got.CustomBranding)
+
+	require.NoError(t, c.rdb.Set(ctx, effectiveSetKey(tenantID), `{"tenant_id":"`+tenantID.String()+`","plan_code":"pro"}`, time.Minute).Err())
+	got, err = c.GetEffectiveSet(ctx, tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, "", got.CustomBranding)
+}
+
 func TestSetEffectiveSet_Success(t *testing.T) {
 	c := newTestCache(t)
 	ctx := context.Background()

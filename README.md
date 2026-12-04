@@ -530,7 +530,7 @@ Read paths (ENT-I1, ENT-T1) have **no** synchronous cross-service dependency —
 | **Operator tooling** | ENT-O1..O7 (overrides, trial profile, addons, shortfalls) | Lifecycle management of overrides, addon packs, trial profiles, shortfall resolution |
 | **Billing Service** (mTLS principal `cluster.local/ns/billing/sa/commercial-billing`) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Add-on eligibility and purchase checks (`addon_eligibility.llm_tokens`, `limits.llm_token_quota_monthly`). Add-on grants arrive as `TenantQuotaAddOnChanged` events, not HTTP |
 | **AI team Retrieval and Generation API** (mTLS principal `cluster.local/ns/llm-rag/sa/llm-retrieval-generation`, namespace `llm-rag` proposed by the AI team and pending Platform; Helm `readCallers`, C-1; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `feature_flags` (`dedicated_workflow_queue`) when a run starts. Not `tender-app` (Tender's namespace, withdrawn) |
-| **Notification Router and Dispatcher** (C-COM-3, `cluster.local/ns/notification/sa/notification-router` and `…/notification-dispatcher`; Helm `readCallers`, pod labels confirmed by Notification; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads the custom-branding grant (and `chat_integrations` if Product adds the gate), cached 300 s |
+| **Notification Router and Dispatcher** (C-COM-3, `cluster.local/ns/notification/sa/notification-router` and `…/notification-dispatcher`; Helm `readCallers`, pod labels confirmed by Notification; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `custom_branding` (the plan's branding level, C-COM-6; not a `feature_flags` entry) and `chat_integrations` if Product adds the gate, cached 300 s |
 | **Workflow Definition** (W-3, `cluster.local/ns/workflow-app/sa/workflow-definition-service`; Helm `readCallers`; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `limits.workflow_template_limit` |
 | **Workflow Execution API** (W-4, `cluster.local/ns/workflow-app/sa/workflow-execution-service-api`; Helm `readCallers`; staging and prod) | ENT-I1 `GET /internal/tenants/:id/entitlements` only | Reads `feature_flags` at instance start |
 
@@ -557,7 +557,7 @@ Read paths (ENT-I1, ENT-T1) have **no** synchronous cross-service dependency —
 
 | System | Role |
 |---|---|
-| **PostgreSQL** (`commercial_entitlements` DB) | Primary store — 13 service tables (migrations 000001–000013) + platform tables (`outbox_events`, `outbox_dead_letters`, `pending_audit_entries`), `FORCE ROW LEVEL SECURITY` on every tenant-scoped table; `app.tenant_id` GUC bound transaction-locally; PgBouncer transaction pooling |
+| **PostgreSQL** (`commercial_entitlements` DB) | Primary store — 13 service tables (migrations 000001–000014) + platform tables (`outbox_events`, `outbox_dead_letters`, `pending_audit_entries`), `FORCE ROW LEVEL SECURITY` on every tenant-scoped table; `app.tenant_id` GUC bound transaction-locally; PgBouncer transaction pooling |
 | **Valkey** (Redis-compatible) | Advisory cache (`ent:tenant:*` 5 min; `ent:plans:*` 10 min; `quota:tenant:*` 32 days; `quota:usage:*` TTL set by the Rate Limit Service, month M−2 deleted by `quota-reset`) — a miss or outage falls through to Postgres, never a hard failure (CACHE-1) |
 | **AWS SNS** | One topic: `entitlement-events` (1 event type via `events.Publisher`) |
 | **AWS SQS** | 4 inbound queues (billing, tenant, catalog, membership — each with a `-dlq`, `maxReceiveCount=5`) |

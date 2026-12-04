@@ -261,6 +261,7 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 		State:            state,
 		FeatureFlags:     mergeFeatureFlags(plan.FeatureFlags(), sub.FeatureFlags),
 		ModelTier:        plan.ModelTier,
+		CustomBranding:   normalizeBranding(plan.CustomBranding),
 		Limits:           limits,
 		TrialProfile:     trialProfile,
 		Cause:            cause,
@@ -445,7 +446,8 @@ func (s *EffectiveSetService) tenantUnknownToCore(ctx context.Context, tenantID 
 
 // effectiveSetUnchanged compares two sets to detect no-op recomputations.
 func effectiveSetUnchanged(es *domain.EffectiveSet, snap *domain.EntitlementSnapshot) bool {
-	if es.PlanCode != snap.Plan || es.State != snap.State || es.ModelTier != snap.ModelTier {
+	if es.PlanCode != snap.Plan || es.State != snap.State || es.ModelTier != snap.ModelTier ||
+		es.CustomBranding != snap.CustomBranding {
 		return false
 	}
 	if !stringSlicesEqual(es.FeatureFlags, snap.FeatureFlags) {
@@ -523,6 +525,16 @@ func mergeFeatureFlags(planFlags, tenantFlags []string) []string {
 	return merged
 }
 
+// normalizeBranding maps an absent branding level (a Catalog that omits it, or
+// a snapshot written before 000014) to "none"; any other value is passed
+// through untouched so a new Catalog level needs no change here (C-COM-6).
+func normalizeBranding(level string) string {
+	if level == "" {
+		return "none"
+	}
+	return level
+}
+
 func snapToEffectiveSet(snap *domain.EntitlementSnapshot) *domain.EffectiveSet {
 	return &domain.EffectiveSet{
 		TenantID:         snap.TenantID,
@@ -531,6 +543,7 @@ func snapToEffectiveSet(snap *domain.EntitlementSnapshot) *domain.EffectiveSet {
 		State:            snap.State,
 		FeatureFlags:     snap.FeatureFlags,
 		ModelTier:        snap.ModelTier,
+		CustomBranding:   normalizeBranding(snap.CustomBranding),
 		Limits:           snap.Limits,
 		TrialProfile:     snap.TrialProfile,
 		Cause:            snap.Cause,
@@ -587,16 +600,17 @@ func computeAddonEligibility(state domain.EntitlementState, limits map[domain.Li
 
 func effectiveSetToSnap(es *domain.EffectiveSet) *domain.EntitlementSnapshot {
 	return &domain.EntitlementSnapshot{
-		TenantID:     es.TenantID,
-		Version:      es.Version,
-		Plan:         es.PlanCode,
-		State:        es.State,
-		FeatureFlags: es.FeatureFlags,
-		ModelTier:    es.ModelTier,
-		Limits:       es.Limits,
-		TrialProfile: es.TrialProfile,
-		Cause:        es.Cause,
-		ComputedAt:   es.ComputedAt,
+		TenantID:       es.TenantID,
+		Version:        es.Version,
+		Plan:           es.PlanCode,
+		State:          es.State,
+		FeatureFlags:   es.FeatureFlags,
+		ModelTier:      es.ModelTier,
+		CustomBranding: es.CustomBranding,
+		Limits:         es.Limits,
+		TrialProfile:   es.TrialProfile,
+		Cause:          es.Cause,
+		ComputedAt:     es.ComputedAt,
 	}
 }
 

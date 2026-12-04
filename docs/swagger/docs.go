@@ -257,6 +257,11 @@ const docTemplate = `{
                 "computed_at": {
                     "type": "string"
                 },
+                "custom_branding": {
+                    "description": "CustomBranding is the plan's branding level from Catalog, passed through\n(C-COM-6). Treat any value other than \"none\" as branded.",
+                    "example": "logo",
+                    "type": "string"
+                },
                 "feature_flags": {
                     "items": {
                         "type": "string"

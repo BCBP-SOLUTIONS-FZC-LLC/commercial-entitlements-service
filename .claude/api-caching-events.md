@@ -19,7 +19,7 @@ Called by in-mesh services. No JWT. `internalServiceRequired` admits a request t
 |---|---|---|
 | Billing (B-2) | `cluster.local/ns/billing/sa/commercial-billing` (`billingCaller`), or `x-service-name: commercial-billing` | GET ENT-I1 only (`readOnlyCallers`, 403 elsewhere) |
 | AI team Retrieval & Generation (C-1) | `cluster.local/ns/llm-rag/sa/llm-retrieval-generation` (`readCallers.llm-retrieval-generation`; namespace `llm-rag` pending Platform PL-11 — `tender-app` was withdrawn) | GET ENT-I1 only |
-| Notification Router + Dispatcher (C-COM-3) | `cluster.local/ns/tender-app/sa/notification-router`, `…/notification-dispatcher` (`readCallers`; pod labels confirmed by Notification) | GET ENT-I1 only |
+| Notification Router + Dispatcher (C-COM-3) | `cluster.local/ns/notification/sa/notification-router`, `…/notification-dispatcher` (`readCallers`; pod labels confirmed by Notification) | GET ENT-I1 only |
 | Workflow Execution API (W-4) | `cluster.local/ns/workflow-app/sa/workflow-execution-service-api` | GET ENT-I1 only |
 | Workflow Definition (W-3) | `cluster.local/ns/workflow-app/sa/workflow-definition-service` | GET ENT-I1 only |
 | Usage & Metering (UM-OQ-3) | `cluster.local/ns/commercial/sa/commercial-usage-metering` (`usageMeteringCaller`, Istio envs only) | ENT-I1, ENT-I3 (and, not being read-only, the other internal routes) |

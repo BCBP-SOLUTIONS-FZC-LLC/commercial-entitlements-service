@@ -410,8 +410,8 @@ readCallers:
     podSelector:
       app.kubernetes.io/name: workflow-definition-service
   # Notification (`notification-system`), C-COM-3 (hand-off of 2026-12-05):
-  # reads the tenant's effective set by tenant ID for the custom-branding
-  # grant (and a future `chat_integrations` key), cached 300 s. Two service
+  # reads the tenant's effective set by tenant ID for `custom_branding` (the
+  # plan's branding level, C-COM-6) and a future `chat_integrations` flag, cached 300 s. Two service
   # accounts, one entry each, GET ENT-I1 only. Namespace `notification` (not
   # `tender-app`, as the first hand-off said; corrected by Notification
   # 2026-12-05, no other service shares it), ServiceAccounts and pod labels

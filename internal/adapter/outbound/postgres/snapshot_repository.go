@@ -46,8 +46,9 @@ func (r *SnapshotRepository) Upsert(ctx context.Context, snap *domain.Entitlemen
 		tag, execErr := tx.Exec(ctx, `
 			INSERT INTO entitlement_snapshots (
 				tenant_id, version, source_record_version, plan, state,
-				feature_flags, model_tier, limits, trial_profile, cause, computed_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+				feature_flags, model_tier, limits, trial_profile, cause, computed_at,
+				custom_branding
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 			ON CONFLICT (tenant_id) DO UPDATE
 			  SET version               = EXCLUDED.version,
 			      source_record_version = EXCLUDED.source_record_version,
@@ -58,7 +59,8 @@ func (r *SnapshotRepository) Upsert(ctx context.Context, snap *domain.Entitlemen
 			      limits                = EXCLUDED.limits,
 			      trial_profile         = EXCLUDED.trial_profile,
 			      cause                 = EXCLUDED.cause,
-			      computed_at           = EXCLUDED.computed_at
+			      computed_at           = EXCLUDED.computed_at,
+			      custom_branding       = EXCLUDED.custom_branding
 			WHERE entitlement_snapshots.version < EXCLUDED.version
 			  -- Never replace a snapshot computed from a newer Core tenant row
 			  -- (I-17 record_version) with one computed from an older read: two
@@ -76,6 +78,7 @@ func (r *SnapshotRepository) Upsert(ctx context.Context, snap *domain.Entitlemen
 			snap.TrialProfile,
 			string(snap.Cause),
 			snap.ComputedAt,
+			snap.CustomBranding,
 		)
 		if execErr != nil {
 			return execErr
@@ -90,14 +93,15 @@ func (r *SnapshotRepository) Upsert(ctx context.Context, snap *domain.Entitlemen
 func (r *SnapshotRepository) GetLatest(ctx context.Context, tenantID uuid.UUID) (*domain.EntitlementSnapshot, error) {
 	var snap domain.EntitlementSnapshot
 	var limitsRaw, flagsRaw []byte
-	var profile *string
+	var profile, branding *string
 	var state, cause string
 	var computedAt time.Time
 
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT tenant_id, version, source_record_version, plan, state,
-			       feature_flags, model_tier, limits, trial_profile, cause, computed_at
+			       feature_flags, model_tier, limits, trial_profile, cause, computed_at,
+			       custom_branding
 			FROM entitlement_snapshots
 			WHERE tenant_id = $1`, tenantID).
 			Scan(
@@ -112,6 +116,7 @@ func (r *SnapshotRepository) GetLatest(ctx context.Context, tenantID uuid.UUID) 
 				&profile,
 				&cause,
 				&computedAt,
+				&branding,
 			)
 	})
 	if err != nil {
@@ -125,6 +130,9 @@ func (r *SnapshotRepository) GetLatest(ctx context.Context, tenantID uuid.UUID) 
 	snap.Cause = domain.EffectiveSetCause(cause)
 	snap.TrialProfile = profile
 	snap.ComputedAt = computedAt
+	if branding != nil {
+		snap.CustomBranding = *branding
+	}
 
 	if err := json.Unmarshal(limitsRaw, &snap.Limits); err != nil {
 		return nil, fmt.Errorf("unmarshal limits: %w", err)

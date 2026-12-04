@@ -16,13 +16,16 @@ type EffectiveSetResponse struct {
 	PlanCode string    `json:"plan_code"`
 	// State is the tenant's entitlement state (LLD §5.4, EC-4). Information
 	// only: no state changes a limit. read_only is never emitted.
-	State        string                        `json:"state" enums:"active,trial,grace_period,suspended,offboarded,provisioning"`
-	FeatureFlags []string                      `json:"feature_flags"`
-	ModelTier    string                        `json:"model_tier"`
-	Limits       map[string]LimitValueResponse `json:"limits"`
-	TrialProfile *string                       `json:"trial_profile,omitempty"`
-	Cause        string                        `json:"cause"`
-	ComputedAt   time.Time                     `json:"computed_at"`
+	State        string   `json:"state" enums:"active,trial,grace_period,suspended,offboarded,provisioning"`
+	FeatureFlags []string `json:"feature_flags"`
+	ModelTier    string   `json:"model_tier"`
+	// CustomBranding is the plan's branding level from Catalog, passed through
+	// (C-COM-6). Treat any value other than "none" as branded.
+	CustomBranding string                        `json:"custom_branding" example:"logo"`
+	Limits         map[string]LimitValueResponse `json:"limits"`
+	TrialProfile   *string                       `json:"trial_profile,omitempty"`
+	Cause          string                        `json:"cause"`
+	ComputedAt     time.Time                     `json:"computed_at"`
 	// AddonEligibility reports per-resource eligibility for quota add-on purchases.
 	// Billing reads llm_tokens in v1 for the BIL-ADD-1 check (BL-OQ-3).
 	AddonEligibility map[string]AddonResourceEligibilityResponse `json:"addon_eligibility"`
@@ -67,6 +70,7 @@ func effectiveSetToResponse(es *domain.EffectiveSet) EffectiveSetResponse {
 		State:            string(es.State),
 		FeatureFlags:     flags,
 		ModelTier:        es.ModelTier,
+		CustomBranding:   es.CustomBranding,
 		Limits:           limits,
 		TrialProfile:     es.TrialProfile,
 		Cause:            string(es.Cause),

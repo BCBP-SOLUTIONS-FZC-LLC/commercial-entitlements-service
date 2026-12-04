@@ -37,7 +37,7 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
      feature_flags = plan flags ∪ I-17 feature_flags (never null); addon_eligibility computed
   7. ENT-INV-6 no-op guard:
        SnapshotRepository.GetLatest(ctx, tenantID)
-       if effectiveSetUnchanged(computed, existing):   (plan, state, model_tier, feature_flags,
+       if effectiveSetUnchanged(computed, existing):   (plan, state, model_tier, custom_branding, feature_flags,
                                                          trial_profile, limits incl. addon_balance)
          noop (recompute_total{outcome=noop}); outside a tx: refreshQuotaCeiling (SET NX + EXPIRE, R-1)
          → return existing snapshot (no write, no event)

@@ -607,3 +607,20 @@ func TestTruncateReason(t *testing.T) {
 		t.Fatalf("not a valid truncated string: %q", got[len(got)-8:])
 	}
 }
+
+func TestEffectiveSetUnchanged_DifferentCustomBranding(t *testing.T) {
+	es := &domain.EffectiveSet{PlanCode: "pro", State: domain.EntitlementStateActive, ModelTier: "standard", CustomBranding: "logo", Limits: map[domain.LimitKey]domain.LimitValue{}}
+	snap := &domain.EntitlementSnapshot{Plan: "pro", State: domain.EntitlementStateActive, ModelTier: "standard", CustomBranding: "none", Limits: map[domain.LimitKey]domain.LimitValue{}}
+	assert.False(t, effectiveSetUnchanged(es, snap))
+	snap.CustomBranding = "logo"
+	assert.True(t, effectiveSetUnchanged(es, snap))
+	snap.CustomBranding = "" // pre-000014 snapshot
+	assert.False(t, effectiveSetUnchanged(es, snap))
+}
+
+func TestNormalizeBranding(t *testing.T) {
+	assert.Equal(t, "none", normalizeBranding(""))
+	assert.Equal(t, "none", normalizeBranding("none"))
+	assert.Equal(t, "logo", normalizeBranding("logo"))
+	assert.Equal(t, "future_level", normalizeBranding("future_level"))
+}

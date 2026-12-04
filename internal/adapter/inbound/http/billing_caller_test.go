@@ -215,3 +215,15 @@ func TestENTI1_ErrorCodesOnTheWire(t *testing.T) {
 		assert.Equal(t, tc.code, p.ErrorCode, "%s %s", tc.method, tc.path)
 	}
 }
+
+// C-COM-6: ENT-I1 carries the plan's branding enum as custom_branding, passed
+// through unchanged (not a derived boolean).
+func TestEffectiveSetToResponse_CustomBranding(t *testing.T) {
+	for _, level := range []string{"none", "logo"} {
+		raw, err := json.Marshal(effectiveSetToResponse(&domain.EffectiveSet{CustomBranding: level}))
+		require.NoError(t, err)
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(raw, &got))
+		assert.Equal(t, level, got["custom_branding"])
+	}
+}

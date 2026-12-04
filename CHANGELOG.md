@@ -10,9 +10,15 @@ This service has never been deployed to any environment — there is no released
 
 - Notification's first hand-off named `tender-app`; it runs in its own `notification` namespace (their HLD v0.8, C-COM-5). As built, the `readCallers` entries would have refused every Notification call. `notification-router` and `notification-dispatcher` now use namespace `notification` (principals `cluster.local/ns/notification/sa/notification-router` and `…/notification-dispatcher`); pod labels and the GET-ENT-I1-only confinement are unchanged. The old `tender-app` principals are refused (unit and helm tests). The two earlier changelog entries below that name `tender-app` for Notification were corrected in place.
 
+### Added — ENT-I1 returns `custom_branding` (Notification C-COM-6, LLD rev 1.60)
+
+- ENT-I1 (and ENT-T1) gain `custom_branding`: the plan's `plans.custom_branding` value from Catalog (`none` or `logo`), passed through as the enum, never a boolean. Notification treats anything other than `none` as branded. It is not in `feature_flags`; **LLD rev 1.58's statement that it was is corrected.**
+- Migration **000014** adds nullable `entitlement_snapshots.custom_branding`. A snapshot from before it reads `none` (Notification then uses the platform brand) until the tenant's next recompute; run `catalog-refresh` after deploying to fill every tenant. A branding-only plan change is not an ENT-INV-6 no-op and writes a new snapshot version.
+- Additive response field; no event, route or auth change. Tests: service, DTO and Postgres round trip.
+
 ### Changed (2026-12-05 — Notification confirmed the pod labels)
 
-- Notification confirmed `app.kubernetes.io/name: notification-router` and `notification-dispatcher` in `notification`; `readCallers` is unchanged and the "assumed" notes are replaced by "confirmed". Notification calls ENT-I1 with only `x-tenant-id` and `x-request-id`, reads `custom_branding` (and `chat_integrations` if Product gates it) from `feature_flags`, caches 300 s and falls back to the platform brand on any failure.
+- Notification confirmed `app.kubernetes.io/name: notification-router` and `notification-dispatcher` in `notification`; `readCallers` is unchanged and the "assumed" notes are replaced by "confirmed". Notification calls ENT-I1 with only `x-tenant-id` and `x-request-id`, reads `custom_branding` (now its own ENT-I1 field, see the C-COM-6 entry) and `chat_integrations` if Product gates it, caches 300 s and falls back to the platform brand on any failure.
 
 ### Changed — Notification admitted to ENT-I1 (hand-off C-COM-3, LLD rev 1.58)
 

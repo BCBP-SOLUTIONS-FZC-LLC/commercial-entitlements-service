@@ -50,6 +50,42 @@ func TestP5Snap001_UpsertAndGetLatest(t *testing.T) {
 	assert.Equal(t, snap.State, got.State)
 }
 
+// Test Case ID:      P5-SNAP-001b
+// Module:            commercial-entitlements · Persistence
+// Feature:           entitlement_snapshots · custom_branding (C-COM-6, 000014)
+// Scenario:          Upsert persists the branding level; a replacement updates it
+// Expected Result:   GetLatest returns the stored level; a legacy NULL reads ""
+func TestP5Snap001b_CustomBrandingRoundTrip(t *testing.T) {
+	t.Parallel()
+	appPool, seedPool, _, tenantID := setupTestDB(t)
+	ctx := withTenant(context.Background(), tenantID)
+	repo := pgadapter.NewSnapshotRepository(appPool)
+
+	snap := sampleSnapshot(tenantID, 1)
+	snap.CustomBranding = "logo"
+	written, err := repo.Upsert(ctx, snap)
+	require.NoError(t, err)
+	require.True(t, written)
+	got, err := repo.GetLatest(ctx, tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, "logo", got.CustomBranding)
+
+	snap2 := sampleSnapshot(tenantID, 2)
+	snap2.CustomBranding = "none"
+	written, err = repo.Upsert(ctx, snap2)
+	require.NoError(t, err)
+	require.True(t, written)
+	got, err = repo.GetLatest(ctx, tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, "none", got.CustomBranding)
+
+	// A row written before the column existed has NULL: it reads as "".
+	require.NoError(t, seedPool.Exec(ctx, `UPDATE entitlement_snapshots SET custom_branding = NULL WHERE tenant_id = $1`, tenantID))
+	got, err = repo.GetLatest(ctx, tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, "", got.CustomBranding)
+}
+
 // Test Case ID:      P5-SNAP-002
 // Module:            commercial-entitlements · Persistence
 // Feature:           entitlement_snapshots · ENT-INV-1 version guard

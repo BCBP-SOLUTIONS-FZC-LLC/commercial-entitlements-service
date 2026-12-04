@@ -881,3 +881,79 @@ func TestRecompute_AddonBalanceOnlyChange_WritesNewVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, snap.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
 }
+
+// ── C-COM-6: custom_branding passes through ENT-I1 ─────────────────────────
+
+func brandedCatalog(level string) *fakeCatalogSvc {
+	return &fakeCatalogSvc{getPlanFn: func(_ context.Context, code string) (*domain.Plan, error) {
+		p := samplePlan(code)
+		p.CustomBranding = level
+		return p, nil
+	}}
+}
+
+func TestRecompute_CustomBranding_PassedThroughAsEnum(t *testing.T) {
+	for _, level := range []string{"none", "logo", "logo_and_colours"} { // an unknown future level is not rewritten
+		tenantID := uuid.New()
+		snaps := newSnapshotRepo()
+		svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), brandedCatalog(level), &fakeIAMClient{}, nil, newTxRunner()).WithLogger(port.NopLogger{})
+
+		es, err := svc.Recompute(context.Background(), tenantID, domain.CausePlanChange)
+		require.NoError(t, err)
+		assert.Equal(t, level, es.CustomBranding)
+		snap, err := snaps.GetLatest(context.Background(), tenantID)
+		require.NoError(t, err)
+		assert.Equal(t, level, snap.CustomBranding, "persisted with the snapshot")
+	}
+}
+
+// A Catalog that omits the field must read as "none", never as an empty
+// string a consumer could mistake for branded.
+func TestRecompute_CustomBranding_AbsentIsNone(t *testing.T) {
+	tenantID := uuid.New()
+	svc, _, _, _, _, _ := defaultEffectSvc()
+	es, err := svc.Recompute(context.Background(), tenantID, domain.CausePlanChange)
+	require.NoError(t, err)
+	assert.Equal(t, "none", es.CustomBranding)
+}
+
+// A branding change with identical limits and flags is not an ENT-INV-6 no-op:
+// Notification reads it from ENT-I1, so the snapshot must be rewritten.
+func TestRecompute_CustomBranding_ChangeWritesNewSnapshot(t *testing.T) {
+	tenantID := uuid.New()
+	level := "none"
+	catalog := &fakeCatalogSvc{getPlanFn: func(_ context.Context, code string) (*domain.Plan, error) {
+		p := samplePlan(code)
+		p.CustomBranding = level
+		return p, nil
+	}}
+	snaps := newSnapshotRepo()
+	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), catalog, &fakeIAMClient{}, nil, newTxRunner()).WithLogger(port.NopLogger{})
+
+	es1, err := svc.Recompute(context.Background(), tenantID, domain.CausePlanChange)
+	require.NoError(t, err)
+	level = "logo"
+	es2, err := svc.Recompute(context.Background(), tenantID, domain.CauseCatalogRefresh)
+	require.NoError(t, err)
+	assert.Equal(t, es1.Version+1, es2.Version)
+	assert.Equal(t, "logo", es2.CustomBranding)
+}
+
+// A snapshot written before migration 000014 has no value: reading it answers
+// "none" (platform brand) and the first recompute fills it in.
+func TestGetEffectiveSet_LegacySnapshotWithoutBranding_ReadsNone(t *testing.T) {
+	tenantID := uuid.New()
+	snaps := newSnapshotRepo()
+	_, err := snaps.Upsert(context.Background(), &domain.EntitlementSnapshot{TenantID: tenantID, Version: 1, Plan: "pro", State: domain.EntitlementStateActive})
+	require.NoError(t, err)
+	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), brandedCatalog("logo"), &fakeIAMClient{}, nil, newTxRunner()).WithLogger(port.NopLogger{})
+
+	es, err := svc.GetEffectiveSet(context.Background(), tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, "none", es.CustomBranding)
+
+	es, err = svc.Recompute(context.Background(), tenantID, domain.CauseCatalogRefresh)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), es.Version, "legacy snapshot is rewritten, not treated as unchanged")
+	assert.Equal(t, "logo", es.CustomBranding)
+}

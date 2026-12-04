@@ -34,7 +34,7 @@ graph TD
     end
 
     subgraph adapters_out["Outbound Adapters — internal/adapter/outbound/"]
-        postgres["postgres/\nSnapshot · Override · Addon · Drawdown · Shortfall · Trial\nCatalogCache · Refund · CounterReset · Idempotency repositories\nTxRunner · TenantGUCProvider\nOptimistic locking (record_version) (CONC-1)\nmigrations/ 000001..000013 (embedded)"]
+        postgres["postgres/\nSnapshot · Override · Addon · Drawdown · Shortfall · Trial\nCatalogCache · Refund · CounterReset · Idempotency repositories\nTxRunner · TenantGUCProvider\nOptimistic locking (record_version) (CONC-1)\nmigrations/ 000001..000014 (embedded)"]
         valkey["valkey/\nCache\neff-set: ent:tenant:{id}  TTL 300s\nplan-def: ent:plans:{code}  TTL 600s\ntoken ceiling: quota:tenant:{id}:llm_token_quota_monthly  TTL 32d\nusage-ctr: quota:usage:{id}:{key}:{period}  TTL by Rate Limit Service; M−2 deleted by quota-reset"]
         eventbus["eventbus/\nPublisher.Enqueue → outbox.Enqueue in the caller's tx (EVT-10)\nValidatingCodec (embedded schemas) · GlueCodec (commercial-entitlements-events)\nschemas/*.json embedded via go:embed"]
         iamclient["iamclient/\nClient (HTTP)\nCatalog: GET /api/v1/internal/plans[/:code] (IAM_CATALOG_BASE_URL)\nCore: GET /api/v1/internal/tenants/:id/plan-context (I-17, IAM_ORG_BASE_URL)\ncalls timed by dependency_request_seconds"]
@@ -156,7 +156,7 @@ graph LR
 
 > Source: [`docs/architecture/mermaid/data-model.mmd`](docs/architecture/mermaid/data-model.mmd)
 
-Thirteen tables in `commercial_entitlements` (migrations 000001–000013, all but `plan_catalog_cache` and `processed_events` with RLS enabled + forced):
+Thirteen tables in `commercial_entitlements` (migrations 000001–000014, all but `plan_catalog_cache` and `processed_events` with RLS enabled + forced):
 
 | Table | Concurrency guard | Purpose |
 |---|---|---|

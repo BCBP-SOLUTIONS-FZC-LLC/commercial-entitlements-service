@@ -8,11 +8,11 @@
 | Service | Entitlements Service (`commercial-entitlements`) |
 | Go module | `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements` |
 | Version | 1.58 |
-| Date | November 2026 |
+| Date | December 2026 |
 | Status | Draft for review |
 | Owner | Commercial Team |
 | Namespace / service account | `commercial` / `commercial-entitlements` |
-| Base HLD | Commercial Domain HLD **v0.73** §5.2 |
+| Base HLD | Commercial Domain HLD **v0.74** §5.2 (v0.74 is the Notification hand-off: Notification admitted to ENT-I1, rev 1.58; no change to this service's design otherwise) |
 | Sibling LLDs | `iam-lld-org-membership-service.md` (Core, rev 2.41), `iam-lld-catalog-admin-config-service.md` (Catalog, **v1.57**), `iam-lld-audit-log-service.md` (Audit Log, v0.29) |
 | Deployment stage | Phase 1 (MVP) — not yet deployed to any environment |
 
@@ -1395,7 +1395,7 @@ Reachable mesh-internally only (never through ingress Envoy). Identity from mTLS
 
 | # | Method & path | Caller | Purpose | Cached |
 |---|---|---|---|---|
-| ENT-I1 | `GET /api/v1/internal/tenants/:id/entitlements` | Usage & Metering, **AI team Retrieval and Generation API** (`GET` only; C-1, reads `feature_flags` at run start), Workflow Definition (W-3) and Workflow Execution (W-4) (`GET` only; admitted rev 1.41, staging and prod), Tender Service (CD-33; not admitted yet), **Billing** (`GET` only; B-P19 eligibility, B-P20 add-on purchase check — reads `limits.llm_token_quota_monthly.value` and `addon_eligibility.llm_tokens`; 1 s timeout, fails closed) | The effective entitlement set — primary read path | yes (Valkey 5 min) |
+| ENT-I1 | `GET /api/v1/internal/tenants/:id/entitlements` | Usage & Metering, **AI team Retrieval and Generation API** (`GET` only; C-1, reads `feature_flags` at run start), Workflow Definition (W-3) and Workflow Execution (W-4) (`GET` only; admitted rev 1.41, staging and prod), **Notification Router and Dispatcher** (`GET` only; C-COM-3, admitted rev 1.58, staging and prod; read the custom-branding grant and a possible `chat_integrations` key, cached 300 s on their side), Tender Service (CD-33; not admitted yet), **Billing** (`GET` only; B-P19 eligibility, B-P20 add-on purchase check — reads `limits.llm_token_quota_monthly.value` and `addon_eligibility.llm_tokens`; 1 s timeout, fails closed) | The effective entitlement set — primary read path | yes (Valkey 5 min) |
 | ENT-I1b | `POST /api/v1/internal/tenants/:id/entitlements/recompute` | Internal (`x-service-token`) | Recompute the tenant now (I-17 + catalog) and return the set; the snapshot rebuild path (§20.1) | writes snapshot |
 | ENT-I2 | `GET /api/v1/internal/tenants/:id/plans/current?plan_code=` | Internal (`x-service-token`) | One plan definition by `plan_code` (Valkey, else Catalog) | yes (Valkey 10 min) |
 | ENT-I3 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | Usage & Metering only (`commercial-usage-metering` SA) | Record period add-on consumption at rollover; idempotent per `request_id`; several per tenant and period (UM-OQ-2) | no |
@@ -2035,7 +2035,7 @@ Schema version on outbound publishes: resolved from Glue at startup via `glue:Ge
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Caller (U&M/AI C-1/Billing/W-3/W-4/Tender)
+    participant Caller as Caller (U&M/AI C-1/Billing/W-3/W-4/Notification/Tender)
     participant Ent as Entitlements
     participant Valkey
 
@@ -3023,6 +3023,7 @@ Tender team confirmed: namespace `tender-app`, ServiceAccount `tender-service`, 
 | CD-21 | Audit entries use AL-5 v0.29 taxonomy (`config.*` prefix) | Audit Team | 2026-10-15 |
 | CD-27 | `entitlement_snapshots.cause` enum defined here; Billing/Core events map to `lifecycle` cause | Commercial Team | 2026-10-28 |
 | CD-29 | Workflow namespace = `workflow-app`; Definition (`workflow-definition-service`) and Execution (`workflow-execution-service-api`) are the ENT-I1 callers. Admission is Helm `readCallers` entries (rev 1.39: no environment had admitted them), enabled in rev 1.41 after Workflow confirmed the identities (reply of 2026-11-30); staging and prod only | Workflow Team | 2026-11-02 |
+| C-COM-3 | Notification (`notification-system`; ServiceAccounts `notification-router` and `notification-dispatcher`, namespace `tender-app`) is admitted to ENT-I1 only, as two Helm `readCallers` entries matched by service account and pod label (the Tender Service shares the namespace). Pod labels `app.kubernetes.io/name: notification-router` / `notification-dispatcher` are **assumed**, pending Notification's confirmation. Notification caches 300 s and falls back to the platform brand on a failed read. Open for Commercial: the branding grant key (`feature_flags` carries `custom_branding`, Catalog owns the name) and whether Product adds a `chat_integrations` key (N-OD2) | Notification Team (hand-off 2026-12-05) | 2026-12-05 |
 | CD-30 | Fail-closed rule — callers must 503, never default to unlimited or Starter value | Architecture | 2026-10-15 |
 | CD-33 | Tender Service is a direct consumer of ENT-I1 (not via event bus) | Tender Team | 2026-10-30 |
 | ENT-D2 | Tender Service identity confirmed: namespace `tender-app`, ServiceAccount `tender-service`, pod label `app.kubernetes.io/name: tender-service`. ENT-I1 admission by Helm `readCallers` once the Tender Service has a client (§10.2) | Tender Team | 2026-11-27 |

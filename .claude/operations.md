@@ -4,7 +4,7 @@
 
 ### Tenant Isolation — Three Layers
 
-- **Layer 1** — Kubernetes NetworkPolicy + Istio AuthorizationPolicy (`callers.istio.enabled`: staging, prod; dev uses NetworkPolicy only): `existingCallerNamespaces` (`commercial`, `gateway`, `observability` for :9090), plus Billing and each enabled Helm `readCallers` entry (by namespace and pod labels / principal, GET ENT-I1 only), and Usage & Metering (`*-ent-i3-caller` DENY keeps ENT-I3 to it). Read callers: `llm-retrieval-generation` (ns `llm-rag`, pending Platform PL-11), `workflow-execution-service-api` and `workflow-definition-service` (ns `workflow-app`).
+- **Layer 1** — Kubernetes NetworkPolicy + Istio AuthorizationPolicy (`callers.istio.enabled`: staging, prod; dev uses NetworkPolicy only): `existingCallerNamespaces` (`commercial`, `gateway`, `observability` for :9090), plus Billing and each enabled Helm `readCallers` entry (by namespace and pod labels / principal, GET ENT-I1 only), and Usage & Metering (`*-ent-i3-caller` DENY keeps ENT-I3 to it). Read callers: `llm-retrieval-generation` (ns `llm-rag`, pending Platform PL-11), `workflow-execution-service-api` and `workflow-definition-service` (ns `workflow-app`), `notification-router` and `notification-dispatcher` (ns `tender-app`, C-COM-3; pod labels assumed, matched by label because the Tender Service shares the namespace).
 - **Layer 2** — PostgreSQL RLS: `app.tenant_id` GUC, `ENABLE + FORCE ROW LEVEL SECURITY`. GUC bound **transaction-locally** (`SET LOCAL`) by `postgres.TenantGUCProvider` (tenant from `port.WithTenantID`) on every pool checkout. Never session-scoped (RLS-6).
 - **Layer 3** — App middleware (`internalServiceRequired`, `readOnlyCallers`, `drawdownCallerRequired`, `operatorRequired`, `tenantAdminRequired`); AL-5 audit entries via platform-audit outbox mode.
 
@@ -21,7 +21,7 @@
 
 | Action | Required | Notes |
 |--------|----------|-------|
-| Read effective set (ENT-I1) | Internal caller (in-mesh mTLS) | No JWT; Billing and the ENT-I1 read callers admitted by mTLS principal (`BILLING_CALLER_PRINCIPAL`, `ENT_I1_READ_PRINCIPALS`) and confined to GET ENT-I1; Usage & Metering (`USAGE_METERING_CALLER_PRINCIPAL`) and `x-service-token` callers also admitted |
+| Read effective set (ENT-I1) | Internal caller (in-mesh mTLS) | No JWT; Billing and the ENT-I1 read callers (AI team, Workflow, Notification) admitted by mTLS principal (`BILLING_CALLER_PRINCIPAL`, `ENT_I1_READ_PRINCIPALS`) and confined to GET ENT-I1; Usage & Metering (`USAGE_METERING_CALLER_PRINCIPAL`) and `x-service-token` callers also admitted |
 | Trigger recompute (ENT-I1b) | Internal caller that is not read-only (`x-service-token`, or Usage & Metering principal) | |
 | Set/remove overrides | Gateway identity headers, role `platform_operator` | Recorded in `entitlement_override_history` + AL-5 |
 | Grant/revoke addon | Gateway identity headers, role `platform_operator`; Billing only via `TenantQuotaAddOnChanged` event | Billing HTTP is confined to GET ENT-I1 (B-2) |

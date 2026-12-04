@@ -409,6 +409,24 @@ readCallers:
     serviceAccountName: workflow-definition-service
     podSelector:
       app.kubernetes.io/name: workflow-definition-service
+  # Notification (`notification-system`), C-COM-3 (hand-off of 2026-12-05):
+  # reads the tenant's effective set by tenant ID for the custom-branding
+  # grant (and a future `chat_integrations` key), cached 300 s. Two service
+  # accounts, one entry each, GET ENT-I1 only. Namespace and ServiceAccounts
+  # are from the hand-off; the pod labels are ASSUMED and must be confirmed by
+  # Notification (an entry needs a non-empty podSelector).
+  notification-router:
+    enabled: true
+    namespace: tender-app
+    serviceAccountName: notification-router
+    podSelector:
+      app.kubernetes.io/name: notification-router
+  notification-dispatcher:
+    enabled: true
+    namespace: tender-app
+    serviceAccountName: notification-dispatcher
+    podSelector:
+      app.kubernetes.io/name: notification-dispatcher
 
 # Usage & Metering records add-on drawdowns (ENT-I3) and reads ENT-I1 (UM-OQ-3).
 # It runs in the commercial namespace, which callers.istio.existingCallerNamespaces

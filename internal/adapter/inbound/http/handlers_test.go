@@ -663,3 +663,17 @@ func TestShortfallHandler_Resolve_ResolverIsOperatorSub(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, sub, svc.lastResolve.ResolvedBy)
 }
+
+// C-COM-6: both ENT-I1 and ENT-T1 put custom_branding on the wire.
+func TestEntitlementHandlers_CustomBrandingOnTheWire(t *testing.T) {
+	tenantID := uuid.New()
+	h := NewEntitlementHandler(&fakeEffectiveSvc{getEffSet: &domain.EffectiveSet{TenantID: tenantID, CustomBranding: "logo"}})
+	for name, call := range map[string]func(*gin.Context){"ENT-I1": h.GetEffectiveSetInternal, "ENT-T1": h.GetEffectiveSetTenant} {
+		c, w := newHandlerCtx(http.MethodGet, "/", tenantID, nil)
+		call(c)
+		require.Equal(t, http.StatusOK, w.Code, name)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), name)
+		assert.Equal(t, "logo", body["custom_branding"], name)
+	}
+}

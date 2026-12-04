@@ -63,6 +63,12 @@ func effectiveSetToResponse(es *domain.EffectiveSet) EffectiveSetResponse {
 	if flags == nil {
 		flags = []string{}
 	}
+	// A set cached in Valkey before 000014 has no value; never answer "" (a
+	// consumer treats anything but "none" as branded).
+	branding := es.CustomBranding
+	if branding == "" {
+		branding = "none"
+	}
 	return EffectiveSetResponse{
 		TenantID:         es.TenantID,
 		Version:          es.Version,
@@ -70,7 +76,7 @@ func effectiveSetToResponse(es *domain.EffectiveSet) EffectiveSetResponse {
 		State:            string(es.State),
 		FeatureFlags:     flags,
 		ModelTier:        es.ModelTier,
-		CustomBranding:   es.CustomBranding,
+		CustomBranding:   branding,
 		Limits:           limits,
 		TrialProfile:     es.TrialProfile,
 		Cause:            string(es.Cause),

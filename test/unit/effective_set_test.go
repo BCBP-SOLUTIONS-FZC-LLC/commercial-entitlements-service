@@ -957,3 +957,17 @@ func TestGetEffectiveSet_LegacySnapshotWithoutBranding_ReadsNone(t *testing.T) {
 	assert.Equal(t, int64(2), es.Version, "legacy snapshot is rewritten, not treated as unchanged")
 	assert.Equal(t, "logo", es.CustomBranding)
 }
+
+// A trial tenant takes its plan's branding: plan_trial_profiles has no
+// branding column (Catalog, 5 Dec 2026).
+func TestRecompute_CustomBranding_TrialTenantTakesPlanValue(t *testing.T) {
+	tenantID := uuid.New()
+	iam := &fakeIAMClient{fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
+		return sampleSub(id, "pro", "trial"), nil
+	}}
+	svc := newEffectSvc(newSnapshotRepo(), newOverrideRepo(), newAddonRepo(), newTrialRepo(), brandedCatalog("logo"), iam, nil, newTxRunner()).WithLogger(port.NopLogger{})
+	es, err := svc.Recompute(context.Background(), tenantID, domain.CauseTrialChange)
+	require.NoError(t, err)
+	assert.Equal(t, domain.EntitlementStateTrial, es.State)
+	assert.Equal(t, "logo", es.CustomBranding)
+}

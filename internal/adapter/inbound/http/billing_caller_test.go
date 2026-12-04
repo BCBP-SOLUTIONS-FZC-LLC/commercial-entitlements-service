@@ -227,3 +227,10 @@ func TestEffectiveSetToResponse_CustomBranding(t *testing.T) {
 		assert.Equal(t, level, got["custom_branding"])
 	}
 }
+
+// An effective set cached before 000014 (or a snapshot without the value)
+// must answer "none", never "": consumers treat anything but "none" as branded.
+func TestEffectiveSetToResponse_CustomBrandingEmptyIsNone(t *testing.T) {
+	assert.Equal(t, "none", effectiveSetToResponse(&domain.EffectiveSet{}).CustomBranding)
+	assert.Equal(t, "logo", effectiveSetToResponse(&domain.EffectiveSet{CustomBranding: "logo"}).CustomBranding)
+}

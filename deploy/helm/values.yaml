@@ -413,8 +413,8 @@ readCallers:
   # reads the tenant's effective set by tenant ID for the custom-branding
   # grant (and a future `chat_integrations` key), cached 300 s. Two service
   # accounts, one entry each, GET ENT-I1 only. Namespace and ServiceAccounts
-  # are from the hand-off; the pod labels are ASSUMED and must be confirmed by
-  # Notification (an entry needs a non-empty podSelector).
+  # are from the hand-off; the pod labels were confirmed by Notification on
+  # 2026-12-05 (an entry needs a non-empty podSelector).
   notification-router:
     enabled: true
     namespace: tender-app

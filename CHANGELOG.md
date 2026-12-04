@@ -6,6 +6,10 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — Notification admitted to ENT-I1 (hand-off C-COM-3, LLD rev 1.58)
+
+- Helm `readCallers` gains `notification-router` and `notification-dispatcher` (`tender-app`), GET ENT-I1 only, staging and prod; `ENT_I1_READ_PRINCIPALS` carries both principals. Pod labels are assumed and must be confirmed by Notification. No code, route, event or schema change.
+
 ### Changed — platform library gaps closed: platform-gincommon v2.9.0, platform-pgcommon v2.2.0 (LLD rev 1.57)
 
 - **Consumer spans** (`cmd/server/hooks.go`) use `gincommon.StartSpan` with `WithSpanKind`, `WithSpanLink` and `WithSpanAttribute`, and the outbox's span reference comes from `gincommon.SpanRefFromContext`; no OpenTelemetry import remains (PGC-1).

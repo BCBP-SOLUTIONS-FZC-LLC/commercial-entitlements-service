@@ -127,9 +127,19 @@ func TestHelmReadCallers_Workflow(t *testing.T) {
 		}
 	}
 	rendered := fmt.Sprint(findResource(docs, "Deployment", ""))
-	want := aiPrincipal + ",cluster.local/ns/workflow-app/sa/workflow-definition-service,cluster.local/ns/workflow-app/sa/workflow-execution-service-api"
+	want := aiPrincipal + ",cluster.local/ns/tender-app/sa/notification-dispatcher,cluster.local/ns/tender-app/sa/notification-router,cluster.local/ns/workflow-app/sa/workflow-definition-service,cluster.local/ns/workflow-app/sa/workflow-execution-service-api"
 	if !strings.Contains(rendered, want) {
 		t.Fatalf("ENT_I1_READ_PRINCIPALS should be %s", want)
+	}
+}
+
+func TestHelmReadCallers_Notification(t *testing.T) {
+	docs := renderChart(t, stagingSets...)
+	for _, sa := range []string{"notification-router", "notification-dispatcher"} {
+		methods, paths := principalRules(t, docs, "cluster.local/ns/tender-app/sa/"+sa)
+		if !reflect.DeepEqual(methods, []string{"GET"}) || !reflect.DeepEqual(paths, []string{"/api/v1/internal/tenants/*"}) {
+			t.Fatalf("%s rule: methods %v paths %v", sa, methods, paths)
+		}
 	}
 }
 

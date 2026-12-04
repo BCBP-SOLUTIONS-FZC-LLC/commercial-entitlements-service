@@ -20,6 +20,11 @@ import (
 // GET ENT-I1, like Billing.
 
 // testAIPrincipal is in the AI team's proposed namespace (pending Platform).
+const (
+	testNotificationRouter     = "cluster.local/ns/tender-app/sa/notification-router"
+	testNotificationDispatcher = "cluster.local/ns/tender-app/sa/notification-dispatcher"
+)
+
 const testAIPrincipal = "cluster.local/ns/llm-rag/sa/llm-retrieval-generation"
 
 func xfccFor(principal string) string {
@@ -39,7 +44,8 @@ func readCallersRouter() *Router {
 		Cache:              &fakePinger{},
 		Outbox:             &fakePinger{},
 		BillingPrincipal:   testBillingPrincipal,
-		ReadPrincipals:     []string{testAIPrincipal, "", "cluster.local/ns/workflow-app/sa/workflow-execution-service-api"},
+		ReadPrincipals:     []string{testAIPrincipal, "", "cluster.local/ns/workflow-app/sa/workflow-execution-service-api",
+			testNotificationRouter, testNotificationDispatcher},
 	})
 }
 
@@ -97,4 +103,41 @@ func TestENTI1_FeatureFlagsNeverNull(t *testing.T) {
 	var body map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	assert.JSONEq(t, `[]`, string(body["feature_flags"]))
+}
+
+// Notification (C-COM-3): Router and Dispatcher read ENT-I1 by tenant ID with
+// no user identity, and are confined to that one route.
+func TestReadCaller_Notification_ENTI1_200(t *testing.T) {
+	for _, p := range []string{testNotificationRouter, testNotificationDispatcher} {
+		w := httptest.NewRecorder()
+		readCallersRouter().Handler().ServeHTTP(w, readRequest(http.MethodGet,
+			"/api/v1/internal/tenants/"+uuid.NewString()+"/entitlements", p))
+		assert.Equal(t, http.StatusOK, w.Code, "%s: %s", p, w.Body.String())
+	}
+}
+
+func TestReadCaller_Notification_OtherInternalRoutes_403(t *testing.T) {
+	tenant := uuid.NewString()
+	for _, p := range []string{testNotificationRouter, testNotificationDispatcher} {
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodPost, "/api/v1/internal/tenants/" + tenant + "/entitlements/recompute"},
+			{http.MethodGet, "/api/v1/internal/tenants/" + tenant + "/plans/current"},
+			{http.MethodPost, "/api/v1/internal/tenants/" + tenant + "/entitlements/drawdown"},
+		} {
+			w := httptest.NewRecorder()
+			readCallersRouter().Handler().ServeHTTP(w, readRequest(tc.method, tc.path, p))
+			assert.Equal(t, http.StatusForbidden, w.Code, "%s %s %s", p, tc.method, tc.path)
+		}
+	}
+}
+
+// The Tender Service shares the tender-app namespace: it is not admitted by
+// namespace, only the two Notification service accounts are.
+func TestReadCaller_TenderAppNeighbours_401(t *testing.T) {
+	path := "/api/v1/internal/tenants/" + uuid.NewString() + "/entitlements"
+	for _, p := range []string{"cluster.local/ns/tender-app/sa/tender-service", "cluster.local/ns/tender-app/sa/notification-other"} {
+		w := httptest.NewRecorder()
+		readCallersRouter().Handler().ServeHTTP(w, readRequest(http.MethodGet, path, p))
+		assert.Equal(t, http.StatusUnauthorized, w.Code, "principal %q", p)
+	}
 }

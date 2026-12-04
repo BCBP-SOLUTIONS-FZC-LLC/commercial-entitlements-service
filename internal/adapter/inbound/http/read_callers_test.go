@@ -44,7 +44,7 @@ func readCallersRouter() *Router {
 		Cache:              &fakePinger{},
 		Outbox:             &fakePinger{},
 		BillingPrincipal:   testBillingPrincipal,
-		ReadPrincipals:     []string{testAIPrincipal, "", "cluster.local/ns/workflow-app/sa/workflow-execution-service-api",
+		ReadPrincipals: []string{testAIPrincipal, "", "cluster.local/ns/workflow-app/sa/workflow-execution-service-api",
 			testNotificationRouter, testNotificationDispatcher},
 	})
 }

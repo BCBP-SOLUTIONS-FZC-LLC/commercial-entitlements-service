@@ -6,6 +6,10 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed (2026-12-05 — Notification confirmed the pod labels)
+
+- Notification confirmed `app.kubernetes.io/name: notification-router` and `notification-dispatcher` in `tender-app`; `readCallers` is unchanged and the "assumed" notes are replaced by "confirmed". Notification calls ENT-I1 with only `x-tenant-id` and `x-request-id`, reads `custom_branding` (and `chat_integrations` if Product gates it) from `feature_flags`, caches 300 s and falls back to the platform brand on any failure.
+
 ### Changed — Notification admitted to ENT-I1 (hand-off C-COM-3, LLD rev 1.58)
 
 - Helm `readCallers` gains `notification-router` and `notification-dispatcher` (`tender-app`), GET ENT-I1 only, staging and prod; `ENT_I1_READ_PRINCIPALS` carries both principals. Pod labels are assumed and must be confirmed by Notification. No code, route, event or schema change.

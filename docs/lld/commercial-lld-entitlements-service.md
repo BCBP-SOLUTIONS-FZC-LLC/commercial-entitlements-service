@@ -1367,7 +1367,7 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 
 - **HTTP framework:** Gin behind `gincommon.ObservabilityMiddlewares`. Errors are RFC 9457 problems (`application/problem+json`) with an upper-snake `errorCode` (§17).
 - **Idempotency:** operator calls take no `Idempotency-Key` header; the design's header was dropped in rev 1.51. Operator writes rely on row versions instead: `entitlement_overrides`, `quota_addons` and `quota_addon_shortfalls` guard `record_version` in their write statements, and ENT-O7 takes the caller's version as `If-Match`. ENT-I3 is idempotent on its body `request_id`; Billing events on `billing_ref`.
-- **Optimistic locking:** `record_version` is checked in the repositories' `WHERE` clause (CONC-1); a conflict answers `409 CONFLICT`. Only ENT-O7 takes the caller's version, as `If-Match`; ENT-O1–O5 bodies carry none.
+- **Optimistic locking:** `record_version` is checked in the repositories' `WHERE` clause (CONC-1); a conflict answers `409 OPTIMISTIC_LOCK_CONFLICT`. Only ENT-O7 takes the caller's version, as `If-Match`; ENT-O1–O5 bodies carry none.
 - **Route prefixes:**
 
 | Prefix | Reachable from | Identity source |
@@ -2402,7 +2402,7 @@ ON CONFLICT (tenant_id, limit_key) DO UPDATE SET value = EXCLUDED.value, …, re
 WHERE entitlement_overrides.record_version = EXCLUDED.record_version - 1
 ```
 
-If `rowsAffected = 0` the row was concurrently modified → `409` problem (`errorCode` `CONFLICT`, detail `optimistic_lock_conflict`). The body carries no version (rev 1.50): the caller re-reads the resource (GET) for its current `record_version` and retries. Only ENT-O7 takes a caller-supplied version (`If-Match`); the other operator routes read and update the row inside one call.
+If `rowsAffected = 0` the row was concurrently modified → `409` problem (`errorCode` `OPTIMISTIC_LOCK_CONFLICT`, detail `optimistic_lock_conflict`). The body carries no version (rev 1.50): the caller re-reads the resource (GET) for its current `record_version` and retries. Only ENT-O7 takes a caller-supplied version (`If-Match`); the other operator routes read and update the row inside one call.
 
 ### 9.2 Snapshot upsert concurrency
 
@@ -3102,7 +3102,7 @@ All errors are RFC 9457 problems rendered by platform-gincommon (rev 1.53, see b
 | 404 | `override_not_found` | ENT-O2/O4(DELETE) | No override exists for `(tenant_id, key)` |
 | 404 | `trial_assignment_not_found` | ENT-O3 (GET) | No trial assignment exists |
 | 405 | `METHOD_NOT_ALLOWED` (type `method-not-allowed`) | any route | Known path, unsupported method (e.g. `DELETE` on ENT-I1); `Allow` lists the supported methods. An unknown path is `404`. Rendered as RFC 9457 by gincommon (`HandleMethodNotAllowed`, rev 1.35) |
-| 409 | `optimistic_lock_conflict` | ENT-O1/O3/O4/O7 | `record_version` mismatch. Wire `errorCode` `CONFLICT`; the body carries no version: re-read with GET and retry (rev 1.50) |
+| 409 | `optimistic_lock_conflict` | ENT-O1/O3/O4/O7 | `record_version` mismatch. Wire `errorCode` `OPTIMISTIC_LOCK_CONFLICT`; the body carries no version: re-read with GET and retry (rev 1.50) |
 | 409 | `concurrent_update` | ENT-O1/O2/O3/O4/O5 | Deadlock/serialisation failure after 3 retries |
 | — | (none) | ENT-I3 | A replayed `request_id` is not an error: the recorded request is returned (`201`). There is no `drawdown_already_recorded` code |
 | 503 | `upstream_unavailable` | Recompute (ENT-I1b, consumers, reconciler) | Cannot reach Core I-17. Not returned by ENT-I1/T1, which never call I-17 (rev 1.49) |
@@ -3122,13 +3122,13 @@ Called by `iamclient/client.go` (`FetchTenantSubscription`) over Istio mTLS. Bas
   "tenant_id":      "uuid",
   "status":         "active",
   "plan":           "pro",
-  "feature_flags":  ["sso_enabled"],
+  "feature_flags":  {"sso_enabled": true},
   "trial_ends_at":  "2026-12-31T23:59:59Z",
   "record_version": 17
 }
 ```
 
-**Wire shape alignment:** `port.TenantSubscription` carries explicit JSON tags — `PlanCode:"plan"` and `State:"status"` — matching the I-17 field names exactly. The `feature_flags` array (O-4 per-tenant delta from operator PATCH) is merged with plan-baseline flags in `mergeFeatureFlags` before the effective set is computed. `TrialProfile` is **not** fetched from I-17 — commercial-entitlements is the system of record for trial profile assignments (`tenant_trial_assignments`).
+**Wire shape alignment:** `port.TenantSubscription` carries explicit JSON tags — `PlanCode:"plan"` and `State:"status"` — matching the I-17 field names exactly. The `feature_flags` object, not an array (O-4 per-tenant delta from operator PATCH: flag name → value), is merged with plan-baseline flags in `mergeFeatureFlags` (plan flags first, tenant keys win per key, `false` removes a flag) before the effective set is computed. `TrialProfile` is **not** fetched from I-17 — commercial-entitlements is the system of record for trial profile assignments (`tenant_trial_assignments`).
 
 **State mapping (`mapSubscriptionState`):** `active`→`active`; `trial`→`trial`; `past_due`/`cancelled`→`grace_period`; `trial_expired`→`suspended`; `grace_period`→`grace_period`; `suspended`→`suspended`; `offboarded`→`offboarded`; `provisioning`→`provisioning`; unknown→`suspended` (fail-safe restriction).
 

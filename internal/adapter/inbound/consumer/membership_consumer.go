@@ -82,6 +82,8 @@ func (c *MembershipConsumer) Handle(ctx context.Context, env events.Envelope[jso
 func (c *MembershipConsumer) handlePurge(ctx context.Context, env events.Envelope[json.RawMessage]) error {
 	var payload domain.InboundMembershipEvent
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		c.log.Warn("membership consumer: unmarshal failed",
+			map[string]interface{}{"event_type": env.Type, "error_type": fmt.Sprintf("%T", err)})
 		return nil //nolint:nilerr // ack malformed
 	}
 	if err := forfeitAddonsAtPurge(ctx, c.addons, c.log, MembershipConsumerName, payload.TenantID); err != nil {
@@ -124,6 +126,8 @@ var billingStateCauses = map[string]struct{}{
 func (c *MembershipConsumer) handleTenantStateChanged(ctx context.Context, env events.Envelope[json.RawMessage]) error {
 	var payload domain.InboundTenantStateChangedEvent
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		c.log.Warn("membership consumer: unmarshal failed",
+			map[string]interface{}{"event_type": env.Type, "error_type": fmt.Sprintf("%T", err)})
 		return nil //nolint:nilerr // ack malformed
 	}
 	_, isBilling := billingStateCauses[payload.Cause]

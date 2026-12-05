@@ -1,84 +1,55 @@
 graph LR
-    %% Mirrors .go-arch-lint.yml — inbound adapters may import core; core never imports adapters.
+    server_cmd(["cmd/server"])
+    reconciler_cmd(["cmd/reconciler"])
+    jobs_cmd(["cmd/reconciler/jobs"])
+    worker_cmd(["cmd/worker"])
+    migrate_cmd(["cmd/migrate"])
+    expiry_cmd(["cmd/expiry"])
+    catrefresh_cmd(["cmd/catalog-refresh"])
 
-    subgraph composition["cmd/"]
-        server_cmd["cmd/server"]
-        reconciler_cmd["cmd/reconciler"]
-        worker_cmd["cmd/worker"]
-        migrate_cmd["cmd/migrate"]
-        expiry_cmd["cmd/expiry"]
-        catrefresh_cmd["cmd/catalog-refresh"]
-    end
+    http_in(["adapter/inbound/http"])
+    consumer_in(["adapter/inbound/consumer"])
+    pipeline_in(["adapter/inbound/sqspipeline"])
 
-    subgraph inbound["internal/adapter/inbound/"]
-        http_in["http"]
-        sqspipeline_in["sqspipeline"]
-        consumer_in["consumer"]
-    end
+    postgres_out(["adapter/outbound/postgres"])
+    valkey_out(["adapter/outbound/valkey"])
+    eventbus_out(["adapter/outbound/eventbus"])
+    iamclient_out(["adapter/outbound/iamclient"])
+    usagemetering_out(["adapter/outbound/usagemetering"])
+    auditrecorder_out(["adapter/outbound/auditrecorder"])
+    metrics_out(["adapter/outbound/metrics"])
+    temporal_adp(["adapter/temporal"])
 
-    subgraph core_pkg["internal/core/"]
-        domain_core["domain"]
-        service_core["service"]
-        port_core["port"]
-    end
+    service_core(["core/service"])
+    port_core(["core/port"])
+    domain_core(["core/domain"])
+    apispec_a(["api"])
+    docs_a(["docs/swagger"])
 
-    subgraph outbound["internal/adapter/outbound/"]
-        postgres_out["postgres"]
-        valkey_out["valkey"]
-        eventbus_out["eventbus"]
-        iamclient_out["iamclient"]
-        usagemetering_out["usagemetering"]
-        metrics_out["metrics"]
-        auditrecorder_out["auditrecorder"]
-    end
+    server_cmd --> http_in & consumer_in & pipeline_in
+    server_cmd --> postgres_out & valkey_out & eventbus_out & iamclient_out & auditrecorder_out & metrics_out
+    server_cmd --> temporal_adp & service_core & docs_a
+    reconciler_cmd --> jobs_cmd & consumer_in & pipeline_in
+    reconciler_cmd --> postgres_out & valkey_out & eventbus_out & iamclient_out & usagemetering_out & auditrecorder_out & metrics_out & service_core
+    jobs_cmd --> port_core & domain_core & metrics_out
+    worker_cmd --> temporal_adp & service_core & pipeline_in
+    worker_cmd --> postgres_out & valkey_out & eventbus_out & iamclient_out & usagemetering_out & metrics_out
+    catrefresh_cmd --> iamclient_out & postgres_out & valkey_out & eventbus_out & pipeline_in & temporal_adp & service_core
+    expiry_cmd --> temporal_adp & port_core
+    migrate_cmd --> postgres_out & port_core
 
-    %% Composition roots wire everything
-    server_cmd --> http_in
-    server_cmd --> sqspipeline_in
-    server_cmd --> consumer_in
-    server_cmd --> postgres_out
-    server_cmd --> valkey_out
-    server_cmd --> eventbus_out
-    server_cmd --> iamclient_out
-    server_cmd --> metrics_out
-    server_cmd --> auditrecorder_out
-    server_cmd --> service_core
+    http_in --> port_core & domain_core & metrics_out & apispec_a
+    consumer_in --> port_core & domain_core & metrics_out
+    pipeline_in --> port_core & metrics_out
 
-    reconciler_cmd --> postgres_out
-    reconciler_cmd --> valkey_out
-    reconciler_cmd --> metrics_out
-    reconciler_cmd --> usagemetering_out
-    reconciler_cmd --> auditrecorder_out
-    reconciler_cmd --> service_core
-
-    worker_cmd --> service_core
-    catrefresh_cmd --> iamclient_out
-    catrefresh_cmd --> postgres_out
-    catrefresh_cmd --> valkey_out
-
-    %% Inbound → core
-    http_in --> service_core
-    http_in --> domain_core
-    consumer_in --> service_core
-    consumer_in --> domain_core
-    sqspipeline_in --> consumer_in
-
-    %% Core
-    service_core --> domain_core
-    service_core --> port_core
-    port_core --> domain_core
-
-    %% Outbound → core (implements port interfaces)
-    postgres_out --> domain_core
-    postgres_out --> port_core
-    valkey_out --> domain_core
-    valkey_out --> port_core
-    eventbus_out --> port_core
-    eventbus_out --> domain_core
-    iamclient_out --> domain_core
-    auditrecorder_out --> port_core
+    postgres_out --> port_core & domain_core & metrics_out
+    valkey_out --> port_core & domain_core & metrics_out
+    eventbus_out --> port_core & domain_core
+    iamclient_out --> domain_core & port_core
     usagemetering_out --> port_core
+    auditrecorder_out --> port_core
+    metrics_out --> domain_core
+    temporal_adp --> domain_core & port_core
 
-    %% Forbidden (enforced by go-arch-lint):
-    %% inbound must NOT import outbound
-    %% core must NOT import any adapter
+    service_core --> port_core & domain_core
+    port_core --> domain_core

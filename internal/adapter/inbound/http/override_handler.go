@@ -16,23 +16,21 @@ import (
 // OverrideHandler handles operator override CRUD (ENT-O1, ENT-O2).
 type OverrideHandler struct {
 	overrideSvc port.OverrideService
-	effectSvc   port.EffectiveSetService
 }
 
-// NewOverrideHandler wires up the OverrideHandler. effectSvc serves the ENT-O1
-// success body, the tenant's effective set after the change (D-028).
-func NewOverrideHandler(overrideSvc port.OverrideService, effectSvc port.EffectiveSetService) *OverrideHandler {
-	return &OverrideHandler{overrideSvc: overrideSvc, effectSvc: effectSvc}
+// NewOverrideHandler wires up the OverrideHandler.
+func NewOverrideHandler(overrideSvc port.OverrideService) *OverrideHandler {
+	return &OverrideHandler{overrideSvc: overrideSvc}
 }
 
 // List handles GET /api/v1/operator/tenants/:id/entitlements/overrides (ENT-O1).
 //
 //	@Summary	List active overrides for a tenant
 //	@Tags		overrides
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id	path		string	true	"Tenant UUID"
 //	@Success	200	{array}		OverrideResponse
-//	@Failure	400	{object}	map[string]interface{}
+//	@Failure	400	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides [get]
 func (h *OverrideHandler) List(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -52,11 +50,11 @@ func (h *OverrideHandler) List(c *gin.Context) {
 //
 //	@Summary	Get a single active override
 //	@Tags		overrides
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id			path		string	true	"Tenant UUID"
 //	@Param		limitKey	path		string	true	"Limit key (e.g. llm_token_quota_monthly)"
 //	@Success	200			{object}	OverrideResponse
-//	@Failure	404			{object}	map[string]interface{}
+//	@Failure	404			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey} [get]
 func (h *OverrideHandler) Get(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -74,14 +72,12 @@ func (h *OverrideHandler) Get(c *gin.Context) {
 //	@Summary	Set or update a limit override
 //	@Tags		overrides
 //	@Accept		json
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id			path		string			true	"Tenant UUID"
 //	@Param		limitKey	path		string			true	"Limit key"
 //	@Param		body		body		SetOverrideBody	true	"Override value and reason"
-//	@Success	200			{object}	EffectiveSetResponse
-//	@Failure	400			{object}	map[string]interface{}
-//	@Failure	409			{object}	map[string]interface{}
-//	@Failure	413			{object}	map[string]interface{}
+//	@Success	200			{object}	OverrideResponse
+//	@Failure	400			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey} [put]
 func (h *OverrideHandler) Set(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -89,35 +85,25 @@ func (h *OverrideHandler) Set(c *gin.Context) {
 	actorID := actorFromClaims(c)
 
 	var body SetOverrideBody
-	if err := c.ShouldBindJSON(&body); err != nil {
-		gincommon.AbortWithProblem(c, gincommon.BindingError(err))
+	if err := gincommon.ShouldBindJSON(c, &body); err != nil {
+		gincommon.AbortWithProblem(c, err)
 		return
 	}
 
-	_, err := h.overrideSvc.SetOverride(c.Request.Context(), port.SetOverrideRequest{
-		TenantID:      tenantID,
-		LimitKey:      key,
-		Value:         body.Value,
-		Reason:        body.Reason,
-		SetBy:         actorID,
-		ExpiresAt:     body.ExpiresAt,
-		RecordVersion: *body.RecordVersion,
+	o, err := h.overrideSvc.SetOverride(c.Request.Context(), port.SetOverrideRequest{
+		TenantID:  tenantID,
+		LimitKey:  key,
+		Value:     body.Value,
+		Reason:    body.Reason,
+		SetBy:     actorID,
+		ExpiresAt: body.ExpiresAt,
 	})
 	if err != nil {
 		HandleError(c, err)
 		return
 	}
 	metrics.IncOverrideSet(key)
-	// LLD §5.4 ENT-O1: 200 with the updated effective set, same shape as
-	// ENT-I1 (D-028). SetOverride has already recomputed and re-cached the set,
-	// so this read returns it; if that recompute failed (non-fatal) it returns
-	// the set actually in force, whose version shows it was not updated.
-	es, err := h.effectSvc.GetEffectiveSet(c.Request.Context(), tenantID)
-	if err != nil {
-		HandleError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, effectiveSetToResponse(es))
+	c.JSON(http.StatusOK, overrideToResponse(o))
 }
 
 // Remove handles DELETE /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey.
@@ -127,7 +113,7 @@ func (h *OverrideHandler) Set(c *gin.Context) {
 //	@Param		id			path	string	true	"Tenant UUID"
 //	@Param		limitKey	path	string	true	"Limit key"
 //	@Success	204
-//	@Failure	404	{object}	map[string]interface{}
+//	@Failure	404	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey} [delete]
 func (h *OverrideHandler) Remove(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -136,7 +122,13 @@ func (h *OverrideHandler) Remove(c *gin.Context) {
 
 	var body RemoveOverrideBody
 	// Reason is optional on DELETE; ignore any parsing error from an absent body.
-	_ = c.ShouldBindJSON(&body)
+	// The body is optional (an empty one is allowed); a malformed one is a 400.
+	if c.Request.ContentLength != 0 {
+		if err := gincommon.ShouldBindJSON(c, &body); err != nil {
+			gincommon.AbortWithProblem(c, err)
+			return
+		}
+	}
 
 	err := h.overrideSvc.RemoveOverride(c.Request.Context(), port.RemoveOverrideRequest{
 		TenantID:  tenantID,
@@ -156,11 +148,11 @@ func (h *OverrideHandler) Remove(c *gin.Context) {
 //
 //	@Summary	Get override history for a limit key
 //	@Tags		overrides
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id			path		string	true	"Tenant UUID"
 //	@Param		limitKey	path		string	true	"Limit key"
 //	@Success	200			{array}		OverrideHistoryResponse
-//	@Failure	400			{object}	map[string]interface{}
+//	@Failure	400			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}/history [get]
 func (h *OverrideHandler) History(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

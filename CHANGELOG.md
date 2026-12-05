@@ -6,6 +6,127 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — Notification namespace is `notification`, not `tender-app` (LLD rev 1.59)
+
+- Notification's first hand-off named `tender-app`; it runs in its own `notification` namespace (their HLD v0.8, C-COM-5). As built, the `readCallers` entries would have refused every Notification call. `notification-router` and `notification-dispatcher` now use namespace `notification` (principals `cluster.local/ns/notification/sa/notification-router` and `…/notification-dispatcher`); pod labels and the GET-ENT-I1-only confinement are unchanged. The old `tender-app` principals are refused (unit and helm tests). The two earlier changelog entries below that name `tender-app` for Notification were corrected in place.
+
+### Added — ENT-I1 returns `custom_branding` (Notification C-COM-6, LLD rev 1.60)
+
+- ENT-I1 (and ENT-T1) gain `custom_branding`: the plan's `plans.custom_branding` value from Catalog (`none` or `logo`), passed through as the enum, never a boolean. Notification treats anything other than `none` as branded. It is not in `feature_flags`; **LLD rev 1.58's statement that it was is corrected.**
+- Migration **000014** adds nullable `entitlement_snapshots.custom_branding`. A snapshot from before it reads `none` (Notification then uses the platform brand) until the tenant's next recompute; run `catalog-refresh` after deploying to fill every tenant. A branding-only plan change is not an ENT-INV-6 no-op and writes a new snapshot version.
+- Additive response field; no event, route or auth change. Tests: service, DTO and Postgres round trip.
+
+### Changed (2026-12-05 — Notification confirmed the pod labels)
+
+- Notification confirmed `app.kubernetes.io/name: notification-router` and `notification-dispatcher` in `notification`; `readCallers` is unchanged and the "assumed" notes are replaced by "confirmed". Notification calls ENT-I1 with only `x-tenant-id` and `x-request-id`, reads `custom_branding` (now its own ENT-I1 field, see the C-COM-6 entry) and `chat_integrations` if Product gates it, caches 300 s and falls back to the platform brand on any failure.
+
+### Changed — Notification admitted to ENT-I1 (hand-off C-COM-3, LLD rev 1.58)
+
+- Helm `readCallers` gains `notification-router` and `notification-dispatcher` (`notification`), GET ENT-I1 only, staging and prod; `ENT_I1_READ_PRINCIPALS` carries both principals. Pod labels are assumed and must be confirmed by Notification. No code, route, event or schema change.
+
+### Changed — platform library gaps closed: platform-gincommon v2.9.0, platform-pgcommon v2.2.0 (LLD rev 1.57)
+
+- **Consumer spans** (`cmd/server/hooks.go`) use `gincommon.StartSpan` with `WithSpanKind`, `WithSpanLink` and `WithSpanAttribute`, and the outbox's span reference comes from `gincommon.SpanRefFromContext`; no OpenTelemetry import remains (PGC-1).
+- **Pushgateway:** the reconciler pushes with `gincommon.PushMetrics`; `prometheus/push` is gone (PGC-2). A failed report-only job still skips the push.
+- **RLS violations** are classified by `pgcommon.IsRLSViolation` (PGP-1).
+- **Swagger:** `make swag` runs `tools/swaggerproblem`, which merges platform-gincommon's Swagger 2.0 Problem Details contract (`problem.SwaggerDefinitions`): error responses point at the shared `#/responses/<Name>` or `#/definitions/ProblemDetails`, and no definition is named after gincommon's internal package (PGC-3).
+- **Guards:** `check-telemetry` and `check-database` allow no exceptions.
+- **Tests:** the `init()` that pinned validation field names before shuffled tests ran is removed; gincommon v2.9.0 fixed the ordering.
+
+### Changed — all events, outbox and dedup through platform-events (LLD rev 1.56)
+
+- **Glue codec:** the service's own Glue Schema Registry codec is replaced by platform-events' `events.GlueCodec`. The service keeps only its schema definitions and a small `events.GlueClient` adapter over the AWS Glue client (`eventbus.GlueRegistry`), which the library deliberately leaves to services. Payloads, version resolution by definition and fail-fast at startup are unchanged.
+- **SQS clients** for the consumers and the DLQ publisher are built by platform-events (`events.NewSQSConsumer`, `events.NewSQSDLQPublisher`) from `AWS_REGION` / `AWS_ENDPOINT_URL`; the server no longer creates an SQS client.
+- **`processed_events` uses platform-events' inbox schema:** `MigrateSchema` applies `inbox.ApplySchema`, and migration **000013** converts the table 000001 created (`event_id uuid`, primary key `(event_id, consumer)`, unused `event_type` dropped). Recorded events are kept and still deduplicate.
+- **Guards:** `make check-events` (in `make ci`; the scripts already ran in CI) now also rejects the SQS/SNS SDK anywhere, the Glue SDK outside its adapter, hand-built generic envelopes, and SQL on `outbox_dead_letters` or `processed_events`.
+
+### Changed — all database access through platform-pgcommon (LLD rev 1.55)
+
+- **System pool configuration** is read by `pgcommon.ConfigFromEnvWith` (`SYSTEM_DATABASE_URL`, or `SYSTEM_PG_HOST`/`_PORT`/`_USER`/`_PASSWORD`/`_DBNAME`/`_SSLMODE`; `postgres.SystemPoolConfigFromEnv`), and its pgcommon warnings are logged. An unset system DSN no longer falls back to assembling the app role's `PG_*`; outside dev the reconciler and worker still refuse to start without it. The server's required-env check now uses pgcommon's parsed DSN (`PG_HOST` alone was accepted but builds no DSN).
+- **`MIGRATION_DATABASE_URL` is required outside local dev** (`pgcommon.MigrationDSNFromEnvStrict`) for `cmd/migrate` and the server's `RUN_MIGRATIONS` path; it silently fell back to the app DSN, which may be PgBouncer. Helm already sets it.
+- **Connect and network failures** are classified as database unavailability (`pgcommon.IsUnavailable`, pgcommon v2.1.0); they reached callers unclassified.
+- **Guard:** `check-database-access.sh` (CI, and `make check-database` in `make ci`) also rejects any other driver, pool, SQL toolkit or migrator, direct `DATABASE_URL`/`PG_*`/`SYSTEM_*` reads, and hand-rolled SQLSTATE comparisons. (Its one exception, the RLS-violation check, was removed in rev 1.57.)
+
+### Changed — all logs, metrics and traces through platform-gincommon (LLD rev 1.54)
+
+- **Third-party logs now reach the service logger.** The Temporal SDK (server, worker, `expiry`, `catalog-refresh`) used its own stdout logger, go-redis wrote to stderr, and Gin printed its debug output to stdout. All three now log through the platform-gincommon logger (`temporal.NewLogger`, the Valkey adapter, `routeGinDebugOutput`).
+- **No more direct stderr output** once a binary's logger exists: startup and connection failures in `worker`, `expiry`, `catalog-refresh` and the reconciler are logger errors, and the server checks its required env vars after building the logger. Only the `init logger` fallback, printed when the logger itself cannot be built, remains.
+- **Metrics:** the service's collectors use platform-gincommon's type aliases; production code no longer imports the Prometheus client (the Pushgateway exception was removed in rev 1.57).
+- **Guard:** `make check-telemetry` (also in `make ci` and the `validate-quality` workflow) rejects any other logger, stdout/stderr write, Prometheus or OpenTelemetry import in production code. Allowed exception: the `init logger` fallback (the PGC-1 and PGC-2 exceptions were removed in rev 1.57).
+
+### Changed — RFC 9457 Problem Details through platform-gincommon (LLD rev 1.53) — **breaking for clients matching `errorCode`**
+
+- **Every error is a problem type of its own.** Each domain error has its own `type` (`https://errors.company.com/entitlements/<name>`) and `errorCode` (catalogue: `docs/errors.md`, constants: `internal/adapter/inbound/http/codes.go`), instead of one generic type per status. **Statuses are unchanged.** **Preserved:** ENT-I1/ENT-T1 with no snapshot still answer `404 NOT_FOUND`, which Usage & Metering and the AI team match; platform codes (`UNAUTHORIZED`, `FORBIDDEN`, `BAD_REQUEST`, `ROUTE_NOT_FOUND`, `METHOD_NOT_ALLOWED`, `REQUEST_TIMEOUT`, `INTERNAL_ERROR`) are unchanged. **Changed:** other 404s (e.g. `OVERRIDE_NOT_FOUND`), 409s (`CONFLICT` → `OPTIMISTIC_LOCK_CONFLICT`, `SHORTFALL_ALREADY_RESOLVED`, …), 503s (`SERVICE_UNAVAILABLE` → `DATABASE_UNAVAILABLE`, `UPSTREAM_UNAVAILABLE`, …), and domain validation (`BAD_REQUEST` → `VALIDATION_FAILED` with a `validationErrors` entry carrying the JSON field and a field `code`).
+- **Context the domain attached is sent** as RFC 9457 extension members (e.g. `quota_ceiling`); it was dropped.
+- **Unexpected errors** are passed to platform-gincommon unclassified: a generic 500 with no detail, counted in `platform_unclassified_errors_total`.
+- **Health checks** answer a 503 `NOT_READY` problem naming the failing check; `/readyz` and `/livez` used to write the raw error text, which could carry hostnames or SQL.
+- **Request binding** uses `gincommon.ShouldBindJSON` everywhere; ENT-O2's optional body now rejects malformed JSON (400) instead of ignoring it.
+- **Swagger:** every operation lists `application/problem+json`, and its error responses reference the shared Problem Details contract (since rev 1.57, merged by `tools/swaggerproblem`).
+- **Tests:** `problem_contract_test.go` checks the contract through the full router for 400, 401, 403, 404 (resource and unknown route), 405, 409, 500 (error and panic) and 503.
+
+### Added — dependency and shortfall metrics and alerts (LLD rev 1.52)
+
+- **Outbound call metric.** `commercial_entitlements_dependency_request_seconds{dependency,operation,outcome}` times every I-17 and CAT-I2 call (`iamclient`) and UM-I2 call (`usagemetering`); `outcome` is `success` (2xx), `failure` (4xx) or `error` (5xx, timeout, transport). `dependency` and `operation` are approved labels in `scripts/check-metrics.sh`, which now also checks histogram label lists.
+- **Shortfall backlog.** New read-only reconciler job `shortfall-report` (Helm CronJob, `45 * * * *`; 7 CronJobs now) reads `ShortfallRepository.BacklogStats` (`domain.ShortfallStats`) on the system pool and pushes four gauges to the Pushgateway: `commercial_entitlements_addon_shortfalls_unresolved{status}`, `…_addon_shortfalls_escalated_unresolved`, `…_addon_shortfalls_overdue` and `…_addon_shortfall_tenants_current_period`. New env var `SHORTFALL_REVIEW_DAYS` (default 7) sets the overdue age.
+- **Alerts** (`app-alerts.yml` and the PrometheusRule): `CommercialEntitlementsAddonShortfall` (an open shortfall, or more than Helm `shortfallAlert.tenantsPerPeriod` = 5 tenants this month), `…AddonShortfallEscalated`, `…AddonShortfallsUnresolved` (overdue), `…UpstreamErrors` (error rate above `upstreamErrorAlert.ratePerSecond` = 0.1/s) and `…ConsumerLag` (p99 of the Tier 1 `platform_event_propagation_seconds` from platform-events above `consumerLagAlert.p99Seconds` = 60 s). `…ReconcilerJobFailed` now covers every job and `…ReconcilerJobStale` uses each job's interval (it fired on the daily and monthly jobs). `app-alerts.yml` gains `…ConsumedEventSchemaViolation` and `…BillingRefConflict`. `make alerts-test` runs `promtool` on the rules and on `deploy/observability/app-alerts.test.yml`.
+- **Dashboard and runbooks.** `business-health.json` shows the backlog, dependency error ratio and p95, and consumer lag; the drawdown panel now queries `drawdown_total`. Runbooks and the metric registry list the new metrics and alerts.
+
+### Changed — unbuilt design decided (LLD rev 1.51)
+
+- **Docs only, no code change.** Every unbuilt part of the LLD is either dropped (the as-built behaviour is now the specification: the whole-catalogue ENT-I2, ENT-O5 `action`/`billing_ref`/default expiry, extra ENT-O6 filters, metrics already covered by the libraries, first-read compute on ENT-I1, the operator rebuild route and `FORCE_REBUILD`, `Idempotency-Key` on operator calls) or kept as a labelled target with owner and trigger (TGT-1 Temporal fan-out, TGT-2 ENT-O5 `shortfall_id` and `config.quota_addon.corrected`, TGT-3/TGT-4 metrics and alerts — built in rev 1.52, TGT-5 per-route latency SLOs). §4 DDL and the ER diagram are rewritten from migrations 000001–000012.
+
+### Changed — dependencies and images to latest (2026-12-03)
+
+- **Go 1.27.4** (`go.mod`, builder `golang:1.27.4-alpine`). Every module in `go.mod` is at its latest release (`go get -u -t ./...`, `go get -u tool`): platform-events v2.4.0, platform-gincommon v2.8.0, platform-pgcommon v2.1.0 (all additive, no behaviour change; OpenTelemetry 1.47.0 security fixes), AWS SDK v2 (core v1.49.0, Glue v1.178.1, SNS v1.48.3, SQS v1.53.3, STS v1.54.0), gopsutil v4.26.11 and the lint tooling. platform-audit v0.1.2, gin, pgx, go-redis, Temporal SDK, testcontainers and swag were already current.
+- **Runtime image on Debian 13:** `gcr.io/distroless/static-debian13:nonroot`, certs stage `debian:trixie-slim`; digests re-pinned (`make pin-base-images`, `.docker-digests`). A full Trivy scan of the image reports no findings, so the four debian12 suppressions in `.trivyignore` are removed.
+- **PostgreSQL 19** everywhere: docker-compose, the testcontainers suites (postgres, integration, e2e) and the CI service. The compose volume now mounts `/var/lib/postgresql` (Postgres 18+ images refuse the old `.../data` mount). **Local data:** an existing `postgres_data` volume from Postgres 17 cannot be opened by 19; recreate it (`docker compose down -v`) or `pg_upgrade` it.
+- **Local stack:** Valkey 9, PgBouncer v1.26.1-p0 (pinned, was `latest`), Floci 2.6.0, Floci UI 0.9.0, Temporal `auto-setup` 1.29.7 (the last release of that image).
+
+### Fixed — faults found while aligning the docs (LLD rev 1.50)
+
+- **Catalog recomputes failed.** `CatalogFanoutWorkflow` passed `"CatalogFanoutWorkflow"` as the recompute cause, which is not an `effective_set_cause` value, so every catalog-driven recompute that wrote a snapshot failed. It now passes `catalog_refresh`, and the activity refuses an unknown cause up front (non-retryable).
+- **Outbox tuning in Helm had no effect.** `OUTBOX_CONCURRENCY` and `OUTBOX_CLAIM_LEASE` are not read by platform-events v2.3.0; Helm, `.env-example` and docker-compose now set `OUTBOX_PUBLISH_CONCURRENCY` and `OUTBOX_CLAIM_LEASE_DURATION`.
+- **A stalled audit runner never restarted the pod.** The liveness probe hit `/healthz` (always 200); it now hits `/livez`, which fails only when the AL-5 runner's loop is dead or stuck, never during an Audit Log outage.
+- **DLQ forwarding never ran.** With `SQS_MAX_RECEIVE_COUNT` unset, the library's 5 equalled the queues' RedrivePolicy 5, so SQS redrove first. Helm now sets `4`.
+- **Tenant purge left overrides behind (LLD §15.2 step 1).** `TenantMembershipsPurged` now deletes the tenant's `entitlement_overrides` on both queues that deliver it, with a `removed` history row and a `config.entitlement_override.removed` AL-5 entry each (history is kept, B-2). The membership queue now also deletes trial rows, and a failed trial purge redelivers the event instead of only logging. Deletion uses `DELETE … RETURNING`, so when both queues purge at the same moment the history gets one `removed` row per override, not two; the trial rows are deleted without a nested recompute, so a purge makes one I-17 call.
+- **Catalog events were never schema-checked.** `PlanCatalogChanged` on `catalog-entitlements-q` is validated against a new consumed schema mirroring Catalog's (enums left open); AsyncAPI 1.8.0 lists the queue.
+- **Unused settings.** `IAM_CATALOG_API_KEY` removed from Helm and `.env-example`; `cmd/migrate` now honours `MIGRATE_TIMEOUT` (Helm `10m`, below the Job deadline).
+- **409 docs.** A version conflict is a plain `409 CONFLICT` with no version in the body; the LLD no longer promises one.
+
+### Changed — documentation aligned with the code (LLD rev 1.50)
+
+- **LLD, README, ARCHITECTURE, `docs/architecture` and `.claude/` now describe the service as built on `main`.** Docs only, no behaviour change. Corrected: routes and auth (gateway identity headers on tenant and operator routes; mTLS principal or `x-service-token` on internal routes), binaries and the six CronJobs, package tree, tables and grants (migrations 000001–000012), cache keys and TTLs, events and queues, env vars and defaults, metrics and alerts, Helm settings, library versions, and the local stack (Postgres 17, Valkey 8, Floci). Design the code doesn't implement (the Temporal fan-out, ENT-I2 whole catalogue, the ENT-O5 `action` enum, about 15 metrics, the shortfall alerts) is marked "as built" in the LLD and kept as the target until decided.
+
+### Changed — AI team ENT-I1 admission namespace (Retrieval and Generation compatibility check)
+
+- **The AI team's Retrieval and Generation API is admitted from `llm-rag`, not `tender-app`.** `tender-app` is Tender's namespace and the AI team withdrew it; `llm-rag` is their proposal, pending Platform (their PL-11). Helm `readCallers.llm-retrieval-generation.namespace` and the admitted principal (`cluster.local/ns/llm-rag/sa/llm-retrieval-generation`) changed; ServiceAccount, pod label, port and the GET-ENT-I1-only confinement did not. If Platform assigns another namespace, only that value changes. The old `tender-app` principal is now refused (unit test). LLD rev 1.49.
+- **ENT-I1's error contract is stated as built (LLD §5.4).** Callers match the problem's `errorCode`: `404 NOT_FOUND` means no snapshot for the tenant, `404 ROUTE_NOT_FOUND` an unknown path; both are stable. The LLD no longer describes a first-request cold compute or a `503 upstream_unavailable` from ENT-I1: neither is built, and a read never computes. Docs only.
+
+### Fixed — AL-5 audit delivery (Audit Log compatibility check)
+
+- **No audit entry could reach Audit Log.** Three faults, all fixed:
+  - Helm `AUDIT_LOG_BASE_URL` was empty, so delivery was off everywhere. It is now `http://iam-audit-log.iam.svc.cluster.local:8080`.
+  - The client had no `SourceService`, so `cmd/server` would have panicked once the URL was set. It now sends `commercial-entitlements`, with caller domain `commercial` (D-25).
+  - The app role lacked `UPDATE, DELETE` on `pending_audit_entries`, so the runner refused to start. Migration **000012** grants them.
+- **Outbox dead-lettering was denied.** The app role lacked `DELETE` on `outbox_events` and any grant on `outbox_dead_letters`, so a record that ran out of attempts was retried forever instead of dead-lettered, unseen by the DLQ alerts. Migration 000012 grants them.
+- **Migration 000012 also grants `DELETE` on `entitlement_snapshots`.** `ForgetTenant` (membership consumer, tenant gone in Core) was denied in a deployed environment. The integration tests' blanket grants (every table and every sequence) hid these gaps; they are removed, so tests run with only the migrations' grants.
+- **`tenant_entitlements_changed` carries envelope actor `commercial-system`** (D-30), so Audit Log attributes it to the commercial service account.
+- **The `expiry_deferred` `reason` is capped at 1024 bytes**, keeping the metadata under Audit Log's 8192.
+- **`deploy/monitoring/` is now `deploy/observability/`;** the prometheus-adapter rule's namespace is `observability`.
+- **Docs:** an unknown entry type is retried until Audit Log registers it, not parked; the startup admission probe claim is removed.
+
+### Changed — Usage & Metering compatibility check
+
+- **Prometheus namespace is `observability`** (with the Pushgateway and OTel collector), as the chart already admits; LLD §2 and §10 said `monitoring`. HLD §3.3 and the Billing and Usage & Metering charts say `monitoring` and should align.
+- **LLD:** the SNS filter value is the wire type `tenant_entitlements_changed`, not `TenantEntitlementsChanged` (a subscription provisioned from the old text would receive nothing); the ENT-I3 error list adds `503` and the router's `404`/`405`.
+- The gateway namespace stays `gateway` until Platform edge answers HLD D-H2.
+
+### Changed — mesh enrollment of the reconciler (Usage & Metering P8 E-1, E-2)
+
+- **Reconciler CronJob pods get a native Istio sidecar** where Istio is enforced (`callers.istio.enabled`: staging, prod): `sidecar.istio.io/inject: "true"`, `sidecar.istio.io/nativeSidecar: "true"`. UM-I2, CAT-I2 and I-17 read our principal from mTLS; without injection the calls were refused under STRICT PeerAuthentication, and a classic sidecar would keep the Job pod alive so `addon-expiry` never ran again (`concurrencyPolicy: Forbid`). Needs Kubernetes 1.29+ and Istio 1.24+.
+- **The migrate hook Job opts out** (`sidecar.istio.io/inject: "false"`): it only talks to Postgres, and a sidecar would hang the release.
+- **E-2:** UM-I2 settlement stays in the reconciler. The worker (not deployed) needs Usage & Metering to admit `commercial-entitlements-worker` before it runs with `FEATURE_ADDON_EXPIRY_SETTLEMENT` on.
+
 ### Changed — ENT-D11 shortfall dispositions (Usage & Metering S-1 to S-5)
 
 - **ENT-O7 is `PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id`** (HLD §11.4), with `If-Match: <record_version>`. The old `POST …/entitlements/addons/shortfalls/:shortfallId/resolve` (approve/reject) is removed.
@@ -62,7 +183,7 @@ This service has never been deployed to any environment — there is no released
   - **Actor:** `platform_operator` and `system` are not AL-5 actor types (and `system`'s id `commercial-entitlements` is not a UUID). Operator actions now carry `{user, <operator sub>}`; automated ones (pack expiry, purge forfeiture) carry the Commercial system actor `{service_account, 00000000-0000-0000-0000-0000000000c1}`, as Billing does.
   - **`action` and `source_event_type`** were never set. Now per Audit Log LLD §7.1: `granted`/`TokenAddonGranted`, `revoked`/`TokenAddonRevoked` (operator revoke and purge forfeiture), `expired`/`TokenAddonExpired`, and `set`/`TrialAssignmentSet` for the trial assignment.
   - **Test:** new `auditrecorder.ValidateEntry` applies platform-audit's own `audit.Validate`; `TestAuditEntries_PassPlatformAuditValidation` runs every real flow's entry through it, and the old shapes are shown to fail.
-- **Trial-assignment entry renamed** `config.trial_profile.set` → `config.trial_assignment.set`, the name Audit Log accepted (D-32). It ships in `iam-audit-log` v0.6.0 with `billing.token_addon.expiry_deferred`; until that release is deployed, AL-5 answers 422 and `platform-audit` parks the rows for requeue. LLD rev 1.37.
+- **Trial-assignment entry renamed** `config.trial_profile.set` → `config.trial_assignment.set`, the name Audit Log accepted (D-32). It ships in `iam-audit-log` v0.6.0 with `billing.token_addon.expiry_deferred`; until that release is deployed, AL-5 answers 422 and `platform-audit` keeps the rows pending and retries them until it is (no requeue needed). LLD rev 1.37.
 
 ### Fixed — reconciler metrics never reached Prometheus; GO-2026-5932 suppression removed
 
@@ -72,31 +193,21 @@ This service has never been deployed to any environment — there is no released
 - **LLD error appendix corrected:** errors are RFC 9457 problems whose `errorCode` is per status (`404` → `NOT_FOUND`), not the snake_case domain codes the table listed. ENT-I1 for a tenant without a snapshot answers `404 NOT_FOUND` (the LLD said `tenant_not_found`); an unknown route `404 ROUTE_NOT_FOUND`; a wrong method `405 METHOD_NOT_ALLOWED`. Asked by Usage & Metering to tell an unknown tenant from a client bug.
 - Reviewer agents updated: `invariant-reviewer` no longer flags deferred packs (past `expires_at`, still `active`) as an ENT-INV-4 breach and checks the ENT-I3 request/ledger model; `contract-checker` covers UM-I2 and the ENT-I3 caller restriction. LLD rev 1.36.
 
-### Changed — operator request contract and defaults (QA findings, 2026-11-28)
+### Changed — operator request limit (QA findings, 2026-11-28)
 
-- **D-030 `record_version` is required on override PUT (request-contract change).** `PUT /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey` needs `record_version` in the body: `0` for a new override, otherwise the stored version. A missing field is `400`; a version that differs from the stored row, or loses a concurrent write, is `409` (optimistic lock conflict) and nothing is written (no override, history or audit row).
-- **D-035 operator add-on packs expire after 12 months.** `POST …/entitlements/addons` without `expires_at` sets `expires_at = created_at + 12 months` (LLD ENT-O5 `add`); an explicit `expires_at` is kept. Existing rows are not backfilled.
 - **D-031 1 MiB request body limit on operator routes.** POST/PUT/PATCH bodies under `/api/v1/operator` over 1 MiB (`1 << 20`, the IAM siblings' value) are rejected with `413 PAYLOAD_TOO_LARGE` before the service runs.
 
 ### Fixed — QA findings (2026-11-28 to 2026-11-30)
 
-D-001, D-002, D-012 (error codes), D-013, D-015, D-016, D-042 and D-044 were superseded by `main` (EC-1 to EC-3, PRs #22 to #24) when it was merged and are not listed.
-
-- **D-012 `reason`.** An empty or missing `reason` on operator writes is a `400` from the service's reason check instead of a generic binding error.
-- **D-014 validation before DB access.** Override `value` must be `> 0` and drawdown `period_start` must be the first day of a UTC month; both are checked before any database call.
-- **D-029 / D-032 / D-033.** `api_rate_limit_rps` with `value: null` is `400` (RPS cannot be unlimited) on overrides and trial overrides; deleting a trial override that does not exist is `404`.
-- **D-034 / D-038.** Add-on list and remove work under PgBouncer (the refund-sum array argument is sent as `uuid[]` text); the cause of every unexpected `500` is logged server-side.
+- **D-014 override value.** An override `value` must be `> 0`; it is checked before any database call (`400`, field code `INVALID_VALUE`).
+- **D-029 / D-032 / D-033.** `api_rate_limit_rps` with `value: null` is `400` (`RPS_CANNOT_BE_UNLIMITED`) on overrides and trial overrides; deleting a trial override that does not exist is `404` (`TRIAL_OVERRIDE_NOT_FOUND`).
+- **D-034 add-on list and remove under PgBouncer.** The refund-sum array argument is sent as `uuid[]` text.
 - **D-037 audit reason cap.** An override audit entry's `reason` is cut at 2 KiB on a UTF-8 boundary in the AL-5 metadata only (`reason_truncated`, `reason_length`); the stored reason is unchanged.
-- **D-027 calls to Core and Catalog.** I-17 and CAT-I2 calls send `x-user-id` / `x-tenant-roles: commercial-system` and `x-tenant-id` (the tenant for I-17, the nil UUID for CAT-I2); `FetchPlan` reads the bulk `GET /api/v1/internal/plans` (Catalog has no single-plan route); Core's I-17 `404` with `errorCode` `TENANT_NOT_FOUND` maps to `tenant_not_found`; any other `404` and other upstream failures map to `upstream_unavailable`; a missing plan code maps to `plan_not_found`.
-- **D-039 Core `feature_flags`.** The I-17 `feature_flags` override-delta object is decoded and merged as Core does (plan flags first, tenant keys win per key; `false` removes a flag, `true` or any other non-null value sets it). Missing, `null` or `{}` means no overrides; the effective set stays a sorted list.
-- **D-025 `IAM_ORG_BASE_URL`.** Added to `docker-compose.yml`, `.env-example` and Helm `values.yaml`.
+- **D-039 Core `feature_flags`.** Core's I-17 sends `feature_flags` as the override-delta object (iam-org-membership `GetPlanContext`, `domain.Tenant.FeatureFlags map[string]any`), not an array. It is decoded and merged as Core does (plan flags first, tenant keys win per key; `false` removes a flag, `true` or any other non-null value sets it). Missing, `null` or `{}` means no overrides; the effective set stays a sorted list.
 - **D-040 PgBouncer `jsonb` parameters.** `jsonb` parameters are sent as strings so snapshot and plan cache writes work under PgBouncer.
-- **D-041 empty `changed_keys`.** `changed_keys` is an empty array, not null, when only state, trial profile or feature flags change; previously such recomputes failed with 500 and rolled back.
-- **D-043 snapshot `DELETE` grant.** Migration `000012_grant_snapshot_delete` (first numbered `000009`, then `000011`; renumbered after `main`'s `000009`/`000010`/`000011`, MIG-1) grants `DELETE` on `entitlement_snapshots` to `commercial_entitlements_app`, so gone-tenant cleanup (`ForgetTenant`, F1) works on the server; before, `TenantOffboarded` and `TenantMembershipsPurged` for a tenant Core no longer knows failed with `42501`, were retried and dead-lettered.
-- **D-047 trial overrides only for the `custom` profile.** Recompute applies `trial_entitlement_overrides` only when the tenant's trial profile is `custom` (LLD §4.2 TTA-4); before, any trial tenant got them, so rows left from an earlier `custom` assignment changed the limits of `trial_specific`, `reduced_plan` and `full_plan`. The rows stay stored and apply again if the profile goes back to `custom`.
-- **D-011 first-ever ENT-I1 / ENT-T1 read computes the set.** With no Valkey entry and no snapshot, the read now runs one synchronous recompute (I-17 + plan cache, cause `plan_change`): the first snapshot is written, `TenantEntitlementsChanged` is published and the set is returned with `200` (LLD §5.4, §8.1c). I-17 `TENANT_NOT_FOUND` → `404`; I-17 unreachable → `503`; nothing is written on either. Before, every such read was `404` and I-17 was never called.
-- **D-028 ENT-O1 returns the effective set.** `PUT …/entitlements/overrides/:limitKey` answers `200` with the tenant's updated effective set (ENT-I1 shape) instead of the override record (LLD §5.4 ENT-O1). If the post-commit recompute fails, the body is the set still in force (its `version` shows it). The override record stays available from `GET …/overrides/:limitKey`. Swagger regenerated.
-- **D-045 Temporal workflow IDs and task queues.** Catalog fan-out runs on `TEMPORAL_TASK_QUEUE` (default `ent-catalog-fanout`) with workflow ID `ent-catalog-fanout:{plan_code}:{trigger_id}` (the `PlanCatalogChanged` event id, or `refresh-{record_version}` from the `catalog-refresh` CronJob); expiry fan-out on `TEMPORAL_EXPIRY_TASK_QUEUE` (default `ent-expiry-fanout`) with `ent-expiry-fanout:{hour, UTC}`. Both reject a duplicate ID and treat AlreadyStarted as done (LLD §8.6, §8.7). `cmd/worker` polls both queues. Before: IDs `catalog-fanout-{plan}` / `expiry-fanout` (default reuse policy) on queue `commercial-entitlements`, env var not read.
+- **D-041 empty `changed_keys`.** `changed_keys` is an empty array, not null, when only state, trial profile or feature flags change.
+- **D-047 trial overrides only for the `custom` profile.** Recompute applies `trial_entitlement_overrides` only when the tenant's trial profile is `custom` (LLD §4.2 TTA-4); before, any trial tenant got them. The rows stay stored and apply again if the profile goes back to `custom`.
+- **D-045 Temporal workflow IDs and task queues.** Catalog fan-out runs on `TEMPORAL_TASK_QUEUE` (default `ent-catalog-fanout`) with workflow ID `ent-catalog-fanout:{plan_code}:{trigger_id}` (the `PlanCatalogChanged` event id, or `refresh-{record_version}` from the `catalog-refresh` CronJob); expiry fan-out on `TEMPORAL_EXPIRY_TASK_QUEUE` (default `ent-expiry-fanout`) with `ent-expiry-fanout:{hour, UTC}`. Both reject a duplicate ID and treat AlreadyStarted as done (LLD §8.6, §8.7). `cmd/worker` polls both queues.
 
 ### Fixed — ENT-I3 drawdowns failed against Postgres; ENT-I3 documented as built (UM-OQ-2); EN-B tidy-ups
 

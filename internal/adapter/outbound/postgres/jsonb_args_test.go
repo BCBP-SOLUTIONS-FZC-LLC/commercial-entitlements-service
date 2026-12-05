@@ -55,10 +55,16 @@ func TestSnapshotUpsertArgs_JSONBEncodableInSimpleProtocol(t *testing.T) {
 		State: domain.EntitlementStateTrial, FeatureFlags: []string{"ai_drafting", "sso"},
 		ModelTier: "basic", Limits: map[domain.LimitKey]domain.LimitValue{domain.LimitKeyTenderLimit: {Value: &v}},
 		TrialProfile: &profile, Cause: domain.CauseOverrideChange, ComputedAt: time.Now().UTC(),
+		CustomBranding: "basic",
 	}
 	args, err := snapshotUpsertArgs(snap)
 	require.NoError(t, err)
-	require.Len(t, args, 11)
+	require.Len(t, args, 12)
+
+	// custom_branding ($12, TEXT, migration 000014) is a plain string.
+	branding, isString := args[11].(string)
+	require.True(t, isString, "custom_branding ($12) must be passed as string, got %T", args[11])
+	assert.Equal(t, "basic", branding)
 
 	wantFlags, _ := json.Marshal(snap.FeatureFlags)
 	wantLimits, _ := json.Marshal(snap.Limits)

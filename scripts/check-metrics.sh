@@ -142,7 +142,10 @@ rm -f "$TMPNAMES"
 hdr "Label vocabulary compliance"
 
 # Approved label vocabulary (Platform Observability Standard, Tier 3).
-APPROVED_LABELS="cause outcome limit_key disposition status shortfall kind consumer event_type profile reason violation_type"
+# dependency and operation are global Platform Observability Registry labels
+# (platform-gincommon obsregistry), used by
+# commercial_entitlements_dependency_request_seconds.
+APPROVED_LABELS="cause outcome limit_key disposition status shortfall kind consumer event_type profile reason violation_type dependency operation"
 
 TMPLAB=$(mktemp)
 # Extract labels from both styles:
@@ -158,7 +161,8 @@ TMPLAB=$(mktemp)
   # Variadic label argument lines: lines that contain quoted short identifiers
   # followed by one or more closing parentheses (gincommon call close).
   # This excludes bare import strings like \t"sync" which have no closing paren.
-  grep -E '^[[:space:]]+"[a-z][a-z_]+"(,[[:space:]]+"[a-z][a-z_]+")*\)+[,]?$' \
+  # (a histogram's line may start with its buckets argument, e.g. `nil, "a", "b"))`).
+  grep -E '^[[:space:]]+(nil,[[:space:]]+)?"[a-z][a-z_]+"(,[[:space:]]+"[a-z][a-z_]+")*\)+[,]?$' \
     "$REGISTRY" 2>/dev/null \
     | grep -oE '"[a-z][a-z_]+"' | tr -d '"' \
     | grep -v '^commercial_entitlements_' || true

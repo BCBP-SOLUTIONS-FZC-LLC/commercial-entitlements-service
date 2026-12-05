@@ -36,8 +36,9 @@ var _ port.SnapshotRepository = (*SnapshotRepository)(nil)
 const snapshotUpsertSQL = `
 			INSERT INTO entitlement_snapshots (
 				tenant_id, version, source_record_version, plan, state,
-				feature_flags, model_tier, limits, trial_profile, cause, computed_at
-			) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9,$10,$11)
+				feature_flags, model_tier, limits, trial_profile, cause, computed_at,
+				custom_branding
+			) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12)
 			ON CONFLICT (tenant_id) DO UPDATE
 			  SET version               = EXCLUDED.version,
 			      source_record_version = EXCLUDED.source_record_version,
@@ -48,7 +49,8 @@ const snapshotUpsertSQL = `
 			      limits                = EXCLUDED.limits,
 			      trial_profile         = EXCLUDED.trial_profile,
 			      cause                 = EXCLUDED.cause,
-			      computed_at           = EXCLUDED.computed_at
+			      computed_at           = EXCLUDED.computed_at,
+			      custom_branding       = EXCLUDED.custom_branding
 			WHERE entitlement_snapshots.version < EXCLUDED.version
 			  -- Never replace a snapshot computed from a newer Core tenant row
 			  -- (I-17 record_version) with one computed from an older read: two
@@ -56,7 +58,7 @@ const snapshotUpsertSQL = `
 			  -- by when they read I-17 (B-3 lost update).
 			  AND entitlement_snapshots.source_record_version <= EXCLUDED.source_record_version`
 
-// snapshotUpsertArgs builds the Upsert arguments in $1..$11 order. The jsonb
+// snapshotUpsertArgs builds the Upsert arguments in $1..$12 order. The jsonb
 // values are passed as string (D-040): in the simple protocol pgx sends a
 // []byte as bytea text (\x…), which jsonb rejects (22P02); a string is sent
 // as the JSON text, and $6/$8::jsonb make the type explicit in both protocols.
@@ -81,6 +83,7 @@ func snapshotUpsertArgs(snap *domain.EntitlementSnapshot) ([]any, error) {
 		snap.TrialProfile,
 		string(snap.Cause),
 		snap.ComputedAt,
+		snap.CustomBranding,
 	}, nil
 }
 
@@ -108,14 +111,15 @@ func (r *SnapshotRepository) Upsert(ctx context.Context, snap *domain.Entitlemen
 func (r *SnapshotRepository) GetLatest(ctx context.Context, tenantID uuid.UUID) (*domain.EntitlementSnapshot, error) {
 	var snap domain.EntitlementSnapshot
 	var limitsRaw, flagsRaw []byte
-	var profile *string
+	var profile, branding *string
 	var state, cause string
 	var computedAt time.Time
 
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT tenant_id, version, source_record_version, plan, state,
-			       feature_flags, model_tier, limits, trial_profile, cause, computed_at
+			       feature_flags, model_tier, limits, trial_profile, cause, computed_at,
+			       custom_branding
 			FROM entitlement_snapshots
 			WHERE tenant_id = $1`, tenantID).
 			Scan(
@@ -130,6 +134,7 @@ func (r *SnapshotRepository) GetLatest(ctx context.Context, tenantID uuid.UUID) 
 				&profile,
 				&cause,
 				&computedAt,
+				&branding,
 			)
 	})
 	if err != nil {
@@ -143,6 +148,9 @@ func (r *SnapshotRepository) GetLatest(ctx context.Context, tenantID uuid.UUID) 
 	snap.Cause = domain.EffectiveSetCause(cause)
 	snap.TrialProfile = profile
 	snap.ComputedAt = computedAt
+	if branding != nil {
+		snap.CustomBranding = *branding
+	}
 
 	if err := json.Unmarshal(limitsRaw, &snap.Limits); err != nil {
 		return nil, fmt.Errorf("unmarshal limits: %w", err)

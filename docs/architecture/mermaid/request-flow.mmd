@@ -1,32 +1,36 @@
 sequenceDiagram
     autonumber
     participant GW as Gateway / Caller
-    participant H as HTTP Handler<br/>(http/handlers.go)
-    participant MW as Middleware<br/>(tenantIDGate + tenantAdminRequired)
-    participant SVC as EntitlementsService
-    participant REPO as EntitlementRepository<br/>(postgres)
-    participant CACHE as ValkeyCache
+    participant MW as Middleware<br/>(ProtectedMiddlewares + tenantIDGate + tenantAdminRequired)
+    participant H as EntitlementHandler<br/>(http/entitlement_handler.go)
+    participant SVC as EffectiveSetService
+    participant CACHE as valkey.Cache
+    participant REPO as SnapshotRepository<br/>(postgres)
     participant DB as PostgreSQL
 
-    GW->>H: GET /api/v1/tenants/:id/entitlements
-    H->>MW: tenantIDGate → port.WithTenantID(ctx, :id)
-    MW->>H: ctx with tenant_id + auth claims
+    GW->>MW: GET /api/v1/tenants/:id/entitlements (ENT-T1)
+    MW->>MW: identity headers → tenantIDGate: port.WithTenantID(ctx, :id)<br/>x-tenant-id = :id, tenant_owner|tenant_admin, else 403
+    MW->>H: GetEffectiveSetTenant
     H->>SVC: GetEffectiveSet(ctx, tenantID)
 
-    SVC->>CACHE: Get(ent:tenant:{tenantID})
+    SVC->>CACHE: GetEffectiveSet (ent:tenant:{tenantID})
     alt cache hit
         CACHE-->>SVC: EffectiveSet (TTL 300s)
         SVC-->>H: EffectiveSet
     else cache miss
         CACHE-->>SVC: miss
-        SVC->>REPO: GetLatestSnapshot(ctx, tenantID)
+        SVC->>REPO: GetLatest(ctx, tenantID)
         REPO->>DB: SELECT … FROM entitlement_snapshots<br/>WHERE tenant_id=$1 (RLS enforced, GUC=tenantID)
-        DB-->>REPO: EntitlementSnapshot row
-        REPO-->>SVC: EntitlementSnapshot
-        SVC->>SVC: computeEffectiveSet(snapshot, overrides, addons, trial)
-        SVC->>CACHE: Set(ent:tenant:{tenantID}, effectiveSet, TTL=300s)
-        SVC-->>H: EffectiveSet
+        alt snapshot found
+            DB-->>REPO: EntitlementSnapshot row
+            REPO-->>SVC: EntitlementSnapshot
+            SVC->>CACHE: SetEffectiveSet (TTL 300s, best-effort)
+            SVC-->>H: EffectiveSet
+        else no snapshot
+            SVC-->>H: ErrSnapshotNotFound
+            H-->>GW: 404 problem, errorCode NOT_FOUND
+        end
     end
-    H-->>GW: 200 OK { effective_set: … }
+    H-->>GW: 200 OK { effective set }
 
-    Note over SVC,DB: ENT-INV-6 — recompute is a no-op when<br/>computed set equals latest snapshot<br/>(no write, no event emitted)
+    Note over SVC,DB: A read never computes and calls nothing upstream<br/>(no I-17, no Catalog). ENT-I1 is the same path.

@@ -96,3 +96,13 @@ type QuotaAddonShortfall struct {
 	UpdatedAt        time.Time
 	ResolvedAt       *time.Time
 }
+
+// ShortfallStats is the shortfall backlog across all tenants at one moment,
+// reported as gauges by the shortfall-report job (ENT-D11, QAS-3).
+type ShortfallStats struct {
+	Open                 int // status open
+	UnderReview          int // status under_review
+	EscalatedUnresolved  int // escalated and not resolved
+	Overdue              int // not resolved and created before the review cut-off
+	TenantsCurrentPeriod int // distinct tenants with a shortfall created this UTC month
+}

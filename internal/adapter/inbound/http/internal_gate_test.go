@@ -1,10 +1,9 @@
 package http
 
-// D-016: internal routes must not admit a caller by a bare x-service-token.
-// LLD §5.2: identity comes from the mTLS caller plus x-user-id / x-tenant-id.
-// Missing identity headers → 401 before anything is processed; with identity,
-// a caller still needs x-service-token or the Billing mTLS principal, and
-// Billing stays confined to GET ENT-I1 (billingReadOnly).
+// Internal gate (LLD §5.1/§5.2 as built): a caller is admitted by
+// x-service-token or by an admitted mTLS principal; without either → 401
+// before anything is processed. Billing stays confined to GET ENT-I1
+// (readOnlyCallers).
 
 import (
 	"net/http"
@@ -22,7 +21,7 @@ func internalRouter(svc *countingEffectiveSvc) *Router {
 	return NewRouter(RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(svc),
-		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
@@ -46,33 +45,6 @@ func internalENTI1(t *testing.T, svc *countingEffectiveSvc, headers map[string]s
 	w := httptest.NewRecorder()
 	internalRouter(svc).Handler().ServeHTTP(w, req)
 	return w
-}
-
-// (a) token only, no identity headers → 401, service not called.
-func TestInternalGate_TokenOnly_NoIdentity_401_ServiceNotCalled(t *testing.T) {
-	t.Skip("D-016 open: LLD 1.43 §5.2 requires x-user-id, x-tenant-id and x-tenant-roles present for token and Billing callers on ENT-I1 and ENT-I2; main's code does not enforce them. Pending Sharmila.")
-	svc := &countingEffectiveSvc{fakeEffectiveSvc: &fakeEffectiveSvc{}}
-	w := internalENTI1(t, svc, map[string]string{headerServiceToken: "qa"})
-	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
-	assert.Equal(t, 0, svc.getCalls)
-}
-
-// (b) token + x-user-id, no x-tenant-id → 401, service not called.
-func TestInternalGate_TokenAndUserID_NoTenantID_401_ServiceNotCalled(t *testing.T) {
-	t.Skip("D-016 open: LLD 1.43 §5.2 requires x-user-id, x-tenant-id and x-tenant-roles present for token and Billing callers on ENT-I1 and ENT-I2; main's code does not enforce them. Pending Sharmila.")
-	svc := &countingEffectiveSvc{fakeEffectiveSvc: &fakeEffectiveSvc{}}
-	w := internalENTI1(t, svc, map[string]string{headerServiceToken: "qa", "x-user-id": uuid.NewString()})
-	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
-	assert.Equal(t, 0, svc.getCalls)
-}
-
-// token + x-tenant-id, no x-user-id → 401, service not called.
-func TestInternalGate_TokenAndTenantID_NoUserID_401_ServiceNotCalled(t *testing.T) {
-	t.Skip("D-016 open: LLD 1.43 §5.2 requires x-user-id, x-tenant-id and x-tenant-roles present for token and Billing callers on ENT-I1 and ENT-I2; main's code does not enforce them. Pending Sharmila.")
-	svc := &countingEffectiveSvc{fakeEffectiveSvc: &fakeEffectiveSvc{}}
-	w := internalENTI1(t, svc, map[string]string{headerServiceToken: "qa", "x-tenant-id": uuid.NewString()})
-	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
-	assert.Equal(t, 0, svc.getCalls)
 }
 
 // (c) token + both identity headers → admitted as before.
@@ -101,15 +73,6 @@ func TestInternalGate_BillingPrincipalWithIdentity_ENTI1_Admitted(t *testing.T) 
 	})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, 1, svc.getCalls)
-}
-
-// (d) Billing principal without identity headers → 401, service not called.
-func TestInternalGate_BillingPrincipalNoIdentity_401_ServiceNotCalled(t *testing.T) {
-	t.Skip("D-016 open: LLD 1.43 §5.2 requires x-user-id, x-tenant-id and x-tenant-roles present for token and Billing callers on ENT-I1 and ENT-I2; main's code does not enforce them. Pending Sharmila.")
-	svc := &countingEffectiveSvc{fakeEffectiveSvc: &fakeEffectiveSvc{}}
-	w := internalENTI1(t, svc, map[string]string{headerXFCC: billingXFCC})
-	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
-	assert.Equal(t, 0, svc.getCalls)
 }
 
 // (d) Billing principal + identity headers on the other internal routes → still 403.

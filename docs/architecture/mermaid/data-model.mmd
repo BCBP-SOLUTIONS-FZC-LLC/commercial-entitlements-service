@@ -1,49 +1,67 @@
 erDiagram
     entitlement_snapshots {
-        uuid id PK
-        uuid tenant_id FK
-        int  snapshot_version "ENT-INV-1: monotonically increasing"
-        jsonb effective_set
-        text plan_code
-        text state "active|trial|suspended|cancelled"
-        int  record_version "CONC-1: optimistic lock"
-        timestamptz created_at
-        timestamptz updated_at
+        uuid tenant_id PK
+        bigint version "ENT-INV-1: monotonically increasing"
+        bigint source_record_version "Core I-17 row version; upsert refuses an older one"
+        text plan
+        entitlement_state state "active|trial|grace_period|suspended|offboarded|provisioning"
+        jsonb feature_flags
+        text model_tier
+        jsonb limits
+        text trial_profile
+        effective_set_cause cause
+        timestamptz computed_at
     }
 
     entitlement_overrides {
-        uuid id PK
-        uuid tenant_id FK
-        text limit_key
-        jsonb override_value
+        uuid tenant_id PK
+        text limit_key PK
+        bigint value "null = unlimited"
+        text reason
+        uuid set_by
         timestamptz expires_at "null = permanent; ENT-INV-4"
-        bool is_trial_override "ENT-INV-5"
-        int  record_version
+        bigint record_version "CONC-1"
         timestamptz created_at
         timestamptz updated_at
     }
 
     entitlement_override_history {
-        uuid id PK
-        uuid override_id FK
+        bigint id PK
         uuid tenant_id
-        text action "set|remove|expire"
-        jsonb snapshot
-        timestamptz actioned_at
+        text limit_key
+        bigint old_value
+        bigint new_value
+        override_action action "set|removed|expired"
+        text reason
+        uuid actor_id
+        timestamptz created_at
     }
 
     quota_addons {
         uuid id PK
-        uuid tenant_id FK
+        uuid tenant_id
         text limit_key
-        int  quantity
-        text billing_ref
+        bigint total_tokens "immutable"
+        bigint remaining_tokens
+        uuid granted_by
+        text reason
+        text billing_ref "unique when set (000002)"
+        quota_addon_status status "active|expired|consumed|revoked|refunded|forfeited"
         timestamptz expires_at "ENT-INV-4"
         timestamptz expiry_deferred_since "ENT-D8, 000009"
-        int  expiry_attempts "ENT-D8, 000009"
-        int  record_version
+        int expiry_attempts "ENT-D8, 000009"
+        bigint record_version "CONC-1"
         timestamptz created_at
         timestamptz updated_at
+    }
+
+    quota_addon_refunds {
+        uuid billing_ref PK "Billing refund_id"
+        uuid tenant_id
+        uuid addon_id FK
+        uuid purchase_ref
+        bigint tokens_removed
+        timestamptz applied_at
     }
 
     quota_addon_drawdown_requests {
@@ -62,6 +80,9 @@ erDiagram
         uuid id PK
         uuid addon_id FK
         uuid drawdown_request_id FK
+        smallint seq
+        uuid tenant_id
+        text limit_key
         bigint tokens_consumed "per pack, > 0"
         timestamptz period_start
         timestamptz recorded_at
@@ -69,54 +90,68 @@ erDiagram
 
     quota_addon_shortfalls {
         uuid id PK
-        uuid tenant_id FK
+        uuid tenant_id
+        uuid drawdown_id
         text limit_key
-        int  requested_qty
-        int  available_qty
-        text status "pending_approval|auto_accepted|rejected"
-        text disposition
-        int  record_version
+        bigint requested
+        bigint available
+        bigint shortfall
+        shortfall_status status "open|under_review|resolved"
+        shortfall_resolution resolution "accepted_loss|entitlement_correction|metering_correction|billing_escalation"
+        shortfall_disposition_owner disposition_owner
+        uuid disposition_by
+        text disposition_ref
+        text reason
+        bool auto_accepted
+        bool escalated
+        bigint record_version "CONC-1, ENT-O7 If-Match"
         timestamptz created_at
         timestamptz resolved_at
     }
 
+    quota_counter_resets {
+        uuid tenant_id PK
+        text limit_key PK
+        timestamptz month_start PK
+        timestamptz reset_at "ENT-D13e"
+        timestamptz recorded_at
+    }
+
     tenant_trial_assignments {
-        uuid id PK
-        uuid tenant_id FK
-        text trial_plan_code
-        timestamptz trial_ends_at
-        int  record_version
+        uuid tenant_id PK
+        text plan_code
+        trial_profile profile "trial_specific|reduced_plan|full_plan|custom"
+        timestamptz starts_at
+        timestamptz ends_at
+        uuid set_by
+        bigint record_version
         timestamptz created_at
         timestamptz updated_at
     }
 
     trial_entitlement_overrides {
-        uuid id PK
-        uuid tenant_id FK
-        uuid trial_assignment_id FK
-        text limit_key
-        jsonb trial_value
+        uuid tenant_id PK
+        text limit_key PK
+        bigint value "null = unlimited"
+        uuid set_by
         timestamptz created_at
+        timestamptz updated_at
     }
 
     plan_catalog_cache {
         text plan_code PK
-        jsonb plan_definition
-        timestamptz fetched_at
-        timestamptz expires_at
+        text display_name
+        bigint record_version "Catalog definition version"
+        jsonb definition "last applied definition"
+        timestamptz cached_at
     }
 
     processed_events {
-        text consumer_name
-        text event_id
+        uuid event_id PK
+        text consumer PK
         timestamptz processed_at
     }
 
-    entitlement_snapshots ||--o{ entitlement_overrides : "tenant_id"
-    entitlement_snapshots ||--o{ quota_addons : "tenant_id"
-    entitlement_snapshots ||--o{ tenant_trial_assignments : "tenant_id"
-    entitlement_overrides ||--o{ entitlement_override_history : "override_id"
     quota_addons ||--o{ quota_addon_drawdowns : "addon_id"
+    quota_addons ||--o{ quota_addon_refunds : "addon_id"
     quota_addon_drawdown_requests ||--o{ quota_addon_drawdowns : "drawdown_request_id"
-    quota_addons ||--o{ quota_addon_shortfalls : "tenant_id+limit_key"
-    tenant_trial_assignments ||--o{ trial_entitlement_overrides : "trial_assignment_id"

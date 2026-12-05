@@ -102,9 +102,23 @@ func TestHandleError_WrappedSentinel(t *testing.T) {
 	}
 }
 
-// Every sentinel HandleError recognises unwrapped maps to a non-500 status.
-func TestMappedSentinels_AllNon500(t *testing.T) {
-	for _, s := range mappedSentinels {
-		assert.NotEqual(t, http.StatusInternalServerError, statusForCode(s.Error()), s.Error())
+// Every domain sentinel the adapter knows maps to a classified, non-500
+// problem, wrapped or not.
+func TestKnownSentinels_AllClassifiedNon500(t *testing.T) {
+	var all []error
+	for s := range domainTypes {
+		all = append(all, s)
+	}
+	for s := range fieldRules {
+		all = append(all, s)
+	}
+	for _, s := range all {
+		for _, err := range []error{domain.NewError(s, "m"), fmt.Errorf("wrapped: %w", s)} {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/x", nil)
+			HandleError(c, err)
+			assert.NotEqual(t, http.StatusInternalServerError, w.Code, err.Error())
+		}
 	}
 }

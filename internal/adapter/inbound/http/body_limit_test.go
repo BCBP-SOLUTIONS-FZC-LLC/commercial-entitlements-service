@@ -36,7 +36,7 @@ func bodyLimitRouter(ovr port.OverrideService, addons port.AddonService) *Router
 	return NewRouter(RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{}),
-		OverrideHandler:    NewOverrideHandler(ovr, &fakeEffectiveSvc{}),
+		OverrideHandler:    NewOverrideHandler(ovr),
 		AddonHandler:       NewAddonHandler(addons),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
@@ -76,7 +76,7 @@ func serveBody(r *Router, method, path string, body []byte) *httptest.ResponseRe
 func TestBodyLimit_OverridePut_Oversized_413_NothingWritten(t *testing.T) {
 	ovr := &capturingOverrideSvc{}
 	r := bodyLimitRouter(ovr, &fakeAddonSvc{})
-	body := oversizedJSON(t, map[string]any{"value": 80, "reason": "oversized", "record_version": 0})
+	body := oversizedJSON(t, map[string]any{"value": 80, "reason": "oversized"})
 	w := serveBody(r, http.MethodPut, "/api/v1/operator/tenants/:id/entitlements/overrides/workflow_template_limit", body)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code, w.Body.String())
 	assert.Equal(t, "PAYLOAD_TOO_LARGE", problemErrorCode(t, w))
@@ -98,7 +98,7 @@ func TestBodyLimit_OverridePut_UnderLimit_ReachesService(t *testing.T) {
 	v := int64(80)
 	ovr := &capturingOverrideSvc{fakeOverrideSvc: fakeOverrideSvc{setRes: &domain.Override{LimitKey: domain.LimitKeyWorkflowTemplateLimit, Value: &v}}}
 	r := bodyLimitRouter(ovr, &fakeAddonSvc{})
-	body, _ := json.Marshal(map[string]any{"value": 80, "reason": "normal", "record_version": 0})
+	body, _ := json.Marshal(map[string]any{"value": 80, "reason": "normal"})
 	w := serveBody(r, http.MethodPut, "/api/v1/operator/tenants/:id/entitlements/overrides/workflow_template_limit", body)
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.True(t, ovr.called)

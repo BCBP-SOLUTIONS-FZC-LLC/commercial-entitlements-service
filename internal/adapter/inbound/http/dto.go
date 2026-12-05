@@ -16,13 +16,16 @@ type EffectiveSetResponse struct {
 	PlanCode string    `json:"plan_code"`
 	// State is the tenant's entitlement state (LLD §5.4, EC-4). Information
 	// only: no state changes a limit. read_only is never emitted.
-	State        string                        `json:"state" enums:"active,trial,grace_period,suspended,offboarded,provisioning"`
-	FeatureFlags []string                      `json:"feature_flags"`
-	ModelTier    string                        `json:"model_tier"`
-	Limits       map[string]LimitValueResponse `json:"limits"`
-	TrialProfile *string                       `json:"trial_profile,omitempty"`
-	Cause        string                        `json:"cause"`
-	ComputedAt   time.Time                     `json:"computed_at"`
+	State        string   `json:"state" enums:"active,trial,grace_period,suspended,offboarded,provisioning"`
+	FeatureFlags []string `json:"feature_flags"`
+	ModelTier    string   `json:"model_tier"`
+	// CustomBranding is the plan's branding level from Catalog, passed through
+	// (C-COM-6). Treat any value other than "none" as branded.
+	CustomBranding string                        `json:"custom_branding" example:"logo"`
+	Limits         map[string]LimitValueResponse `json:"limits"`
+	TrialProfile   *string                       `json:"trial_profile,omitempty"`
+	Cause          string                        `json:"cause"`
+	ComputedAt     time.Time                     `json:"computed_at"`
 	// AddonEligibility reports per-resource eligibility for quota add-on purchases.
 	// Billing reads llm_tokens in v1 for the BIL-ADD-1 check (BL-OQ-3).
 	AddonEligibility map[string]AddonResourceEligibilityResponse `json:"addon_eligibility"`
@@ -60,6 +63,12 @@ func effectiveSetToResponse(es *domain.EffectiveSet) EffectiveSetResponse {
 	if flags == nil {
 		flags = []string{}
 	}
+	// A set cached in Valkey before 000014 has no value; never answer "" (a
+	// consumer treats anything but "none" as branded).
+	branding := es.CustomBranding
+	if branding == "" {
+		branding = "none"
+	}
 	return EffectiveSetResponse{
 		TenantID:         es.TenantID,
 		Version:          es.Version,
@@ -67,6 +76,7 @@ func effectiveSetToResponse(es *domain.EffectiveSet) EffectiveSetResponse {
 		State:            string(es.State),
 		FeatureFlags:     flags,
 		ModelTier:        es.ModelTier,
+		CustomBranding:   branding,
 		Limits:           limits,
 		TrialProfile:     es.TrialProfile,
 		Cause:            string(es.Cause),
@@ -86,21 +96,9 @@ func addonEligibilityToResponse(m map[string]domain.AddonResourceEligibility) ma
 // ── Override ──────────────────────────────────────────────────────────────
 
 type SetOverrideBody struct {
-	Value *int64 `json:"value"` // null = unlimited
-	// No binding tag: the service validates reason (ErrReasonRequired, LLD §17),
-	// so a missing reason is the service's 400 (errorCode BAD_REQUEST), not
-	// binding's VALIDATION_FAILED.
-
-	// Why the override is set. Required; an empty reason returns 400 (errorCode BAD_REQUEST).
-	// Stored in the override history and the audit log.
-	Reason    string     `json:"reason"`
+	Value     *int64     `json:"value"` // null = unlimited
+	Reason    string     `json:"reason" binding:"required"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	// Pointer so that 0 passes binding:"required" (LLD ENT-O1, D-030).
-
-	// Required. The override version the caller last read: 0 to create a new
-	// override, otherwise its current record_version. A version that does not
-	// match the stored one returns 409 (errorCode CONFLICT).
-	RecordVersion *int64 `json:"record_version" binding:"required"`
 }
 
 // RemoveOverrideBody carries the optional reason for a DELETE override.
@@ -164,14 +162,10 @@ func overrideHistoryToResponse(h domain.OverrideHistory) OverrideHistoryResponse
 // ── Addon ─────────────────────────────────────────────────────────────────
 
 type AddAddonBody struct {
-	LimitKey    string `json:"limit_key" binding:"required"`
-	TotalTokens int64  `json:"total_tokens" binding:"required,gt=0"`
-	// No binding tag: AddonService.AddAddon validates reason (ErrReasonRequired).
-
-	// Why the add-on pack is granted. Required; an empty reason returns 400
-	// (errorCode BAD_REQUEST). Recorded in the audit log.
-	Reason    string     `json:"reason"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	LimitKey    string     `json:"limit_key" binding:"required"`
+	TotalTokens int64      `json:"total_tokens" binding:"required,gt=0"`
+	Reason      string     `json:"reason" binding:"required"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 }
 
 type AddonResponse struct {

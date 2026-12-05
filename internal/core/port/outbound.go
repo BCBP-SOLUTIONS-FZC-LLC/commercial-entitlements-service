@@ -30,6 +30,10 @@ type SnapshotRepository interface {
 type OverrideRepository interface {
 	Upsert(ctx context.Context, o *domain.Override) error
 	Delete(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) error
+	// DeleteAllForTenant deletes every override of the tenant and returns the
+	// rows this call deleted (DELETE … RETURNING). A concurrent caller that
+	// lost the race gets none, so it writes no duplicate history (§15.2).
+	DeleteAllForTenant(ctx context.Context, tenantID uuid.UUID) ([]domain.Override, error)
 	Get(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) (*domain.Override, error)
 	ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]domain.Override, error)
 	ListExpired(ctx context.Context, before time.Time) ([]domain.Override, error)
@@ -109,9 +113,15 @@ type ShortfallRepository interface {
 	ListByTenant(ctx context.Context, tenantID uuid.UUID, statusFilter []domain.ShortfallStatus) ([]domain.QuotaAddonShortfall, error)
 	// ListAllTenants lists shortfalls across tenants (ENT-O6) through the
 	// list_shortfalls_all_tenants SECURITY DEFINER function: the app role's
-	// only cross-tenant read.
+	// only cross-tenant read (BacklogStats is the system pool's).
 	ListAllTenants(ctx context.Context, f ShortfallListFilter) ([]domain.QuotaAddonShortfall, error)
 	CountRecentForTenant(ctx context.Context, tenantID uuid.UUID, windowDays int) (int, error)
+	// BacklogStats counts unresolved shortfalls across all tenants: by status,
+	// escalated, created before overdueBefore, and the distinct tenants with a
+	// shortfall (not auto-accepted) created at or after periodStart. Reconciler
+	// system pool (BYPASSRLS) only, like ListAllTenants is the app role's only
+	// cross-tenant read: on the app pool RLS filters it to the bound tenant.
+	BacklogStats(ctx context.Context, overdueBefore, periodStart time.Time) (domain.ShortfallStats, error)
 }
 
 // TrialRepository persists and retrieves trial assignments and trial overrides.

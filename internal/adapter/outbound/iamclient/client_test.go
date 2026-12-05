@@ -42,10 +42,9 @@ func TestFetchPlan_200_DecodesResponse(t *testing.T) {
 		ModelTier:   "standard",
 	}
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// D-027: CAT-I2 has no single-plan route; FetchPlan reads the bulk list.
-		assert.Equal(t, "/api/v1/internal/plans", r.URL.Path)
+		assert.Equal(t, "/api/v1/internal/plans/starter", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"plans": []domain.Plan{plan}})
+		_ = json.NewEncoder(w).Encode(plan)
 	}))
 	got, err := c.FetchPlan(context.Background(), "starter")
 	require.NoError(t, err)
@@ -53,15 +52,13 @@ func TestFetchPlan_200_DecodesResponse(t *testing.T) {
 	assert.Equal(t, "standard", got.ModelTier)
 }
 
-// D-027: a 404 on the bulk route is an upstream failure, not a missing plan
-// (a missing code is TestFetchPlan_CodeMissingFromBulk_ReturnsPlanNotFound).
-func TestFetchPlan_404_ReturnsErrUpstreamUnavailable(t *testing.T) {
+func TestFetchPlan_404_ReturnsErrPlanNotFound(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	_, err := c.FetchPlan(context.Background(), "nonexistent")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, domain.ErrUpstreamUnavailable)
+	assert.ErrorIs(t, err, domain.ErrPlanNotFound)
 }
 
 func TestFetchPlan_500_ReturnsError(t *testing.T) {
@@ -80,7 +77,7 @@ func TestFetchPlan_InvalidJSON_ReturnsDecodeError(t *testing.T) {
 	}))
 	_, err := c.FetchPlan(context.Background(), "starter")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "decode all plans response")
+	assert.Contains(t, err.Error(), "decode plan response")
 }
 
 // ── FetchAllPlans ─────────────────────────────────────────────────────────
@@ -172,22 +169,6 @@ func TestFetchTenantSubscription_WithTrialEndsAt_DecodesOptionalFields(t *testin
 	require.NotNil(t, got.TrialEndsAt)
 }
 
-// D-039: Core's real I-17 body — feature_flags is the override-delta object
-// (iam-org-membership internal_handler.go:737-745; LLD O-4 sample :1565).
-func TestFetchTenantSubscription_CoreFeatureFlagsObject_Decodes(t *testing.T) {
-	tenantID := uuid.New()
-	body := `{"tenant_id":"` + tenantID.String() + `","plan":"enterprise","status":"active","licensed_seats":25,` +
-		`"feature_flags":{"sso_enabled":true,"custom_branding":"logo","ai_drafting":false},` +
-		`"residency_mode":"standard","record_version":5}`
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(body))
-	}))
-	got, err := c.FetchTenantSubscription(context.Background(), tenantID)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"sso_enabled": true, "custom_branding": "logo", "ai_drafting": false}, any(got.FeatureFlags))
-}
-
 func TestFetchTenantSubscription_404_ReturnsErrTenantNotFound(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/problem+json")
@@ -226,6 +207,22 @@ func TestFetchTenantSubscription_500_ReturnsError(t *testing.T) {
 	_, err := c.FetchTenantSubscription(context.Background(), uuid.New())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unexpected status")
+}
+
+// D-039: Core's real I-17 body — feature_flags is the override-delta object
+// (iam-org-membership internal_handler.go:737-745; LLD O-4 sample :1565).
+func TestFetchTenantSubscription_CoreFeatureFlagsObject_Decodes(t *testing.T) {
+	tenantID := uuid.New()
+	body := `{"tenant_id":"` + tenantID.String() + `","plan":"enterprise","status":"active","licensed_seats":25,` +
+		`"feature_flags":{"sso_enabled":true,"custom_branding":"logo","ai_drafting":false},` +
+		`"residency_mode":"standard","record_version":5}`
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	got, err := c.FetchTenantSubscription(context.Background(), tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"sso_enabled": true, "custom_branding": "logo", "ai_drafting": false}, any(got.FeatureFlags))
 }
 
 func TestFetchTenantSubscription_InvalidJSON_ReturnsDecodeError(t *testing.T) {

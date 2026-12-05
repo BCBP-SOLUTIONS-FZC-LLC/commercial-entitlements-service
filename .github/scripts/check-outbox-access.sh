@@ -13,15 +13,17 @@ fail=0
 # Excludes GRANT/REVOKE lines (DDL privilege management in migrations is legitimate)
 # and excludes comment-only lines in Go files. Only actual DML (INSERT/UPDATE/DELETE/
 # SELECT) statements written by application code are blocked.
-hits=$(grep -rEn '(INSERT|UPDATE|DELETE|SELECT)[[:space:]]+.*outbox_events' \
+# Also covers platform-events' other tables: outbox_dead_letters (outbox.Runner)
+# and processed_events (the inbox ledger: inbox.Store.Process / Prune).
+hits=$(grep -rEn '(INSERT|UPDATE|DELETE|SELECT)[[:space:]]+.*(outbox_events|outbox_dead_letters|processed_events)' \
          --include='*.go' --include='*.sql' cmd/ internal/ 2>/dev/null \
        | grep -v '_test.go' \
        | grep -v 'outbox\.ApplySchema' \
-       | grep -vE '^\s*--' \
-       | grep -vE '^\S+:[0-9]+:\s*(GRANT|REVOKE)\b' \
+       | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(--|//)' \
+       | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(GRANT|REVOKE)\b' \
        || true)
 if [ -n "$hits" ]; then
-  echo "::error::Direct SQL against outbox_events detected. Use outbox.EnqueueOrdered (via eventbus.Publisher) and outbox.Runner.PrunePublished."
+  echo "::error::Direct SQL against a platform-events table (outbox_events, outbox_dead_letters, processed_events). Use outbox.EnqueueOrdered (eventbus.Publisher), outbox.Runner, inbox.Store (postgres.IdempotencyRepository)."
   echo "$hits"
   fail=1
 fi

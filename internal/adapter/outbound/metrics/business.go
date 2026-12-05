@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"context"
+	"errors"
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
@@ -191,5 +193,61 @@ func IncQuotaCeilingWrite(kind, outcome string) {
 func IncRLSViolation(violationType string) {
 	if RLSViolationsTotal != nil {
 		RLSViolationsTotal.WithLabelValues(violationType).Inc()
+	}
+}
+
+// Dependency outcomes (global registry vocabulary for outcome; "error" is
+// OutcomeError, shared with the recompute outcomes).
+const (
+	OutcomeSuccess = "success"
+	OutcomeFailure = "failure"
+)
+
+// DependencyOutcome classifies one outbound HTTP call: a transport error or a
+// 5xx is "error" (the dependency failed), a 4xx is "failure" (it answered and
+// refused, e.g. tenant not found or caller not admitted), anything else is
+// "success".
+func DependencyOutcome(status int, err error) string {
+	switch {
+	case err != nil, status >= 500:
+		return OutcomeError
+	case status >= 400:
+		return OutcomeFailure
+	default:
+		return OutcomeSuccess
+	}
+}
+
+// ObserveDependency records one outbound HTTP call that started at start.
+// dependency and operation come from the bounded vocabulary in registry.go;
+// status is 0 when no response was received (err set).
+//
+// A call cancelled by our own side (context.Canceled: caller gone, shutdown)
+// says nothing about the dependency and is not recorded.
+func ObserveDependency(dependency, operation string, start time.Time, status int, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	if DependencyRequestSeconds != nil {
+		DependencyRequestSeconds.WithLabelValues(dependency, operation, DependencyOutcome(status, err)).
+			Observe(time.Since(start).Seconds())
+	}
+}
+
+// SetShortfallBacklog sets the ENT-D11 shortfall backlog gauges from one
+// database read (shortfall-report job).
+func SetShortfallBacklog(st domain.ShortfallStats) {
+	if ShortfallsUnresolved != nil {
+		ShortfallsUnresolved.WithLabelValues(string(domain.ShortfallStatusOpen)).Set(float64(st.Open))
+		ShortfallsUnresolved.WithLabelValues(string(domain.ShortfallStatusUnderReview)).Set(float64(st.UnderReview))
+	}
+	if ShortfallsEscalatedUnresolved != nil {
+		ShortfallsEscalatedUnresolved.Set(float64(st.EscalatedUnresolved))
+	}
+	if ShortfallsOverdue != nil {
+		ShortfallsOverdue.Set(float64(st.Overdue))
+	}
+	if ShortfallTenantsCurrentPeriod != nil {
+		ShortfallTenantsCurrentPeriod.Set(float64(st.TenantsCurrentPeriod))
 	}
 }

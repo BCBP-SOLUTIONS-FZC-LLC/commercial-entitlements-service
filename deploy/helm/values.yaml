@@ -73,8 +73,12 @@ env:
 
   # Outbox runner — read by platform-events eventcfg.RunnerConfigFromEnv.
   OUTBOX_POLL_INTERVAL: "500ms"
-  OUTBOX_CONCURRENCY: "4"
-  OUTBOX_CLAIM_LEASE: "10m"
+  OUTBOX_PUBLISH_CONCURRENCY: "4"
+  OUTBOX_CLAIM_LEASE_DURATION: "10m"
+  # Forward a failing message to its DLQ at the 4th receive, one below the
+  # queues' RedrivePolicy maxReceiveCount (5); at 5 or more SQS redrives first
+  # and the app's DLQ forwarding never runs (platform-events WithDLQForwarding).
+  SQS_MAX_RECEIVE_COUNT: "4"
   OUTBOX_RETENTION_DAYS: "8"
 
   # SQS consumer concurrency — one per consumer, read by sqspipeline.
@@ -124,6 +128,10 @@ env:
   SHORTFALL_HIGH_VALUE_TOKENS: "250000"
   SHORTFALL_REPEAT_COUNT: "2"
   SHORTFALL_REPEAT_WINDOW_MONTHS: "3"
+  # shortfall-report: an unresolved shortfall older than this many days counts
+  # as overdue (commercial_entitlements_addon_shortfalls_overdue,
+  # CommercialEntitlementsAddonShortfallsUnresolved).
+  SHORTFALL_REVIEW_DAYS: "7"
 
   # ENT-D13e: conversion resets the token counter and restarts the ceiling's
   # add-back. Product decided P-6 Option B (reset at conversion), 30 Nov 2026.
@@ -162,8 +170,10 @@ env:
   # Docs surface — when true, Swagger UI is served at /docs.
   DOCS_ENABLED: "false"
 
-  # Audit log delivery — platform-audit reads AUDIT_LOG_BASE_URL.
-  AUDIT_LOG_BASE_URL: ""
+  # AL-5 audit delivery (platform-audit outbox runner in cmd/server). Empty
+  # disables delivery and entries pile up in pending_audit_entries. Audit
+  # Log's Service in namespace iam (all environments).
+  AUDIT_LOG_BASE_URL: "http://iam-audit-log.iam.svc.cluster.local:8080"
   AUDIT_LOG_TIMEOUT_MS: "5000"
 
 # Env vars whose values come from a Kubernetes Secret.
@@ -180,7 +190,6 @@ envFromSecret:
   - SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL
   - AWS_ACCESS_KEY_ID
   - AWS_SECRET_ACCESS_KEY
-  - IAM_CATALOG_API_KEY
   - DOCS_AUTH_TOKEN
 
 # existingSecret — preferred for production.
@@ -204,7 +213,6 @@ secretValues:
   SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL: ""
   AWS_ACCESS_KEY_ID: ""
   AWS_SECRET_ACCESS_KEY: ""
-  IAM_CATALOG_API_KEY: ""
   DOCS_AUTH_TOKEN: ""
 
 # terminationGracePeriodSeconds: enough for HTTP + SQS + outbox drains + buffer.
@@ -243,9 +251,12 @@ startupProbe:
   failureThreshold: 24   # 24 × 5s = 120s startup budget
   timeoutSeconds: 3
 
+# /livez fails only when the AL-5 audit runner's loop is dead or stuck
+# (platform-audit Runner.Alive: never on an Audit Log outage), so a stalled
+# runner restarts the pod. It answers 200 when delivery is off.
 livenessProbe:
   httpGet:
-    path: /healthz
+    path: /livez
     port: 8080
   initialDelaySeconds: 0
   periodSeconds: 15
@@ -270,7 +281,7 @@ migrations:
     timeout: "10m"
     activeDeadlineSeconds: 900
 
-# CronJobs — 6 reconciler jobs matching cmd/reconciler/jobs/*.go.
+# CronJobs — 7 reconciler jobs matching cmd/reconciler/jobs/*.go.
 cronjobs:
   override-expiry:
     schedule: "0 * * * *"
@@ -293,6 +304,12 @@ cronjobs:
   catalog-refresh:
     schedule: "15 * * * *"
     job: catalog-refresh
+  # ENT-D11 / QAS-3: reads the add-on shortfall backlog and pushes the
+  # commercial_entitlements_addon_shortfall* gauges for the shortfall alerts.
+  # Read-only.
+  shortfall-report:
+    schedule: "45 * * * *"
+    job: shortfall-report
 
 # CommercialEntitlementsAddonExpiryDeferred (ENT-D8): fires when the oldest deferred
 # add-on pack expiry is older than maxAgeHours, or more than maxPacks packs are
@@ -300,6 +317,24 @@ cronjobs:
 addonExpiryDeferAlert:
   maxAgeHours: 6
   maxPacks: 50
+
+# CommercialEntitlementsAddonShortfall (ENT-D11): also fires when more than
+# tenantsPerPeriod tenants have had a shortfall in the current UTC month.
+# Overdue age is SHORTFALL_REVIEW_DAYS (env).
+shortfallAlert:
+  tenantsPerPeriod: 5
+
+# CommercialEntitlementsUpstreamErrors: the server's I-17 / CAT-I2 calls failing
+# with 5xx, timeout or transport error above this rate. Reconciler calls (UM-I2,
+# the jobs' reads) go through the Pushgateway and are not covered: UM-I2
+# failures raise CommercialEntitlementsAddonExpiryDeferred.
+upstreamErrorAlert:
+  ratePerSecond: 0.1
+
+# CommercialEntitlementsConsumerLag: p99 creation-to-first-receipt delay of a
+# consumed event (platform_event_propagation_seconds) above this.
+consumerLagAlert:
+  p99Seconds: 60
 
 # NetworkPolicy — restricts ingress to gateway + same-namespace + monitoring.
 # Egress permits DNS, AWS (443), Postgres, Valkey, OTel, IAM Catalog (8080),
@@ -338,8 +373,8 @@ billingCaller:
 #   - its principal goes into ENT_I1_READ_PRINCIPALS, and the app's
 #     readOnlyCallers confines it to GET ENT-I1 (403 on any other route).
 # Match by service account and pod labels, never by namespace alone: a
-# namespace may hold other workloads (tender-app holds Tender and Domain
-# Profile too); namespace, serviceAccountName and podSelector are required.
+# namespace may hold other workloads (llm-rag will hold Ingestion too);
+# namespace, serviceAccountName and podSelector are required.
 # Rendered only where Istio is enforced (callers.enabled and
 # callers.istio.enabled: staging, prod). The app confines these callers by
 # their verified principal, so without a mesh (dev) they are not admitted.
@@ -349,9 +384,14 @@ readCallers:
   # (dedicated_workflow_queue) at run start (C-1, AI team reply 2026-11-30).
   # Only the API pods carry this name label; its migrate and sweep jobs share
   # the service account but not the label, and don't call ENT-I1.
+  # Namespace PENDING Platform (AI team PL-11, Tender TND-Q66): llm-rag is the
+  # AI team's proposal of 2026-12-03, shared with Ingestion. tender-app (our
+  # 2026-11-30 value) is Tender's namespace and was withdrawn. Change this one
+  # value if Platform assigns another; nothing calls ENT-I1 from it until the
+  # AI team sets ENTITLEMENTS_BASE_URL (their OQ-118).
   llm-retrieval-generation:
     enabled: true
-    namespace: tender-app
+    namespace: llm-rag
     serviceAccountName: llm-retrieval-generation
     podSelector:
       app.kubernetes.io/name: llm-retrieval-generation
@@ -373,6 +413,25 @@ readCallers:
     serviceAccountName: workflow-definition-service
     podSelector:
       app.kubernetes.io/name: workflow-definition-service
+  # Notification (`notification-system`), C-COM-3 (hand-off of 2026-12-05):
+  # reads the tenant's effective set by tenant ID for `custom_branding` (the
+  # plan's branding level, C-COM-6) and a future `chat_integrations` flag, cached 300 s. Two service
+  # accounts, one entry each, GET ENT-I1 only. Namespace `notification` (not
+  # `tender-app`, as the first hand-off said; corrected by Notification
+  # 2026-12-05, no other service shares it), ServiceAccounts and pod labels
+  # confirmed by Notification (an entry needs a non-empty podSelector).
+  notification-router:
+    enabled: true
+    namespace: notification
+    serviceAccountName: notification-router
+    podSelector:
+      app.kubernetes.io/name: notification-router
+  notification-dispatcher:
+    enabled: true
+    namespace: notification
+    serviceAccountName: notification-dispatcher
+    podSelector:
+      app.kubernetes.io/name: notification-dispatcher
 
 # Usage & Metering records add-on drawdowns (ENT-I3) and reads ENT-I1 (UM-OQ-3).
 # It runs in the commercial namespace, which callers.istio.existingCallerNamespaces

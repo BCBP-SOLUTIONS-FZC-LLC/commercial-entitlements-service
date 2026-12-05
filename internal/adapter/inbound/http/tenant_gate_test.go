@@ -130,7 +130,7 @@ func tenantRouter(svc *countingEffectiveSvc) *Router {
 	return NewRouter(RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(svc),
-		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),

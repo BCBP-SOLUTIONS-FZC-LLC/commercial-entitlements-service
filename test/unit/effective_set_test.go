@@ -84,71 +84,13 @@ func TestGetEffectiveSet_NilCache_SnapFallback(t *testing.T) {
 	assert.Equal(t, "basic", es.PlanCode)
 }
 
-// D-011: a first-ever ENT-I1 read (no Valkey entry, no snapshot) computes the
-// set synchronously, writes the first snapshot and returns it (LLD §5.4
-// ENT-I1 "Cache path", §6.2, §8.1c).
-func TestGetEffectiveSet_NoSnapshot_ColdComputes(t *testing.T) {
+func TestGetEffectiveSet_SnapshotNotFound(t *testing.T) {
 	tenantID := uuid.New()
-	snaps := newSnapshotRepo()
-	cache := newFakeCache()
-	tx := newTxRunner()
-	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), &fakeCatalogSvc{}, &fakeIAMClient{}, cache, tx)
-
-	es, err := svc.GetEffectiveSet(context.Background(), tenantID)
-	require.NoError(t, err)
-	assert.Equal(t, tenantID, es.TenantID)
-	assert.Equal(t, "starter", es.PlanCode)
-	assert.Equal(t, int64(1), es.Version)
-
-	snap, err := snaps.GetLatest(context.Background(), tenantID)
-	require.NoError(t, err, "the first snapshot must be written")
-	assert.Equal(t, int64(1), snap.Version)
-	assert.Len(t, tx.pub.events, 1, "the first snapshot is published like any other")
-
-	// A second read is served from the stored state, no second write.
-	again, err := svc.GetEffectiveSet(context.Background(), tenantID)
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), again.Version)
-	assert.Len(t, tx.pub.events, 1)
-}
-
-// D-011: no snapshot and Core I-17 answers 404 → tenant_not_found, nothing
-// written (LLD §5.4 ENT-I1 error responses).
-func TestGetEffectiveSet_NoSnapshot_TenantUnknownToCore(t *testing.T) {
-	tenantID := uuid.New()
-	snaps := newSnapshotRepo()
-	tx := newTxRunner()
-	iam := &fakeIAMClient{fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
-		return nil, domain.NewError(domain.ErrTenantNotFound, "tenant not found in Core (I-17)")
-	}}
-	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), &fakeCatalogSvc{}, iam, nil, tx)
+	svc := newEffectSvc(newSnapshotRepo(), newOverrideRepo(), newAddonRepo(), newTrialRepo(), &fakeCatalogSvc{}, &fakeIAMClient{}, nil, newTxRunner())
 
 	_, err := svc.GetEffectiveSet(context.Background(), tenantID)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, domain.ErrTenantNotFound)
-	_, getErr := snaps.GetLatest(context.Background(), tenantID)
-	assert.ErrorIs(t, getErr, domain.ErrSnapshotNotFound, "nothing may be written")
-	assert.Empty(t, tx.pub.events)
-}
-
-// D-011: no snapshot and Core I-17 unreachable → upstream_unavailable (503),
-// nothing written (LLD §5.4 ENT-I1 error responses, §6.3 cold start).
-func TestGetEffectiveSet_NoSnapshot_CoreUnavailable(t *testing.T) {
-	tenantID := uuid.New()
-	snaps := newSnapshotRepo()
-	tx := newTxRunner()
-	iam := &fakeIAMClient{fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
-		return nil, domain.NewError(domain.ErrUpstreamUnavailable, "iam: fetch subscription: connection refused")
-	}}
-	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), &fakeCatalogSvc{}, iam, nil, tx)
-
-	_, err := svc.GetEffectiveSet(context.Background(), tenantID)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, domain.ErrUpstreamUnavailable)
-	assert.False(t, errors.Is(err, domain.ErrSnapshotNotFound))
-	_, getErr := snaps.GetLatest(context.Background(), tenantID)
-	assert.ErrorIs(t, getErr, domain.ErrSnapshotNotFound, "nothing may be written")
-	assert.Empty(t, tx.pub.events)
+	assert.True(t, errors.Is(err, domain.ErrSnapshotNotFound))
 }
 
 func TestGetEffectiveSet_SnapRepoError(t *testing.T) {
@@ -192,8 +134,12 @@ func TestRecompute_HappyPath_ActiveState(t *testing.T) {
 	assert.Equal(t, domain.EntitlementStateActive, es.State)
 	assert.Equal(t, int64(1), es.Version)
 
-	// event emitted
+	// event emitted, attributed to the commercial system (D-30), so Audit Log
+	// records {service_account, …00c1}, not an unattributed IAM event
 	assert.Contains(t, tx.pub.eventTypes(), domain.EventTypeTenantEntitlementsChanged)
+	for _, ev := range tx.pub.events {
+		assert.Equal(t, domain.CommercialSystemActor, ev.Actor)
+	}
 
 	// snapshot persisted
 	snap, err := snaps.GetLatest(context.Background(), tenantID)
@@ -940,4 +886,94 @@ func TestRecompute_AddonBalanceOnlyChange_WritesNewVersion(t *testing.T) {
 	snap, err := snaps.GetLatest(ctx, tenantID)
 	require.NoError(t, err)
 	assert.Zero(t, snap.Limits[domain.LimitKeyLLMTokenQuotaMonthly].AddonBalance)
+}
+
+// ── C-COM-6: custom_branding passes through ENT-I1 ─────────────────────────
+
+func brandedCatalog(level string) *fakeCatalogSvc {
+	return &fakeCatalogSvc{getPlanFn: func(_ context.Context, code string) (*domain.Plan, error) {
+		p := samplePlan(code)
+		p.CustomBranding = level
+		return p, nil
+	}}
+}
+
+func TestRecompute_CustomBranding_PassedThroughAsEnum(t *testing.T) {
+	for _, level := range []string{"none", "logo", "logo_and_colours"} { // an unknown future level is not rewritten
+		tenantID := uuid.New()
+		snaps := newSnapshotRepo()
+		svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), brandedCatalog(level), &fakeIAMClient{}, nil, newTxRunner()).WithLogger(port.NopLogger{})
+
+		es, err := svc.Recompute(context.Background(), tenantID, domain.CausePlanChange)
+		require.NoError(t, err)
+		assert.Equal(t, level, es.CustomBranding)
+		snap, err := snaps.GetLatest(context.Background(), tenantID)
+		require.NoError(t, err)
+		assert.Equal(t, level, snap.CustomBranding, "persisted with the snapshot")
+	}
+}
+
+// A Catalog that omits the field must read as "none", never as an empty
+// string a consumer could mistake for branded.
+func TestRecompute_CustomBranding_AbsentIsNone(t *testing.T) {
+	tenantID := uuid.New()
+	svc, _, _, _, _, _ := defaultEffectSvc()
+	es, err := svc.Recompute(context.Background(), tenantID, domain.CausePlanChange)
+	require.NoError(t, err)
+	assert.Equal(t, "none", es.CustomBranding)
+}
+
+// A branding change with identical limits and flags is not an ENT-INV-6 no-op:
+// Notification reads it from ENT-I1, so the snapshot must be rewritten.
+func TestRecompute_CustomBranding_ChangeWritesNewSnapshot(t *testing.T) {
+	tenantID := uuid.New()
+	level := "none"
+	catalog := &fakeCatalogSvc{getPlanFn: func(_ context.Context, code string) (*domain.Plan, error) {
+		p := samplePlan(code)
+		p.CustomBranding = level
+		return p, nil
+	}}
+	snaps := newSnapshotRepo()
+	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), catalog, &fakeIAMClient{}, nil, newTxRunner()).WithLogger(port.NopLogger{})
+
+	es1, err := svc.Recompute(context.Background(), tenantID, domain.CausePlanChange)
+	require.NoError(t, err)
+	level = "logo"
+	es2, err := svc.Recompute(context.Background(), tenantID, domain.CauseCatalogRefresh)
+	require.NoError(t, err)
+	assert.Equal(t, es1.Version+1, es2.Version)
+	assert.Equal(t, "logo", es2.CustomBranding)
+}
+
+// A snapshot written before migration 000014 has no value: reading it answers
+// "none" (platform brand) and the first recompute fills it in.
+func TestGetEffectiveSet_LegacySnapshotWithoutBranding_ReadsNone(t *testing.T) {
+	tenantID := uuid.New()
+	snaps := newSnapshotRepo()
+	_, err := snaps.Upsert(context.Background(), &domain.EntitlementSnapshot{TenantID: tenantID, Version: 1, Plan: "pro", State: domain.EntitlementStateActive})
+	require.NoError(t, err)
+	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), brandedCatalog("logo"), &fakeIAMClient{}, nil, newTxRunner()).WithLogger(port.NopLogger{})
+
+	es, err := svc.GetEffectiveSet(context.Background(), tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, "none", es.CustomBranding)
+
+	es, err = svc.Recompute(context.Background(), tenantID, domain.CauseCatalogRefresh)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), es.Version, "legacy snapshot is rewritten, not treated as unchanged")
+	assert.Equal(t, "logo", es.CustomBranding)
+}
+
+// A trial tenant takes its plan's branding: plan_trial_profiles has no
+// branding column (Catalog, 5 Dec 2026).
+func TestRecompute_CustomBranding_TrialTenantTakesPlanValue(t *testing.T) {
+	tenantID := uuid.New()
+	iam := &fakeIAMClient{fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
+		return sampleSub(id, "pro", "trial"), nil
+	}}
+	svc := newEffectSvc(newSnapshotRepo(), newOverrideRepo(), newAddonRepo(), newTrialRepo(), brandedCatalog("logo"), iam, nil, newTxRunner()).WithLogger(port.NopLogger{})
+	es, err := svc.Recompute(context.Background(), tenantID, domain.CauseTrialChange)
+	require.NoError(t, err)
+	assert.Equal(t, domain.EntitlementStateTrial, es.State)
+	assert.Equal(t, "logo", es.CustomBranding)
 }

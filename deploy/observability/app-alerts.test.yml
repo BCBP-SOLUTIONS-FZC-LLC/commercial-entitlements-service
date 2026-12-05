@@ -1,0 +1,153 @@
+# promtool unit tests for app-alerts.yml: make alerts-test
+# (promtool test rules deploy/observability/app-alerts.test.yml).
+rule_files:
+- app-alerts.yml
+evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: commercial_entitlements_addon_shortfalls_unresolved{domain="commercial",service="commercial-entitlements",environment="prod",status="open"}
+    values: 0 1 1
+  - series: commercial_entitlements_addon_shortfall_tenants_current_period{domain="commercial",service="commercial-entitlements",environment="prod"}
+    values: 0 1 1
+  - series: commercial_entitlements_addon_shortfalls_escalated_unresolved{domain="commercial",service="commercial-entitlements",environment="prod"}
+    values: 0 0 2
+  - series: commercial_entitlements_addon_shortfalls_overdue{domain="commercial",service="commercial-entitlements",environment="prod"}
+    values: 0 0 0
+  alert_rule_test:
+  - eval_time: 0m
+    alertname: CommercialEntitlementsAddonShortfall
+    exp_alerts: []
+  - eval_time: 1m
+    alertname: CommercialEntitlementsAddonShortfall
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        team: platform
+        domain: commercial
+        service: commercial-entitlements
+        environment: prod
+      exp_annotations: &id001
+        description: 'An open shortfall beyond the auto-accept tolerance, or more than 5 tenants (Helm shortfallAlert.tenantsPerPeriod) with a shortfall this month. List with ENT-O6 (?status=open) and give each a disposition with ENT-O7.
+
+          '
+        summary: Add-on shortfalls await operator review (ENT-D11)
+  - eval_time: 2m
+    alertname: CommercialEntitlementsAddonShortfallEscalated
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        team: platform
+        domain: commercial
+        service: commercial-entitlements
+        environment: prod
+      exp_annotations:
+        description: '2 escalated shortfalls (high value or repeated) await a disposition; they are never auto-accepted.
+
+          '
+        summary: Escalated add-on shortfalls are unresolved (ENT-D12)
+  - eval_time: 2m
+    alertname: CommercialEntitlementsAddonShortfallsUnresolved
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: commercial_entitlements_addon_shortfalls_unresolved{domain="commercial",service="commercial-entitlements",environment="prod",status="open"}
+    values: 0 0
+  - series: commercial_entitlements_addon_shortfall_tenants_current_period{domain="commercial",service="commercial-entitlements",environment="prod"}
+    values: 5 6
+  - series: commercial_entitlements_addon_shortfalls_overdue{domain="commercial",service="commercial-entitlements",environment="prod"}
+    values: 1 1
+  alert_rule_test:
+  - eval_time: 0m
+    alertname: CommercialEntitlementsAddonShortfall
+    exp_alerts: []
+  - eval_time: 1m
+    alertname: CommercialEntitlementsAddonShortfall
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        team: platform
+        domain: commercial
+        service: commercial-entitlements
+        environment: prod
+      exp_annotations: *id001
+  - eval_time: 1m
+    alertname: CommercialEntitlementsAddonShortfallsUnresolved
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        team: platform
+        domain: commercial
+        service: commercial-entitlements
+        environment: prod
+      exp_annotations:
+        description: '1 shortfalls open or under review for more than SHORTFALL_REVIEW_DAYS (7) days.
+
+          '
+        summary: Add-on shortfalls unresolved past the review window (QAS-3)
+- interval: 1m
+  input_series:
+  - series: commercial_entitlements_dependency_request_seconds_count{job="commercial-entitlements",domain="commercial",service="commercial-entitlements",environment="prod",dependency="iam-org-membership",operation="plan_context",outcome="error"}
+    values: 0+12x10
+  - series: commercial_entitlements_dependency_request_seconds_count{job="commercial-entitlements",domain="commercial",service="commercial-entitlements",environment="prod",dependency="iam-catalog-admin",operation="get_plan",outcome="failure"}
+    values: 0+60x10
+  alert_rule_test:
+  - eval_time: 9m
+    alertname: CommercialEntitlementsUpstreamErrors
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        team: platform
+        domain: commercial
+        service: commercial-entitlements
+        environment: prod
+        dependency: iam-org-membership
+      exp_annotations:
+        description: 'Calls to iam-org-membership fail with a 5xx, timeout or transport error at 200m/s (threshold 0.1/s, Helm upstreamErrorAlert). Server calls only: I-17 failures fail recomputes; CAT-I2 failures fail plan reads on a cache miss. Reconciler calls (UM-I2, the jobs'' reads) are not covered: UM-I2 failures raise CommercialEntitlementsAddonExpiryDeferred.
+
+          '
+        summary: Calls to iam-org-membership are failing
+- interval: 1m
+  input_series:
+  - series: platform_event_propagation_seconds_bucket{job="commercial-entitlements",domain="commercial",service="commercial-entitlements",environment="prod",queue="billing-entitlements-q",event_type="TenantPlanChanged",le="30"}
+    values: '0x10'
+  - series: platform_event_propagation_seconds_bucket{job="commercial-entitlements",domain="commercial",service="commercial-entitlements",environment="prod",queue="billing-entitlements-q",event_type="TenantPlanChanged",le="120"}
+    values: 0+10x10
+  - series: platform_event_propagation_seconds_bucket{job="commercial-entitlements",domain="commercial",service="commercial-entitlements",environment="prod",queue="billing-entitlements-q",event_type="TenantPlanChanged",le="+Inf"}
+    values: 0+10x10
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: CommercialEntitlementsConsumerLag
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        team: platform
+        metric_status: proposed
+        domain: commercial
+        service: commercial-entitlements
+        environment: prod
+        queue: billing-entitlements-q
+      exp_annotations:
+        description: 'p99 creation-to-first-receipt delay on billing-entitlements-q is 1m 59s (threshold 60 s, Helm consumerLagAlert). Check the producer''s outbox, platform_queue_depth and consumer errors.
+
+          '
+        summary: Events reach billing-entitlements-q late
+- interval: 1m
+  input_series:
+  - series: kube_cronjob_status_last_schedule_time{cronjob="commercial-entitlements-shortfall-report"}
+    values: '0x200'
+  - series: kube_cronjob_status_last_schedule_time{cronjob="commercial-entitlements-outbox-prune"}
+    values: '0x200'
+  alert_rule_test:
+  - eval_time: 140m
+    alertname: CommercialEntitlementsReconcilerJobStale
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        team: platform
+        cronjob: commercial-entitlements-shortfall-report
+      exp_annotations:
+        description: 'CronJob commercial-entitlements-shortfall-report has not run in over 2× its expected interval. The CronJob controller may be stuck, namespace may have resource pressure, or the CronJob spec may be invalid.
+
+          '
+        summary: commercial-entitlements reconciler CronJob commercial-entitlements-shortfall-report not scheduled on time

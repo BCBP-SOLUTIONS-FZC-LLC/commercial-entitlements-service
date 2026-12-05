@@ -30,6 +30,17 @@ spec:
             app.kubernetes.io/instance: {{ $.Release.Name }}
             app.kubernetes.io/component: reconciler
             reconciler.commercial/job: {{ $cj.job }}
+          {{- if $.Values.callers.istio.enabled }}
+          # Mesh identity for UM-I2, CAT-I2 and I-17 (the callees read our
+          # principal from mTLS; PeerAuthentication is STRICT). Injection is
+          # explicit, not left to the namespace label, and the sidecar is a
+          # native sidecar (Kubernetes >= 1.29, Istio >= 1.24) so it exits
+          # with the job: a classic sidecar keeps the Job pod running, and
+          # with concurrencyPolicy Forbid the job would never run again.
+          annotations:
+            sidecar.istio.io/inject: "true"
+            sidecar.istio.io/nativeSidecar: "true"
+          {{- end }}
         spec:
           restartPolicy: Never
           {{- with $.Values.imagePullSecrets }}

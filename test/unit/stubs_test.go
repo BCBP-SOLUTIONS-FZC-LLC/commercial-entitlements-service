@@ -202,6 +202,22 @@ func (r *fakeOverrideRepo) Delete(_ context.Context, tenantID uuid.UUID, key dom
 	return nil
 }
 
+func (r *fakeOverrideRepo) DeleteAllForTenant(_ context.Context, tenantID uuid.UUID) ([]domain.Override, error) {
+	if r.deleteErr != nil {
+		return nil, r.deleteErr
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []domain.Override
+	for k, o := range r.overrides {
+		if k.tenantID == tenantID {
+			out = append(out, *o)
+			delete(r.overrides, k)
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeOverrideRepo) Get(_ context.Context, tenantID uuid.UUID, key domain.LimitKey) (*domain.Override, error) {
 	if r.getErr != nil {
 		return nil, r.getErr
@@ -679,6 +695,10 @@ func (r *fakeShortfallRepo) ListByTenant(_ context.Context, tenantID uuid.UUID, 
 		out = append(out, *s)
 	}
 	return out, nil
+}
+
+func (r *fakeShortfallRepo) BacklogStats(_ context.Context, _, _ time.Time) (domain.ShortfallStats, error) {
+	return domain.ShortfallStats{}, nil
 }
 
 func (r *fakeShortfallRepo) CountRecentForTenant(_ context.Context, tenantID uuid.UUID, windowDays int) (int, error) {

@@ -36,7 +36,7 @@ jobs:
       pct: ${{ steps.gate.outputs.pct }}
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_DB: commercial_entitlements
           POSTGRES_USER: app

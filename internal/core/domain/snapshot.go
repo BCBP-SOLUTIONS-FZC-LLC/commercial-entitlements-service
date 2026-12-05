@@ -17,8 +17,11 @@ type EntitlementSnapshot struct {
 	State               EntitlementState
 	FeatureFlags        []string
 	ModelTier           string
-	Limits              map[LimitKey]LimitValue
-	TrialProfile        *string
-	Cause               EffectiveSetCause
-	ComputedAt          time.Time
+	// CustomBranding is the plan's branding level at compute time (C-COM-6);
+	// "" = a snapshot written before the column existed.
+	CustomBranding string
+	Limits         map[LimitKey]LimitValue
+	TrialProfile   *string
+	Cause          EffectiveSetCause
+	ComputedAt     time.Time
 }

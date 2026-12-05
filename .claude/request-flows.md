@@ -2,19 +2,20 @@
 
 ## Effective Set Recompute (Core Flow)
 
-Called by billing/tenant/membership event consumers and by the HTTP `POST /entitlements/recompute` endpoint.
+Called by the billing/tenant/membership consumers, ENT-I1b `POST …/entitlements/recompute`, override/trial/addon/shortfall writes, the expiry and `catalog-refresh` reconciler jobs and the Temporal activities. Never by ENT-I1/ENT-T1 reads.
 
 ```
 caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
-  1. IAMClient.FetchTenantSubscription(ctx, tenantID)
-       → GET {IAM_ORG_BASE_URL}/api/v1/internal/tenants/{id}/plan-context (commercial-system headers)
-       → {plan, status: "active"|"trial"|..., feature_flags{name: value}}  (flags merged per key over the plan's)
+  0. ctx = port.WithTenantID(ctx, tenantID)   (RLS-1)
+  1. IAMClient.FetchTenantSubscription(ctx, tenantID)            [I-17]
+       → GET {IAM_ORG_BASE_URL}/api/v1/internal/tenants/{id}/plan-context
+       → {plan, status, feature_flags[], trial_ends_at, record_version}
   2. CatalogService.GetPlan(ctx, planCode)
-       → Valkey GET ent:plan:{planCode}  → hit: use cached
-       → miss → IAMClient.FetchPlan (bulk GET /api/v1/internal/plans, pick code)
-                [plan_catalog_cache is not read here]
+       → Valkey GET ent:plans:{planCode}  → hit: use cached
+       → miss → IAMClient.FetchPlan (CAT-I2a)   [plan_catalog_cache is not read here]
                 → no trial_profiles? → IAMClient.FetchAllPlans (CAT-I2, 2 s timeout) and take
-                  only its trial_profiles (error or still none → use the first read, log)
+                  only its trial_profiles; all other fields stay from CAT-I2a (fresh)
+                  (Catalog CAT-I2a gap; error or still none → use the single read, log)
                 → store in Valkey (ent:plans:{code}, 10 min); plan_catalog_cache is written
                   only by cmd/catalog-refresh
   3. Build limits map from plan.BaseLimits()
@@ -24,9 +25,8 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
          → base = trial_specific for trial_specific/custom, reduced_plan for
            reduced_plan, none for full_plan (plan row used as-is)
          → apply plan.TrialProfiles[base] (NULL column = inherit plan) (step 2)
-       TrialRepository.ListOverrides(ctx, tenantID) — custom profile only (TTA-4, D-047)
-         → apply per-key trial overrides (step 3 override); under any other
-           profile stored rows are ignored, not read
+       TrialRepository.ListOverrides(ctx, tenantID)
+         → apply per-key trial overrides (step 3 override)
   5. OverrideRepository.ListByTenant(ctx, tenantID)
        → skip expired (expires_at <= now)
        → apply per-key (step 4 override)
@@ -34,23 +34,27 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
        AddonRepository.SumRemainingByTenantAndKey(ctx, tenantID, key)
          → additive: limits[key].Value += addonBalance  (step 5 addons)
          → skip if plan is unlimited for that key
+     feature_flags = plan flags ∪ I-17 feature_flags (never null); addon_eligibility computed
   7. ENT-INV-6 no-op guard:
        SnapshotRepository.GetLatest(ctx, tenantID)
-       if effectiveSetUnchanged(computed, existing):
-         IncRecomputeNoop(cause) → return existing snapshot (no write, no event)
-  8. nextVersion = existingSnap.Version + 1  (or 1 if none)
+       if effectiveSetUnchanged(computed, existing):   (plan, state, model_tier, custom_branding, feature_flags,
+                                                         trial_profile, limits incl. addon_balance)
+         noop (recompute_total{outcome=noop}); outside a tx: refreshQuotaCeiling (SET NX + EXPIRE, R-1)
+         → return existing snapshot (no write, no event)
+  8. nextVersion = existingSnap.Version + 1  (or 1 if none); snap.SourceRecordVersion = sub.RecordVersion
   9. TxRunner.RunInTx:
-       SnapshotRepository.Upsert (ON CONFLICT DO UPDATE WHERE version < EXCLUDED.version)
-       EventPublisher.Enqueue(TenantEntitlementsChanged{...})
-       AuditRecorder.Record(...)  [if wired]
+       SnapshotRepository.Upsert (ON CONFLICT DO UPDATE WHERE version < EXCLUDED.version
+                                  AND source_record_version <= EXCLUDED.source_record_version)
+       written=false → no event (a concurrent recompute won)
+       EventPublisher.Enqueue(tenant_entitlements_changed{...}, actor commercial-system)
        COMMIT
  10. Cache.SetEffectiveSet(ctx, tenantID, es)  [advisory, best-effort]
- 11. writeQuotaCeiling: Cache.SetQuotaCeiling(ctx, tenantID, llm_token_quota_monthly, value)  [ENT-D13]
+ 11. writeQuotaCeiling: Cache.SetQuotaCeiling(ctx, tenantID, llm_token_quota_monthly, V + Sc)  [ENT-D13]
      return es
 ```
 
 **Key invariants in this flow:**
-- IAMClient call is **outside** the `RunInTx` (no outbound HTTP inside a transaction).
+- IAMClient calls are **outside** the `RunInTx` (no outbound HTTP inside the snapshot transaction). A consumer-driven recompute runs inside the inbox tx, though (join mode), so I-17/Catalog calls happen while that tx is open.
 - ENT-INV-6: if computed matches stored, writes and events are skipped — Recompute is idempotent.
 - ENT-INV-1: `Upsert` SQL has `WHERE entitlement_snapshots.version < EXCLUDED.version` — no stale overwrite.
 - EVT-10: `Enqueue` is called inside `RunInTx` — event and snapshot commit atomically.
@@ -60,18 +64,14 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
 
 ```
 caller → EffectiveSetService.GetEffectiveSet(ctx, tenantID)
-  1. Cache.GetEffectiveSet(ctx, tenantID)  → hit: return (ent:snapshot:{id})
+  0. ctx = port.WithTenantID(ctx, tenantID)
+  1. Cache.GetEffectiveSet(ctx, tenantID)  → hit: return (ent:tenant:{id})
   2. miss → SnapshotRepository.GetLatest(ctx, tenantID)
   3. Cache.SetEffectiveSet(ctx, tenantID, es)  [warm cache]
   4. return es
 ```
 
-If no snapshot exists (first-ever request, LLD §8.1c, D-011): synchronous
-`Recompute(ctx, tenantID, plan_change)` — I-17 + plan cache, first snapshot
-upsert + `TenantEntitlementsChanged` + cache warm — and its set is returned.
-I-17 `tenant_not_found` → `404`; I-17 unreachable →
-`503`; nothing is written on either error. Serves ENT-I1
-and ENT-T1.
+Never computes, never calls I-17 or Catalog. No snapshot → `domain.ErrSnapshotNotFound` → `404` with `errorCode: NOT_FOUND` (distinct from an unknown path's `404 ROUTE_NOT_FOUND`). Callers must fail closed (CD-30).
 
 ## Quota Addon Drawdown (ENT-INV-3 Idempotency)
 
@@ -82,6 +82,7 @@ caller → AddonService.RecordDrawdown(ctx, {tenantID, limitKey, tokensConsumed,
   1. DrawdownRepository.GetByRequestID(ctx, tenantID, requestID)
        → existing: return existing drawdown (idempotent, no double-deduct)
        → nil: proceed
+       (concurrent replay losing the unique index → ErrDrawdownAlreadyRecorded → re-read and return it)
   2. AddonRepository.ListActiveByTenantAndKey(ctx, tenantID, limitKey)
        → sorted: expires_at ASC NULLS LAST, created_at ASC  (FIFO)
   3. iterate addons FIFO:
@@ -99,7 +100,8 @@ caller → AddonService.RecordDrawdown(ctx, {tenantID, limitKey, tokensConsumed,
          + one quota_addon_drawdowns ledger row per pack drawn (none if all shortfall)
        ShortfallRepository.Insert [if shortfall]
        COMMIT
-  6. EffectiveSetService.Recompute(ctx, tenantID, AddonChange)  [update quota ceiling]
+  6. recomputeAfterDrawdown: Recompute(ctx, tenantID, AddonChange) — in the background when async
+     drawdown recompute is on and the caller holds no tx, else inline; failure logged, never returned
   return drawdown
 ```
 
@@ -113,8 +115,11 @@ SQS billing-entitlements-q → BillingEventConsumer.Handle
       fn:
         1. decode TenantPlanChanged / TenantSubscriptionCancelled / TenantReactivated into its own struct (B-5); only tenant_id is used — undecodable or missing tenant_id → error → retry → DLQ
         2. EffectiveSetService.Recompute(ctx, tenantID, BillingEvent)
-           [this re-fetches subscription from IAM to get new plan]
-      COMMIT processed_events + snapshot + TenantEntitlementsChanged event
+           [this re-fetches the subscription from Core I-17 to get the new plan]
+      COMMIT processed_events + snapshot + tenant_entitlements_changed event
+  TenantQuotaAddOnChanged{reason: purchase} → AddonService.ApplyBillingPurchase (billing_ref idempotent, B-8)
+  TenantQuotaAddOnChanged{reason: refund}   → AddonService.ApplyBillingRefund (quota_addon_refunds ledger, F-3)
+  (see api-caching-events.md → Consumed for conflict handling)
 ```
 
 ## Tenant Lifecycle Event → State Change
@@ -160,34 +165,33 @@ Note: TenantConverted and TenantOffboarded come from Realm Provisioner on
 ```
 SQS catalog-entitlements-q → CatalogConsumer.Handle
   PlanCatalogChanged{planCode, eventID}:
-    1. CatalogCacheRepository.InvalidatePlan(ctx, planCode)
-       Valkey DEL ent:plan:{planCode}
-    2. if TemporalStarter wired:
+    1. Cache.InvalidatePlan(ctx, planCode)   → Valkey DEL ent:plans:{planCode}
+       (plan_catalog_cache is not touched)
+    2. CatalogService.FanoutCatalogRefresh: if TemporalStarter wired:
          TemporalStarter.StartCatalogFanout(ctx, planCode)
-           → Temporal workflow CatalogFanoutWorkflow
-               → one RecomputeActivity per tenant on planCode
+           → CatalogFanoutWorkflow: ListTenantsByPlanActivity
+               → one RecomputeEntitlementsActivity per tenant on planCode
+       else: log, ack (the hourly catalog-refresh CronJob recomputes changed plans)
   unknown → ackUnknown
 ```
 
 ## Override Set
 
 ```
-caller → PUT /overrides/:limit_key
-  → OverrideService.SetOverride(ctx, {tenantID, limitKey, value, expiresAt, setBy, reason, recordVersion})
-      1. validateLimitKey(limitKey); reason non-empty, RPS not null, value > 0, expires_at in future;
-         record_version must equal the stored version (0 when none) → else 409, nothing written
-      2. TxRunner.RunInTx:
-           OverrideRepository.Upsert (ON CONFLICT (tenant_id, limit_key) WHERE deleted_at IS NULL DO UPDATE)
-           OverrideHistory INSERT {action: set, old/new value}
-           recordAudit(AL-5 config.entitlement_override.set)
-           EventPublisher.Enqueue(TenantEntitlementsChanged) — trigger downstream recompute
-           COMMIT
-      3. EffectiveSetService.Recompute(ctx, tenantID, OverrideChange)
-         [this is the read-path trigger; also warms quota ceiling]
-      4. IncOverrideSet(limitKey)
-  → OverrideHandler.Set: EffectiveSetService.GetEffectiveSet → 200 with the
-    updated effective set, ENT-I1 shape (LLD ENT-O1 success response, D-028);
-    the override record is read with GET /overrides/:limit_key
+caller → PUT /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey
+  → OverrideService.SetOverride(ctx, {tenantID, limitKey, value, expiresAt, setBy, reason})
+      1. validateLimitKey(limitKey); value > 0 or null (rps never null); reason required;
+         expires_at in the future
+      2. existing := OverrideRepository.Get → record_version = existing+1 or 1
+      3. TxRunner.RunInTx:
+           OverrideRepository.Upsert (ON CONFLICT (tenant_id, limit_key) DO UPDATE
+                                      WHERE record_version = EXCLUDED.record_version - 1)
+           InsertHistory → entitlement_override_history {action: set, old/new value}
+           recordAudit(AL-5 override entry, override_audit.go)
+           COMMIT                                  [no event here]
+      4. EffectiveSetService.Recompute(ctx, tenantID, OverrideChange)
+         [emits tenant_entitlements_changed if the set changed; failure logged, not returned]
+Remove: hard DELETE + history {action: removed} + AL-5, then Recompute.
 ```
 
 ## Trial Assignment Set (ENT-O3)
@@ -232,13 +236,13 @@ func processOnce(ctx context.Context, inbox port.Inbox, consumer string, env eve
 shortfall raised by RecordDrawdown → resolved (auto_accepted, accepted_loss) or open
   operator lists: GET /operator/quota-addon-shortfalls?status=open (all tenants,
     list_shortfalls_all_tenants SECURITY DEFINER) or …/tenants/:id/entitlements/addons/shortfalls
-  operator PATCH /operator/tenants/:id/quota-addon-shortfalls/:shortfall_id  (If-Match: record_version)
+  operator PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id  (If-Match: record_version)
     {status: under_review | resolved, resolution?, disposition_ref?, reason}
       → AddonService.ResolveShortfall
           validate: reason; resolution ⇔ resolved; owner derived; ref for all but accepted_loss
           not found / other tenant → 404; resolved → 409 already_resolved; stale If-Match → 409
           TxRunner.RunInTx:
-            ShortfallRepository.Update (WHERE record_version = If-Match → +1, CONC-1)
+            ShortfallRepository.Update (WHERE record_version = If-Match; SQL sets record_version + 1, CONC-1)
             AL-5 billing.token_addon.shortfall_resolved [if resolved, FEATURE_AUDIT_SHORTFALL_RESOLVED]
             COMMIT
           if entitlement_correction: EffectiveSetService.Recompute(ctx, tenantID, ShortfallResolution)
@@ -247,35 +251,36 @@ shortfall raised by RecordDrawdown → resolved (auto_accepted, accepted_loss) o
 
 ## Concurrency: Optimistic Locking
 
-**All repositories using `record_version`:**
+**Repositories that check `record_version`:** `AddonRepository.Update`, `ShortfallRepository.Update`, `OverrideRepository.Upsert` (see `database-schema.md` CONC-1).
 
 ```go
 // Generic pattern
-tag, err := tx.Exec(ctx, `UPDATE <table> SET ... WHERE id=$1 AND record_version=$2`, id, currentVersion)
+tag, err := tx.Exec(ctx, `UPDATE <table> SET ... WHERE id=$1 AND tenant_id=$2 AND record_version=$3`, ...)
 if tag.RowsAffected() == 0 {
-    return domain.ErrOptimisticLockConflict
+    return domain.ErrOptimisticLockConflict   // → 409
 }
-// touch_row() trigger auto-increments record_version and updated_at on the DB side
+// touch_row() bumps record_version only for entitlement_overrides, quota_addons,
+// tenant_trial_assignments; quota_addon_shortfalls bumps it in SQL.
 ```
 
-The 409 response includes the current `record_version` from `GetByID` for the client to retry with.
+The 409 is a plain RFC 9457 conflict problem (`errorCode` `CONFLICT`) with no version in the body; the caller re-reads with GET and retries (LLD rev 1.50).
 
 **Snapshot Upsert is different:** uses `ON CONFLICT DO UPDATE WHERE version < EXCLUDED.version` to silently skip a stale recompute — no error returned, just 0 rows affected (ENT-INV-1).
 
 ## EffectiveSet No-op Guard (ENT-INV-6)
 
 ```go
-func effectiveSetUnchanged(es *EffectiveSet, snap *EntitlementSnapshot) bool {
-    if es.PlanCode != snap.Plan || es.State != snap.State || es.ModelTier != snap.ModelTier {
-        return false
-    }
+func effectiveSetUnchanged(es *domain.EffectiveSet, snap *domain.EntitlementSnapshot) bool {
+    if es.PlanCode != snap.Plan || es.State != snap.State || es.ModelTier != snap.ModelTier { return false }
+    if !stringSlicesEqual(es.FeatureFlags, snap.FeatureFlags) { return false }
+    if !optionalStringEqual(es.TrialProfile, snap.TrialProfile) { return false }
+    if len(es.Limits) != len(snap.Limits) { return false }
     for k, v := range es.Limits {
         sv, ok := snap.Limits[k]
-        if !ok || v.IsUnlimited() != sv.IsUnlimited() { return false }
-        if !v.IsUnlimited() && *v.Value != *sv.Value { return false }
+        if !ok || !limitValEqual(v, sv) { return false }   // includes EN-4 addon_balance
     }
     return true
 }
 ```
 
-If `effectiveSetUnchanged` returns true, `Recompute` skips the write AND the `TenantEntitlementsChanged` event emission. `IncRecomputeNoop(cause)` is called. No DB write, no network.
+If `effectiveSetUnchanged` returns true, `Recompute` skips the write AND the `tenant_entitlements_changed` event; `recompute_total{outcome="noop"}` is counted via the recompute hook. Outside a transaction it still refreshes the ceiling key's TTL (`SET NX` + `EXPIRE`, R-1).

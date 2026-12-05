@@ -35,7 +35,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/logger"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgmetrics"
-	"github.com/prometheus/client_golang/prometheus/push"
 )
 
 // buildVersion is injected at build time.
@@ -48,6 +47,7 @@ var registry = map[string]jobs.Func{
 	"processed-events-prune": jobs.ProcessedEventsPrune,
 	"quota-reset":            jobs.QuotaReset,
 	"catalog-refresh":        jobs.CatalogRefresh,
+	"shortfall-report":       jobs.ShortfallReport,
 }
 
 func main() {
@@ -78,12 +78,6 @@ func run() int {
 		return 1
 	}
 
-	if os.Getenv("SYSTEM_DATABASE_URL") == "" && !isDevLikeEnv(appEnv) {
-		log.Error("SYSTEM_DATABASE_URL required outside dev — cross-tenant reconciler sweeps will RLS-filter zero rows without it",
-			"app_env", appEnv, "job", jobName)
-		return 1
-	}
-
 	serviceName := envOr("APP_NAME", "commercial-entitlements")
 	bv := envOr("BUILD_VERSION", buildVersion)
 
@@ -95,7 +89,7 @@ func run() int {
 		Logger:       rawLog,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "init tracing: "+err.Error())
+		rawLog.Error("init tracing failed", map[string]interface{}{"error": err.Error()})
 		return 1
 	}
 	sqspipeline.InstallTracingHooks(serviceName)
@@ -156,7 +150,18 @@ func run() int {
 	// Use the BYPASSRLS system pool so cross-tenant sweeps (addon-expiry,
 	// override-expiry, quota-reset) are not filtered to zero rows by RLS.
 	// GUCProvider is nil — the system role does not filter by tenant.
-	pgCfg := pgadapter.SystemPoolConfig(pgadapter.SystemDSNFromEnv(), nil)
+	// The system pool's connection is read by pgcommon (SYSTEM_DATABASE_URL or
+	// SYSTEM_PG_*). Outside dev it is required: the app DSN fallback would
+	// RLS-filter every cross-tenant sweep to zero rows.
+	pgCfg, sysConfigured, pgWarnings := pgadapter.SystemPoolConfigFromEnv(rawLog)
+	if !sysConfigured && !isDevLikeEnv(appEnv) {
+		log.Error("SYSTEM_DATABASE_URL required outside dev — cross-tenant reconciler sweeps will RLS-filter zero rows without it",
+			"app_env", appEnv, "job", jobName)
+		return 1
+	}
+	for _, w := range pgWarnings {
+		log.Warn("postgres config warning", "key", w.Key, "reason", w.Reason)
+	}
 	pgCfg.StatementTimeout = envDuration("RECONCILER_STATEMENT_TIMEOUT", defaultReconcilerStatementTimeout)
 	pgCfg.Logger = pgadapter.NewLoggerAdapter(rawLog)
 	pgCfg.Tracer = gincommon.NewSpanTracer(serviceName)
@@ -313,10 +318,15 @@ func run() int {
 		BatchLimit:             envInt("RECONCILER_BATCH_LIMIT", 500),
 		OutboxRetentionDays:    envInt("OUTBOX_RETENTION_DAYS", 8),
 		ProcessedEventsTTLDays: envInt("PROCESSED_EVENTS_TTL_DAYS", 8),
+		ShortfallReviewDays:    envInt("SHORTFALL_REVIEW_DAYS", jobs.DefaultShortfallReviewDays),
 	}
 
 	res, err := fn(ctx, jctx)
-	pushMetrics(ctx, jobName, log)
+	if shouldPushMetrics(jobName, err) {
+		pushMetrics(ctx, jobName, log)
+	} else {
+		log.Warn("pushgateway push skipped: report job failed, keeping its last values", "job", jobName)
+	}
 	if err != nil {
 		log.Error("reconciler job failed", "job", jobName, "error", err.Error())
 		return 1
@@ -326,19 +336,33 @@ func run() int {
 	return 0
 }
 
+// reportOnlyJobs only publish gauges read from the database. A push replaces
+// the job's whole Pushgateway group, so a failed run would publish the gauges
+// at zero and clear firing alerts; it keeps the last good values instead (the
+// failure itself surfaces through CommercialEntitlementsReconcilerJobFailed).
+var reportOnlyJobs = map[string]bool{"shortfall-report": true}
+
+// shouldPushMetrics reports whether a run's metrics are pushed: always, except
+// for a report-only job that failed.
+func shouldPushMetrics(jobName string, err error) bool {
+	return err == nil || !reportOnlyJobs[jobName]
+}
+
 func pushMetrics(ctx context.Context, jobName string, log port.SlogStyleLogger) {
 	url := os.Getenv("PROMETHEUS_PUSHGATEWAY_URL")
 	if url == "" {
 		return
 	}
 	// Detached from the run's context: a run that used up its deadline must
-	// still push its metrics (e.g. the ENT-D8 deferral gauges).
-	pushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	if err := push.New(url, "commercial-entitlements-reconciler").
-		Grouping("cronjob", jobName).
-		Gatherer(gincommon.MetricsGatherer()).
-		PushContext(pushCtx); err != nil {
+	// still push its metrics (e.g. the ENT-D8 deferral gauges). The push goes
+	// through platform-gincommon (v2.9.0, PGC-2 closed) and replaces the
+	// job's group.
+	if err := gincommon.PushMetrics(context.WithoutCancel(ctx), gincommon.PushConfig{
+		URL:      url,
+		Job:      "commercial-entitlements-reconciler",
+		Grouping: map[string]string{"cronjob": jobName},
+		Timeout:  10 * time.Second,
+	}); err != nil {
 		log.Warn("pushgateway push failed", "job", jobName, "error", err.Error())
 	}
 }

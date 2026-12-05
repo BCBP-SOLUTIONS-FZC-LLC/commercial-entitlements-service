@@ -1,6 +1,6 @@
 # Runbooks: commercial-entitlements alerts
 
-Runbooks for every alert in [`deploy/monitoring/app-alerts.yml`](../../deploy/monitoring/app-alerts.yml), [`deploy/monitoring/slo-rules.yml`](../../deploy/monitoring/slo-rules.yml), and the Helm [`PrometheusRule`](../../deploy/helm/templates/prometheusrule.yaml).
+Runbooks for every alert in [`deploy/observability/app-alerts.yml`](../../deploy/observability/app-alerts.yml), [`deploy/observability/slo-rules.yml`](../../deploy/observability/slo-rules.yml), and the Helm [`PrometheusRule`](../../deploy/helm/templates/prometheusrule.yaml).
 
 Common starting points:
 
@@ -136,6 +136,60 @@ Common starting points:
 2. Check Usage & Metering health and, for `CALLER_NOT_ADMITTED` or connection refusals, its AuthorizationPolicy and NetworkPolicy for the reconciler pods (`app.kubernetes.io/name: commercial-entitlements-reconciler`).
 
 **Mitigate.** Fix Usage & Metering; the next hourly `addon-expiry` run settles and expires the packs. Runbook: LLD §20.7.
+
+### CommercialEntitlementsAddonShortfall
+
+**Meaning.** A Usage & Metering drawdown (ENT-I3) asked for more add-on tokens than the tenant's packs held, beyond the auto-accept tolerance (`SHORTFALL_TOLERANCE_TOKENS`, `SHORTFALL_TOLERANCE_PCT`), and the shortfall is `open` (ENT-D9, ENT-D11). Or more than Helm `shortfallAlert.tenantsPerPeriod` (5) tenants had a shortfall this UTC month, which points at one cause shared across tenants. The gauges come from the hourly `shortfall-report` reconciler job through the Pushgateway; if they never change, check `pushgateway push failed` in that job's logs.
+
+**Triage.**
+1. List the open shortfalls: `GET /api/v1/operator/quota-addon-shortfalls?status=open` (ENT-O6, across tenants).
+2. Many tenants at once: look for a shared cause first. Late or duplicated Usage & Metering records, or Gateway token counts above the reservation (AI team), affect every tenant on the same path.
+
+**Mitigate.** Give each shortfall a disposition with ENT-O7 (`accepted_loss`, `entitlement_correction`, `metering_correction` or `billing_escalation`). The gauges update on the next `shortfall-report` run (:45). Runbook: LLD §20.
+
+### CommercialEntitlementsAddonShortfallEscalated
+
+**Meaning.** An unresolved shortfall is flagged `escalated`: one shortfall of at least `SHORTFALL_HIGH_VALUE_TOKENS`, or at least `SHORTFALL_REPEAT_COUNT` shortfalls for one tenant within `SHORTFALL_REPEAT_WINDOW_MONTHS` (QAS-7, ENT-D12). Escalated shortfalls are never auto-accepted.
+
+**Triage.** `GET /api/v1/operator/quota-addon-shortfalls?status=open` and look for `escalated: true`. Identify the cause's owner: the AI team for Gateway token counts, Usage & Metering for late records.
+
+**Mitigate.** Review with Commercial, then record the disposition with ENT-O7. A pattern across tenants in one period is an incident, not a per-tenant fix.
+
+### CommercialEntitlementsAddonShortfallsUnresolved
+
+**Meaning.** At least one shortfall has stayed `open` or `under_review` for longer than `SHORTFALL_REVIEW_DAYS` (7). QAS-3 requires a formal disposition for every shortfall.
+
+**Triage.** `GET /api/v1/operator/quota-addon-shortfalls?status=under_review` and `?status=open`; the oldest come last on each page.
+
+**Mitigate.** Finish the review and record the disposition with ENT-O7. The overdue count drops on the next `shortfall-report` run.
+
+---
+
+## Dependencies
+
+### CommercialEntitlementsUpstreamErrors
+
+**Meaning.** Outbound calls to one dependency fail with a 5xx, a timeout or a transport error at more than Helm `upstreamErrorAlert.ratePerSecond` (0.1/s) for 2 minutes (`commercial_entitlements_dependency_request_seconds_count{outcome="error"}`, server pods). 4xx answers are `outcome="failure"` and do not count.
+- `iam-org-membership` (I-17 plan-context): recomputes fail, so consumed events retry towards their DLQ and ENT-I1b returns errors.
+- `iam-catalog-admin` (CAT-I2): plan reads fail on a Valkey miss.
+- Server calls only. Reconciler calls (UM-I2 settlement, the jobs' I-17 and CAT-I2 reads) are pushed through the Pushgateway, where `rate()` is not meaningful: UM-I2 failures raise `CommercialEntitlementsAddonExpiryDeferred`, failed jobs `CommercialEntitlementsReconcilerJobFailed`. Their per-run counts are on the dashboard.
+
+**Triage.**
+1. Check the dependency's own health and alerts.
+2. From our pods: DNS, the NetworkPolicy egress (port 8080) and the mesh (Istio sidecar, the dependency's AuthorizationPolicy for our principal).
+3. Loki: `{service="commercial-entitlements"} |= "iam:"` or `|= "usage-metering:"` for the failing calls.
+
+**Mitigate.** Restore the dependency. Consumed events redeliver and recompute once it answers; rebuild a tenant left behind with ENT-I1b.
+
+### CommercialEntitlementsConsumerLag
+
+**Meaning.** The p99 time from an event's creation to its first receipt on one of our queues is above Helm `consumerLagAlert.p99Seconds` (60 s) for 5 minutes (`platform_event_propagation_seconds`, emitted by platform-events). Entitlements trail Billing, Core or Catalog by that much. It includes the producer's outbox delay and clock skew.
+
+**Triage.**
+1. `platform_queue_depth{queue=...}` rising: we consume too slowly. Check consumer errors (`platform_messages_failed_total`), recompute latency and the I-17 dependency.
+2. Depth flat but lag high: the delay is upstream, in the producer's outbox or SNS. Tell the producing team.
+
+**Mitigate.** Fix the failing dependency or scale the server (HPA); raise `SQS_*_CONCURRENCY` for the slow queue if recomputes are healthy but serial.
 
 ---
 

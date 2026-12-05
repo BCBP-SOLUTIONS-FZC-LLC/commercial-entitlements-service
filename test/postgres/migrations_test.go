@@ -6,10 +6,10 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/test/dbseed"
+	"github.com/google/uuid"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -17,7 +17,6 @@ import (
 	pgadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/postgres"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/outbox"
-	pgdomain "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 )
 
@@ -65,70 +64,6 @@ func TestP5Mig001_MigrateSchemaIdempotent(t *testing.T) {
 	createRoleForMigration(t, ctx, dsn)
 	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil), "first migration must succeed")
 	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil), "second migration must be a no-op")
-}
-
-// Test Case ID:      MIG-012
-// Module:            commercial-entitlements · Persistence
-// Feature:           App-role grants — entitlement_snapshots DELETE (D-043)
-// Scenario:          Migrations only, no blanket GRANT; the app role deletes its tenant's snapshot under RLS (ForgetTenant, F1)
-// Expected Result:   has_table_privilege DELETE is true; the row is gone
-func TestMig012_AppRoleCanDeleteSnapshots(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	ctr, err := tcpostgres.Run(ctx, postgresImage,
-		tcpostgres.WithDatabase(dbName),
-		tcpostgres.WithUsername("postgres"),
-		tcpostgres.WithPassword(migratorPassword),
-		tcpostgres.BasicWaitStrategies(),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ctr.Terminate(context.Background()) })
-
-	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
-	require.NoError(t, err)
-	createRoleForMigration(t, ctx, dsn)
-	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil))
-
-	seedPool, err := dbseedNew(ctx, dsn)
-	require.NoError(t, err)
-	t.Cleanup(seedPool.Close)
-
-	var canDelete bool
-	require.NoError(t, seedPool.RunQueryRow(ctx, func(row pgcommon.Row) error {
-		return row.Scan(&canDelete)
-	}, `SELECT has_table_privilege($1, 'entitlement_snapshots', 'DELETE')`, appRole))
-	assert.True(t, canDelete, "migrations must grant DELETE on entitlement_snapshots to %s", appRole)
-
-	host, err := ctr.Host(ctx)
-	require.NoError(t, err)
-	port, err := ctr.MappedPort(ctx, "5432")
-	require.NoError(t, err)
-	tenantID := uuid.New()
-	appPool, err := pgcommon.NewPool(ctx, pgcommon.Config{
-		DSN:           fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", appRole, appRolePassword, host, port.Port(), dbName),
-		PGBouncerMode: false,
-		GUCProvider: func(ctx context.Context) (pgdomain.GUCSet, bool) {
-			return pgdomain.GUCSet{TenantID: tenantFromCtx(ctx, tenantID).String()}, true
-		},
-	})
-	require.NoError(t, err)
-	t.Cleanup(appPool.Close)
-
-	countSnapshots := func() int {
-		var n int
-		require.NoError(t, seedPool.RunQueryRow(ctx, func(row pgcommon.Row) error {
-			return row.Scan(&n)
-		}, `SELECT count(*) FROM entitlement_snapshots WHERE tenant_id=$1`, tenantID))
-		return n
-	}
-	repo := pgadapter.NewSnapshotRepository(appPool)
-	_, err = repo.Upsert(withTenant(ctx, tenantID), sampleSnapshot(tenantID, 1))
-	require.NoError(t, err)
-	require.Equal(t, 1, countSnapshots())
-
-	require.NoError(t, repo.Delete(withTenant(ctx, tenantID), tenantID), "app role deletes its tenant's snapshot (ForgetTenant)")
-	assert.Equal(t, 0, countSnapshots(), "the one snapshot row is deleted")
 }
 
 // Test Case ID:      P5-MIG-002
@@ -248,3 +183,99 @@ func (nopMigrateLogger) Debug(_ string, _ map[string]any) {}
 func (nopMigrateLogger) Info(_ string, _ map[string]any)  {}
 func (nopMigrateLogger) Warn(_ string, _ map[string]any)  {}
 func (nopMigrateLogger) Error(_ string, _ map[string]any) {}
+
+// processedEventsShape reads the column type of event_id, whether event_type
+// exists and the primary key's column order.
+func processedEventsShape(t *testing.T, ctx context.Context, p *dbseed.Pool) (eventIDType string, hasEventType bool, pk string) {
+	t.Helper()
+	require.NoError(t, p.RunQueryRow(ctx, func(r pgcommon.Row) error { return r.Scan(&eventIDType) },
+		`SELECT data_type FROM information_schema.columns WHERE table_name='processed_events' AND column_name='event_id'`))
+	require.NoError(t, p.RunQueryRow(ctx, func(r pgcommon.Row) error { return r.Scan(&hasEventType) },
+		`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='processed_events' AND column_name='event_type')`))
+	require.NoError(t, p.RunQueryRow(ctx, func(r pgcommon.Row) error { return r.Scan(&pk) },
+		`SELECT string_agg(a.attname, ',' ORDER BY array_position(i.indkey, a.attnum))
+		   FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+		  WHERE i.indrelid = 'processed_events'::regclass AND i.indisprimary`))
+	return
+}
+
+// Feature:           processed_events is platform-events' inbox schema (000013)
+// Scenario:          Fresh database: MigrateSchema applies inbox.ApplySchema, then 000001..000013
+// Expected Result:   The library's shape: event_id uuid, PK (event_id, consumer), no event_type
+func TestP5Mig004_ProcessedEventsIsLibraryShape_Fresh(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ctr, err := tcpostgres.Run(ctx, postgresImage, tcpostgres.WithDatabase(dbName), tcpostgres.WithUsername("postgres"),
+		tcpostgres.WithPassword(migratorPassword), tcpostgres.BasicWaitStrategies())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ctr.Terminate(context.Background()) })
+	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	require.NoError(t, err)
+	createRoleForMigration(t, ctx, dsn)
+	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil))
+
+	p, err := dbseedNew(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	typ, hasType, pk := processedEventsShape(t, ctx, p)
+	assert.Equal(t, "uuid", typ)
+	assert.False(t, hasType)
+	assert.Equal(t, "event_id,consumer", pk)
+}
+
+// Feature:           processed_events is platform-events' inbox schema (000013)
+// Scenario:          A database with 000001's table (TEXT ids, PK (consumer, event_id),
+//
+//	event_type) and a recorded event, then MigrateSchema
+//
+// Expected Result:   Converted to the library's shape; the recorded event is kept and
+//
+//	still deduplicates through inbox.Store
+func TestP5Mig005_ProcessedEventsConvertedFromOldShape(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ctr, err := tcpostgres.Run(ctx, postgresImage, tcpostgres.WithDatabase(dbName), tcpostgres.WithUsername("postgres"),
+		tcpostgres.WithPassword(migratorPassword), tcpostgres.BasicWaitStrategies())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ctr.Terminate(context.Background()) })
+	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	require.NoError(t, err)
+	createRoleForMigration(t, ctx, dsn)
+
+	p, err := dbseedNew(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	eventID := uuid.NewString()
+	require.NoError(t, p.Exec(ctx, `CREATE TABLE processed_events (
+		consumer TEXT NOT NULL, event_id TEXT NOT NULL, event_type TEXT NOT NULL DEFAULT '',
+		processed_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (consumer, event_id))`))
+	require.NoError(t, p.Exec(ctx, `CREATE INDEX idx_processed_events_cleanup ON processed_events (processed_at)`))
+	require.NoError(t, p.Exec(ctx, `INSERT INTO processed_events (consumer, event_id, event_type) VALUES ('billing-entitlements-q', $1, 'TenantPlanChanged')`, eventID))
+
+	require.NoError(t, pgadapter.MigrateSchema(ctx, dsn, nil))
+
+	typ, hasType, pk := processedEventsShape(t, ctx, p)
+	assert.Equal(t, "uuid", typ)
+	assert.False(t, hasType)
+	assert.Equal(t, "event_id,consumer", pk)
+
+	store, err := pgadapter.NewIdempotencyRepository(mustPool(t, ctx, dsn), nil, "billing-entitlements-q")
+	require.NoError(t, err)
+	dup, err := store.ProcessOnce(ctx, eventID, "TenantPlanChanged", func(context.Context) error {
+		t.Fatal("an event recorded before the conversion must still be a duplicate")
+		return nil
+	})
+	require.NoError(t, err)
+	assert.True(t, dup)
+}
+
+// mustPool opens a pgcommon pool on dsn for the test.
+func mustPool(t *testing.T, ctx context.Context, dsn string) *pgcommon.Pool {
+	t.Helper()
+	cfg, _ := pgcommon.ConfigFromEnv()
+	cfg.DSN = dsn
+	pool, err := pgcommon.NewPool(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
+}

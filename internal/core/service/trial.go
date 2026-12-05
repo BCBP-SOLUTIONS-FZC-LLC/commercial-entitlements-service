@@ -100,8 +100,9 @@ func (s *TrialService) AssignTrialProfile(ctx context.Context, req port.AssignTr
 		recordAudit(txCtx, s.log, port.AuditEntry{
 			TenantID: &req.TenantID,
 			// Agreed with Audit Log (D-32), ships in iam-audit-log v0.6.0;
-			// until that release is deployed AL-5 answers 422 and
-			// platform-audit parks the row for requeue.
+			// until that release is deployed AL-5 answers 422
+			// UNKNOWN_ENTRY_TYPE and platform-audit keeps the row pending
+			// and retries it, so it delivers once the release is deployed.
 			EntryType:       "config.trial_assignment.set",
 			Action:          "set",
 			SourceEventType: "TrialAssignmentSet",
@@ -206,8 +207,9 @@ func (s *TrialService) RemoveTrialOverride(ctx context.Context, req port.RemoveT
 		return nil
 	})
 	if errors.Is(txErr, domain.ErrTrialOverrideNotFound) {
-		// LLD ENT-O4 DELETE / §17: no trial override for (tenant_id, key) → 404 override_not_found.
-		return domain.NewError(domain.ErrOverrideNotFound, "trial override not found")
+		// LLD ENT-O4 DELETE: no trial override for (tenant_id, key) → 404,
+		// wire code TRIAL_OVERRIDE_NOT_FOUND (docs/errors.md).
+		return domain.NewError(domain.ErrTrialOverrideNotFound, "trial override not found")
 	}
 	if txErr != nil {
 		return txErr
@@ -229,7 +231,25 @@ func (s *TrialService) ListTrialOverrides(ctx context.Context, tenantID uuid.UUI
 // PurgeTrialForTenant removes all trial data (called on TenantConverted / TenantOffboarded).
 func (s *TrialService) PurgeTrialForTenant(ctx context.Context, tenantID uuid.UUID) error {
 	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
-	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
+	if err := s.DeleteTrialDataForTenant(ctx, tenantID); err != nil {
+		return err
+	}
+
+	if _, err := s.effectSvc.Recompute(ctx, tenantID, domain.CauseTenantLifecycle); err != nil {
+		s.logger().Warn("purge trial: recompute failed",
+			map[string]interface{}{"tenant_id": tenantID, "error": err.Error()})
+	}
+	return nil
+}
+
+// DeleteTrialDataForTenant deletes the tenant's trial overrides and trial
+// assignment in one transaction (the caller's, when it joins one) and does not
+// recompute. The lifecycle consumers use it inside their inbox transaction and
+// recompute once themselves, so no nested recompute calls I-17 or can emit
+// TenantEntitlementsChanged mid-purge (LLD §15.2 step 8).
+func (s *TrialService) DeleteTrialDataForTenant(ctx context.Context, tenantID uuid.UUID) error {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
+	return s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.trials.DeleteAllOverrides(txCtx, tenantID); err != nil {
 			return fmt.Errorf("delete trial overrides: %w", err)
 		}
@@ -238,15 +258,6 @@ func (s *TrialService) PurgeTrialForTenant(ctx context.Context, tenantID uuid.UU
 		}
 		return nil
 	})
-	if txErr != nil {
-		return txErr
-	}
-
-	if _, err := s.effectSvc.Recompute(ctx, tenantID, domain.CauseTenantLifecycle); err != nil {
-		s.logger().Warn("purge trial: recompute failed",
-			map[string]interface{}{"tenant_id": tenantID, "error": err.Error()})
-	}
-	return nil
 }
 
 // trialAssignmentAuditKey returns a v5 UUID idempotency key for one ENT-O3

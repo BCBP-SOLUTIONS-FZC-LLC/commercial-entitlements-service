@@ -12,7 +12,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: prometheus-adapter-custom-metrics-commercial-entitlements
-  namespace: monitoring
+  namespace: observability   # prometheus-adapter runs with Prometheus
 data:
   config.yaml: |
     rules:

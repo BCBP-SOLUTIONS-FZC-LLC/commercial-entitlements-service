@@ -26,7 +26,7 @@ func umRouter(umPrincipal string) *Router {
 	return NewRouter(RouterConfig{
 		GinConfig:              gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler:     NewEntitlementHandler(&fakeEffectiveSvc{}),
-		OverrideHandler:        NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
+		OverrideHandler:        NewOverrideHandler(&fakeOverrideSvc{}),
 		AddonHandler:           NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:       NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:           NewTrialHandler(&fakeTrialSvc{}),
@@ -44,8 +44,6 @@ func drawdownRequest(xfcc, token string) *http.Request {
 	req := httptest.NewRequest(http.MethodPost,
 		"/api/v1/internal/tenants/"+uuid.NewString()+"/entitlements/drawdown", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-user-id", uuid.NewString())   // D-016 identity (merge)
-	req.Header.Set("x-tenant-id", uuid.NewString()) // D-016 identity (merge)
 	if xfcc != "" {
 		req.Header.Set(headerXFCC, xfcc)
 	}
@@ -114,14 +112,10 @@ func TestUsageMeteringPrincipal_OtherInternalRoutes(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/"+tenant+"/entitlements", nil)
 	req.Header.Set(headerXFCC, umXFCC)
-	req.Header.Set("x-user-id", uuid.NewString())   // D-016 identity (merge)
-	req.Header.Set("x-tenant-id", uuid.NewString()) // D-016 identity (merge)
 	assert.Equal(t, http.StatusOK, serve(r, req).Code)
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/"+tenant+"/plans/current", nil)
 	req.Header.Set(headerServiceToken, "t")
-	req.Header.Set("x-user-id", uuid.NewString())   // D-016 identity (merge)
-	req.Header.Set("x-tenant-id", uuid.NewString()) // D-016 identity (merge)
 	w := serve(r, req)
 	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
 	assert.NotEqual(t, http.StatusForbidden, w.Code)

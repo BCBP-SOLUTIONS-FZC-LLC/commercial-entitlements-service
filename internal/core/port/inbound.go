@@ -65,6 +65,18 @@ type AddonForfeiter interface {
 	ForfeitAddonsAtPurge(ctx context.Context, tenantID uuid.UUID) (int, error)
 }
 
+// OverridePurger deletes a purged tenant's subscription overrides (LLD §15.2
+// step 1). Consumers of TenantMembershipsPurged depend on this narrow
+// interface only.
+type OverridePurger interface {
+	// PurgeOverridesForTenant deletes every entitlement_overrides row of the
+	// tenant in the caller's transaction, appending a "removed" history row
+	// (history is retained, B-2) and a config.entitlement_override.removed
+	// AL-5 entry for each. Idempotent: a second call finds no override.
+	// Returns the number of overrides deleted.
+	PurgeOverridesForTenant(ctx context.Context, tenantID uuid.UUID) (int, error)
+}
+
 // ShortfallService lists and resolves quota shortfalls.
 type ShortfallService interface {
 	ListShortfalls(ctx context.Context, tenantID uuid.UUID, statusFilter []domain.ShortfallStatus) ([]domain.QuotaAddonShortfall, error)
@@ -91,6 +103,9 @@ type TrialService interface {
 	GetTrialAssignment(ctx context.Context, tenantID uuid.UUID) (*domain.TenantTrialAssignment, error)
 	ListTrialOverrides(ctx context.Context, tenantID uuid.UUID) ([]domain.TrialEntitlementOverride, error)
 	PurgeTrialForTenant(ctx context.Context, tenantID uuid.UUID) error
+	// DeleteTrialDataForTenant deletes the trial assignment and trial
+	// overrides without recomputing (lifecycle consumers recompute once).
+	DeleteTrialDataForTenant(ctx context.Context, tenantID uuid.UUID) error
 }
 
 // ── Request types ──────────────────────────────────────────────────────────
@@ -103,9 +118,6 @@ type SetOverrideRequest struct {
 	Reason    string
 	SetBy     uuid.UUID
 	ExpiresAt *time.Time
-	// RecordVersion is the version the caller last read (LLD ENT-O1, §9.1):
-	// 0 for a new override, otherwise the stored record_version.
-	RecordVersion int64
 }
 
 // RemoveOverrideRequest identifies which override to delete.

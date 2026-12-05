@@ -122,6 +122,11 @@ jobs:
       - name: Database access check
         run: bash .github/scripts/check-database-access.sh
 
+      # Logs, metrics and traces go through platform-gincommon only: no other
+      # logger, no stdout/stderr writes, no direct Prometheus or OpenTelemetry.
+      - name: Telemetry check
+        run: bash .github/scripts/check-telemetry.sh
+
       - name: Format check
         run: |
           unformatted=$(gofmt -l .)
@@ -154,12 +159,12 @@ jobs:
           fi
 
       # Enforce digest-pinned FROM lines in the Dockerfile. Floating tags (e.g.
-      # golang:1.26-alpine without @sha256:...) can be silently overwritten by
+      # golang:1.27-alpine without @sha256:...) can be silently overwritten by
       # upstream maintainers, breaking supply-chain guarantees.
       - name: Dockerfile base image digest check
         run: |
           if grep -E '^FROM [^ @]+:[^ @]+( AS .+)?$' Dockerfile; then
-            echo "::error file=Dockerfile,title=Unpinned base image::Dockerfile FROM lines must use digest-pinned references (e.g. golang:1.26-alpine@sha256:...). Run 'make pin-base-images' to update."
+            echo "::error file=Dockerfile,title=Unpinned base image::Dockerfile FROM lines must use digest-pinned references (e.g. golang:1.27-alpine@sha256:...). Run 'make pin-base-images' to update."
             exit 1
           fi
           echo "Dockerfile base images are digest-pinned."

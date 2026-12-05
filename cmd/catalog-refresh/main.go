@@ -59,7 +59,7 @@ func main() {
 		Logger:       rawLog,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "init tracing: "+err.Error())
+		rawLog.Error("init tracing failed", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 	defer shutdownTracing()
@@ -90,13 +90,12 @@ func main() {
 	for _, w := range pgCfgWarnings {
 		rawLog.Warn("postgres config warning", map[string]any{"key": w.Key, "reason": w.Reason})
 	}
-	pgCfg.DSN = pgadapter.DSNFromEnv()
 	pgCfg.GUCProvider = pgadapter.TenantGUCProvider
 	pgCfg.Logger = pgadapter.NewLoggerAdapter(rawLog)
 	pgCfg.Tracer = gincommon.NewSpanTracer(cfg.ServiceName)
 	pool, err := pgcommon.NewPool(context.Background(), pgCfg)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "connect postgres: "+err.Error())
+		rawLog.Error("connect postgres failed", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 	defer pool.Close()
@@ -105,9 +104,9 @@ func main() {
 	defer func() { _ = cache.Close() }()
 
 	tempAddr := envOr("TEMPORAL_HOST_PORT", "localhost:7233")
-	tc, err := temporalclient.Dial(temporalclient.Options{HostPort: tempAddr})
+	tc, err := temporalclient.Dial(temporalclient.Options{HostPort: tempAddr, Logger: temporaladapter.NewLogger(rawLog)})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "connect temporal: "+err.Error())
+		rawLog.Error("connect temporal failed", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 	defer tc.Close()
@@ -134,7 +133,7 @@ func main() {
 	ctx := context.Background()
 	planCodes, err := catalogCacheRepo.ListPlanCodes(ctx)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "list plans: "+err.Error())
+		rawLog.Error("list plans failed", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 

@@ -60,9 +60,16 @@ type DomainError struct {
 	Code    string
 	Message string
 	Cause   error
-	// Details is a free-form map serialised into the response body. Used for
-	// error-specific context — quota_ceiling on ErrInvalidValue, etc.
+	// Details is a free-form map of error-specific context (quota_ceiling on
+	// ErrInvalidValue, conflict on ErrBillingRefAlreadyClaimed). The HTTP
+	// adapter sends it as RFC 9457 extension members; keys must be safe for
+	// clients (no error text, no secrets).
 	Details map[string]any
+	// Field is the request field (JSON name) a validation error is about, when
+	// the sentinel alone does not say which (e.g. tokens_required is
+	// total_tokens on ENT-O5 and tokens_consumed on ENT-I3). Empty: the HTTP
+	// adapter uses the sentinel's default field, if it has one.
+	Field string
 }
 
 func (e *DomainError) Error() string { return e.Code + ": " + e.Message }
@@ -72,6 +79,12 @@ func (e *DomainError) Unwrap() error { return e.Cause }
 // wire Code is the sentinel's string value.
 func NewError(sentinel error, message string) *DomainError {
 	return &DomainError{Code: sentinel.Error(), Message: message, Cause: sentinel}
+}
+
+// WithField names the request field a validation error is about. Chainable.
+func (e *DomainError) WithField(field string) *DomainError {
+	e.Field = field
+	return e
 }
 
 // WithDetails attaches structured detail fields to the error body. Chainable.

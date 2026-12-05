@@ -1,31 +1,31 @@
 flowchart TD
-    subgraph outbound["Outbound — TenantEntitlementsChanged"]
-        SVC["EntitlementsService\nPublish(ctx, event)"]
-        PUB["eventbus.Publisher\nEnqueueOrdered(tx, event)\nadvisory lock per tenantID\nplain JSON in outbox_events\nEVT-10: atomic with snapshot write"]
+    subgraph outbound["Outbound — tenant_entitlements_changed"]
+        SVC["EffectiveSetService.Recompute\nport.EventPublisher.Enqueue(txCtx, event)"]
+        PUB["eventbus.Publisher\nEnqueue → outbox.Enqueue(tx, envelope)\nschema-validated plain JSON in outbox_events\nactor commercial-system\nEVT-10: atomic with snapshot write"]
         OUTBOX[("outbox_events\n(PostgreSQL)")]
-        RUNNER["outbox.Runner\npoll every OUTBOX_POLL_INTERVAL=500ms\nclaim batch, GlueCodec.Encode\nmark_published on success\ndead-letter after OUTBOX_RETENTION_DAYS"]
-        SNS["SNS\ncommercial-entitlements-events\n(1 topic, 1 Glue registry)"]
+        RUNNER["outbox.Runner\npoll every OUTBOX_POLL_INTERVAL (Helm 500ms)\nclaim batch, GlueCodec.Encode\nmark_published on success\ndead-letter after OUTBOX_MAX_ATTEMPTS"]
+        SNS["SNS entitlement-events\n(1 topic; Glue registry commercial-entitlements-events)"]
         DEAD[("outbox_dead_letters")]
     end
 
     subgraph inbound["Inbound — 4 SQS consumers"]
-        BQ["billing-entitlements-q\nInboundBillingAddonPurchaseEvent · InboundBillingPlanChangedEvent\nInboundBillingSubscriptionCancelledEvent · InboundBillingReactivatedEvent\n(addon purchase/refund, plan change, cancel, reactivate)"]
-        TQ["tenant-entitlements-q\nInboundTenantEvent\n(state change: suspended/cancelled/active)"]
-        CQ["catalog-entitlements-q\nInboundCatalogEvent\n(plan catalog changed)"]
-        MQ["membership-entitlements-q\nInboundMembershipEvent\n(seat/role change → recompute trigger)"]
-        PIPE["sqspipeline\nGlueDecodeCodec → strip 18-byte header\nDLQ router (EVT-14/15 guards)\ninbox.ProcessOnce (processed_events)"]
-        HANDLERS["consumer/\nbilling_consumer.go\ntenant_consumer.go\ncatalog_consumer.go\nmembership_consumer.go"]
+        BQ["billing-entitlements-q\nTenantPlanChanged · TenantSubscriptionCancelled · TenantReactivated\nTenantQuotaAddOnChanged (purchase / refund)"]
+        TQ["tenant-entitlements-q\nTenantIdentityProvisioned · TenantSubscriptionUpdated\nTenantSuspended · TenantReactivated · TrialExpired → Recompute\nTenantMembershipsPurged · TenantConverted · TenantOffboarded → offboard"]
+        CQ["catalog-entitlements-q\nPlanCatalogChanged\n(invalidate + refresh plan, Temporal fan-out)"]
+        MQ["membership-entitlements-q\nTenantMembershipsPurged (forfeit packs, E-9)\nTenantStateChanged → Recompute"]
+        PIPE["sqspipeline\nGlueDecodeCodec → strip 18-byte header\nconsumed-schema validation, DLQ forwarding"]
+        HANDLERS["consumer/\nbilling_consumer.go · tenant_consumer.go\ncatalog_consumer.go · membership_consumer.go\nprocessOnce → inbox.ProcessOnce (processed_events)"]
     end
 
     SVC --> PUB
     PUB --> OUTBOX
     OUTBOX --> RUNNER
     RUNNER -->|success| SNS
-    RUNNER -->|max retries| DEAD
+    RUNNER -->|max attempts| DEAD
 
     BQ --> PIPE
     TQ --> PIPE
     CQ --> PIPE
     MQ --> PIPE
-    PIPE -->|deduped, validated| HANDLERS
-    HANDLERS -->|trigger recompute| SVC
+    PIPE -->|validated| HANDLERS
+    HANDLERS -->|deduped; trigger recompute| SVC

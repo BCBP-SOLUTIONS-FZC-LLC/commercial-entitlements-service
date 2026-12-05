@@ -81,18 +81,38 @@ var ErrNoSchema = errors.New("no schema")
 // dead-letter. GlueDecodeCodec only strips the header; plain-JSON envelopes
 // never reach it, and schema validation stays with this service's own
 // consumed schemas (Handler's validator).
+//
+// platform-events builds the SQS client from env (region AWS_REGION, endpoint
+// AWS_ENDPOINT_URL), so this service holds no SQS client of its own.
 func NewConsumer(
+	env eventcfg.SQSConfigEnv,
+	handlerFn events.Handler,
+	dlq events.DLQPublisher,
+	log port.Logger,
+) (events.Consumer, error) {
+	return events.NewSQSConsumer(eventcfg.SQSConfigFromEnv(env, log), handlerFn, consumerOptions(env, dlq)...)
+}
+
+// NewConsumerWithClient is NewConsumer on a given SQS client (tests: a stub
+// or an emulator client).
+func NewConsumerWithClient(
 	env eventcfg.SQSConfigEnv,
 	sqsClient events.SQSClientLike,
 	handlerFn events.Handler,
 	dlq events.DLQPublisher,
 	log port.Logger,
 ) (events.Consumer, error) {
+	return events.NewSQSConsumerWithClient(eventcfg.SQSConfigFromEnv(env, log), sqsClient, handlerFn, consumerOptions(env, dlq)...)
+}
+
+// consumerOptions are the platform-events options every consumer of this
+// service uses: the env-derived ones, Glue decoding and DLQ forwarding.
+func consumerOptions(env eventcfg.SQSConfigEnv, dlq events.DLQPublisher) []events.ConsumerOption {
 	opts := append(eventcfg.SQSConsumerOptions(env), events.WithConsumerCodec(events.GlueDecodeCodec{}))
 	if dlq != nil {
 		opts = append(opts, events.WithDLQForwarding(dlq))
 	}
-	return events.NewSQSConsumerWithClient(eventcfg.SQSConfigFromEnv(env, log), sqsClient, handlerFn, opts...)
+	return opts
 }
 
 // EnvForQueue builds per-queue SQS config by overlaying the queue URL and

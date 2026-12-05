@@ -391,7 +391,7 @@ func TestAuditEntries_ShortfallAutoAccepted(t *testing.T) {
 	}))
 	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 10_000, PeriodStart: monthStartOf(now),
+		TokensConsumed: 10_000, PeriodStart: now,
 	})
 	require.NoError(t, err)
 	require.Len(t, rec.entries, 1)

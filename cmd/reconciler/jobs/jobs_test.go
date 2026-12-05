@@ -78,6 +78,9 @@ func (r *stubOverrideRepo) ListExpired(_ context.Context, _ time.Time) ([]domain
 func (r *stubOverrideRepo) Delete(_ context.Context, _ uuid.UUID, _ domain.LimitKey) error {
 	return r.deleteErr
 }
+func (r *stubOverrideRepo) DeleteAllForTenant(_ context.Context, _ uuid.UUID) ([]domain.Override, error) {
+	return nil, r.deleteErr
+}
 func (r *stubOverrideRepo) InsertHistory(_ context.Context, _ *domain.OverrideHistory) error {
 	return nil
 }

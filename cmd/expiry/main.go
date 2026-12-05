@@ -42,7 +42,7 @@ func main() {
 		Logger:       log,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "init tracing: "+err.Error())
+		log.Error("init tracing failed", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 	defer shutdownTracing()
@@ -51,7 +51,7 @@ func main() {
 	port.SetTraceExtractor(gincommon.SpanTraceID)
 
 	tempAddr := envOr("TEMPORAL_HOST_PORT", "localhost:7233")
-	tc, err := temporalclient.Dial(temporalclient.Options{HostPort: tempAddr})
+	tc, err := temporalclient.Dial(temporalclient.Options{HostPort: tempAddr, Logger: temporaladapter.NewLogger(log)})
 	if err != nil {
 		log.Error("connect temporal", map[string]any{"error": err.Error()})
 		os.Exit(1)

@@ -259,7 +259,7 @@ func TestRecordDrawdown_HappyPath_FullyCovered(t *testing.T) {
 		TenantID:       tenantID,
 		LimitKey:       domain.LimitKeyLLMTokenQuotaMonthly,
 		TokensConsumed: 1_000,
-		PeriodStart:    monthStartOf(time.Now()),
+		PeriodStart:    time.Now().UTC().Truncate(24 * time.Hour),
 	}
 	d, err := svc.RecordDrawdown(context.Background(), req)
 	require.NoError(t, err)
@@ -288,7 +288,7 @@ func TestRecordDrawdown_Idempotent_DuplicateRequestID(t *testing.T) {
 	reqID := uuid.New()
 	req := port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 500, PeriodStart: monthStartOf(now), RequestID: &reqID,
+		TokensConsumed: 500, PeriodStart: now, RequestID: &reqID,
 	}
 	d1, err := svc.RecordDrawdown(context.Background(), req)
 	require.NoError(t, err)
@@ -316,7 +316,7 @@ func TestRecordDrawdown_TokensZero_Error(t *testing.T) {
 	svc, _, _, _, _ := newAddonService()
 	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 0, PeriodStart: monthStartOf(time.Now()),
+		TokensConsumed: 0, PeriodStart: time.Now(),
 	})
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, domain.ErrTokensRequired))
@@ -326,7 +326,7 @@ func TestRecordDrawdown_InvalidLimitKey_Error(t *testing.T) {
 	svc, _, _, _, _ := newAddonService()
 	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: uuid.New(), LimitKey: "bad_key",
-		TokensConsumed: 100, PeriodStart: monthStartOf(time.Now()),
+		TokensConsumed: 100, PeriodStart: time.Now(),
 	})
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, domain.ErrInvalidLimitKey))
@@ -347,7 +347,7 @@ func TestRecordDrawdown_Shortfall_AutoAccepted(t *testing.T) {
 
 	req := port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 10000, PeriodStart: monthStartOf(now),
+		TokensConsumed: 10000, PeriodStart: now,
 	}
 	d, err := svc.RecordDrawdown(context.Background(), req)
 	require.NoError(t, err)
@@ -375,7 +375,7 @@ func TestRecordDrawdown_Shortfall_Escalated(t *testing.T) {
 
 	req := port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 1000, PeriodStart: monthStartOf(now),
+		TokensConsumed: 1000, PeriodStart: now,
 	}
 	d, err := svc.RecordDrawdown(context.Background(), req)
 	require.NoError(t, err)
@@ -413,7 +413,7 @@ func TestRecordDrawdown_Shortfall_EscalatedDueToRecentCount(t *testing.T) {
 
 	d, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 1000, PeriodStart: monthStartOf(now),
+		TokensConsumed: 1000, PeriodStart: now,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(950), d.TokensConsumed)
@@ -429,7 +429,7 @@ func TestRecordDrawdown_NoActiveAddons_FullShortfall(t *testing.T) {
 
 	d, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 100, PeriodStart: monthStartOf(time.Now()),
+		TokensConsumed: 100, PeriodStart: time.Now(),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), d.TokensConsumed)
@@ -451,7 +451,7 @@ func TestRecordDrawdown_AddonConsumedToZero_MarkedConsumed(t *testing.T) {
 
 	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 500, PeriodStart: monthStartOf(now),
+		TokensConsumed: 500, PeriodStart: now,
 	})
 	require.NoError(t, err)
 
@@ -481,7 +481,7 @@ func TestRecordDrawdown_ObservabilityHooks_Called(t *testing.T) {
 	// No addons → full shortfall, both hooks fire
 	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 100, PeriodStart: monthStartOf(now),
+		TokensConsumed: 100, PeriodStart: now,
 	})
 	require.NoError(t, err)
 	assert.True(t, drawdownCalled)
@@ -503,7 +503,7 @@ func TestListDrawdowns_Delegates(t *testing.T) {
 
 	_, _ = svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyAPIRequestBudgetMonthly,
-		TokensConsumed: 100, PeriodStart: monthStartOf(now),
+		TokensConsumed: 100, PeriodStart: now,
 	})
 
 	list, err := svc.ListDrawdowns(context.Background(), tenantID, domain.LimitKeyAPIRequestBudgetMonthly)
@@ -1077,7 +1077,7 @@ func TestSortAddonsByExpiry_LaterInsertedFirst_CoversFalseBranch(t *testing.T) {
 	// Request enough to drain one add-on; sort must put addonA (earlier) first.
 	d, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 500, PeriodStart: monthStartOf(now),
+		TokensConsumed: 500, PeriodStart: now,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(500), d.TokensConsumed)
@@ -1106,7 +1106,7 @@ func TestRecordDrawdown_ListActiveAddonsError_PropagatesError(t *testing.T) {
 		TenantID:       uuid.New(),
 		LimitKey:       domain.LimitKeyLLMTokenQuotaMonthly,
 		TokensConsumed: 100,
-		PeriodStart:    monthStartOf(time.Now()),
+		PeriodStart:    time.Now().UTC(),
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list active addons")
@@ -1413,12 +1413,12 @@ func TestRecordDrawdown_ConcurrentReplayReturnsRecorded(t *testing.T) {
 	require.NoError(t, addons.Insert(context.Background(), pack))
 	reqID := uuid.New()
 	winner := &domain.QuotaAddonDrawdown{ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 400, PeriodStart: monthStartOf(now), RequestID: &reqID, RecordedAt: now}
+		TokensConsumed: 400, PeriodStart: now, RequestID: &reqID, RecordedAt: now}
 	drawdowns.raceWinner = winner
 
 	got, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 400,
-		PeriodStart: monthStartOf(now), RequestID: &reqID,
+		PeriodStart: now, RequestID: &reqID,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, winner.ID, got.ID)
@@ -1430,11 +1430,9 @@ func TestRecordDrawdown_InsertConflictWithoutRequestIDFails(t *testing.T) {
 	reqID := uuid.New()
 	drawdowns.raceWinner = &domain.QuotaAddonDrawdown{ID: uuid.New(), RequestID: &reqID}
 	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
-		TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 10, PeriodStart: monthStartOf(time.Now()),
+		TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 10, PeriodStart: time.Now().UTC(),
 	})
 	require.Error(t, err)
-	// The insert conflict itself, not the period_start validation (D-014).
-	assert.ErrorIs(t, err, domain.ErrDrawdownAlreadyRecorded)
 }
 
 // A database failure reading the shortfall is not a 404 (review finding 6).

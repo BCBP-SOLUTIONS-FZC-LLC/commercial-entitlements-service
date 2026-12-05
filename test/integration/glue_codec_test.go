@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,7 +89,7 @@ func createGlueSchema(t *testing.T, cli *glue.Client, registry, schemaName, defi
 }
 
 // stampedVersionID calls codec.Encode and returns the Glue version UUID it stamped.
-func stampedVersionID(t *testing.T, codec *eventbusadapter.GlueCodec, schemaName string) string {
+func stampedVersionID(t *testing.T, codec *events.GlueCodec, schemaName string) string {
 	t.Helper()
 	_, vid, err := codec.Encode(context.Background(), schemaName, json.RawMessage(`{}`))
 	require.NoError(t, err)

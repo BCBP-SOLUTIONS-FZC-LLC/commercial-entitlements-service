@@ -5,7 +5,7 @@
 // Tests hit the running server over net/http — the same path as production.
 //
 // Design:
-//   - Postgres 16 testcontainer per test (own schema migration)
+//   - Postgres 19 testcontainer per test (own schema migration)
 //   - Full real Postgres-backed services (snapshot, addon, override, trial repos)
 //   - Fake outbound clients: IAM client, Valkey cache, Temporal starter
 //   - Internal routes use x-service-token header (no JWT needed)
@@ -61,7 +61,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	t.Helper()
 	ctx := context.Background()
 
-	ctr, err := tcpostgres.Run(ctx, "postgres:16-alpine",
+	ctr, err := tcpostgres.Run(ctx, "postgres:19-alpine",
 		tcpostgres.WithDatabase("entitlements_e2e"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("e2epassword"),
@@ -153,7 +153,7 @@ func buildE2ERouter(appPool *pgcommon.Pool, _ uuid.UUID) *httpadapter.Router {
 	return httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig:          ginCfg,
 		EntitlementHandler: httpadapter.NewEntitlementHandler(effectSvc),
-		OverrideHandler:    httpadapter.NewOverrideHandler(overrideSvc, effectSvc),
+		OverrideHandler:    httpadapter.NewOverrideHandler(overrideSvc),
 		AddonHandler:       httpadapter.NewAddonHandler(addonSvc),
 		ShortfallHandler:   httpadapter.NewShortfallHandler(addonSvc),
 		TrialHandler:       httpadapter.NewTrialHandler(trialSvc),
@@ -199,14 +199,9 @@ func unmarshalBody(t *testing.T, body []byte, v any) {
 	require.NoError(t, json.Unmarshal(body, v))
 }
 
-// serviceHeaders returns headers for internal service routes: the service
-// token plus gateway identity headers, required on internal routes since D-016.
+// serviceHeaders returns headers for internal service routes.
 func serviceHeaders() map[string]string {
-	return map[string]string{
-		"x-service-token": e2eServiceToken,
-		"x-user-id":       "00000000-0000-4000-8000-00000000e2e1",
-		"x-tenant-id":     "00000000-0000-4000-8000-00000000e2e2",
-	}
+	return map[string]string{"x-service-token": e2eServiceToken}
 }
 
 // operatorHeaders returns gincommon identity headers for operator routes.
@@ -268,16 +263,7 @@ func (f *e2eFakeIAMClient) FetchAllPlans(_ context.Context) ([]*domain.Plan, err
 	return out, nil
 }
 
-// e2eTenantUnknownToCore is the one tenant the fake I-17 does not know: it
-// answers Core's TENANT_NOT_FOUND, so ENT-I1's cold compute returns 404 with
-// errorCode NOT_FOUND (LLD §5.4, §17 as built). Every other tenant is a
-// Starter active tenant.
-var e2eTenantUnknownToCore = uuid.MustParse("00000000-0000-4000-8000-00000000d011")
-
 func (f *e2eFakeIAMClient) FetchTenantSubscription(_ context.Context, tenantID uuid.UUID) (*port.TenantSubscription, error) {
-	if tenantID == e2eTenantUnknownToCore {
-		return nil, domain.NewError(domain.ErrTenantNotFound, "tenant not found in Core (I-17)")
-	}
 	return &port.TenantSubscription{
 		TenantID: tenantID, PlanCode: "starter",
 		State: "active", RecordVersion: 1,

@@ -94,13 +94,8 @@ func (s *EffectiveSetService) logger() port.Logger {
 	return port.NopLogger{}
 }
 
-// GetEffectiveSet returns the tenant's effective entitlement set: the Valkey
-// entry, else the Postgres snapshot. On a first-ever request (neither exists)
-// it computes the set synchronously, which writes the first snapshot, publishes
-// it and warms the cache (LLD §5.4 ENT-I1 "Cache path", §6.2, §8.1c; D-011).
-// That compute fails with tenant_not_found when Core I-17 does not know the
-// tenant and upstream_unavailable when I-17 cannot be reached; nothing is
-// written then. A stored set is never recomputed here; use Recompute.
+// GetEffectiveSet returns the latest cached/snapshotted entitlement set for the
+// tenant. It does NOT recompute; use Recompute for a fresh computation.
 func (s *EffectiveSetService) GetEffectiveSet(ctx context.Context, tenantID uuid.UUID) (*domain.EffectiveSet, error) {
 	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
 	// Advisory cache first.
@@ -113,13 +108,7 @@ func (s *EffectiveSetService) GetEffectiveSet(ctx context.Context, tenantID uuid
 	snap, err := s.snapshots.GetLatest(ctx, tenantID)
 	if err != nil {
 		if errors.Is(err, domain.ErrSnapshotNotFound) {
-			// First-ever request: cold compute. The LLD names no cause for it;
-			// plan_change records that the tenant's plan set was established.
-			es, rErr := s.Recompute(ctx, tenantID, domain.CausePlanChange)
-			if rErr != nil {
-				return nil, fmt.Errorf("cold compute: %w", rErr)
-			}
-			return es, nil
+			return nil, domain.NewError(domain.ErrSnapshotNotFound, "no entitlement snapshot for tenant")
 		}
 		return nil, fmt.Errorf("get snapshot: %w", err)
 	}
@@ -277,6 +266,7 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 		State:            state,
 		FeatureFlags:     mergeFeatureFlags(plan.FeatureFlags(), sub.FeatureFlags),
 		ModelTier:        plan.ModelTier,
+		CustomBranding:   normalizeBranding(plan.CustomBranding),
 		Limits:           limits,
 		TrialProfile:     trialProfile,
 		Cause:            cause,
@@ -353,6 +343,9 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 					ComputedAt:      computedAt,
 				},
 			)
+			// A recompute is the system's own act, whatever triggered it
+			// (D-30); the triggering operator is audited on their AL-5 entry.
+			ev.Actor = domain.CommercialSystemActor
 			if err := pub.Enqueue(txCtx, ev); err != nil {
 				return fmt.Errorf("enqueue event: %w", err)
 			}
@@ -458,7 +451,8 @@ func (s *EffectiveSetService) tenantUnknownToCore(ctx context.Context, tenantID 
 
 // effectiveSetUnchanged compares two sets to detect no-op recomputations.
 func effectiveSetUnchanged(es *domain.EffectiveSet, snap *domain.EntitlementSnapshot) bool {
-	if es.PlanCode != snap.Plan || es.State != snap.State || es.ModelTier != snap.ModelTier {
+	if es.PlanCode != snap.Plan || es.State != snap.State || es.ModelTier != snap.ModelTier ||
+		es.CustomBranding != snap.CustomBranding {
 		return false
 	}
 	if !stringSlicesEqual(es.FeatureFlags, snap.FeatureFlags) {
@@ -534,6 +528,16 @@ func mergeFeatureFlags(planFlags []string, tenantFlags map[string]any) []string 
 	return merged
 }
 
+// normalizeBranding maps an absent branding level (a Catalog that omits it, or
+// a snapshot written before 000014) to "none"; any other value is passed
+// through untouched so a new Catalog level needs no change here (C-COM-6).
+func normalizeBranding(level string) string {
+	if level == "" {
+		return "none"
+	}
+	return level
+}
+
 func snapToEffectiveSet(snap *domain.EntitlementSnapshot) *domain.EffectiveSet {
 	return &domain.EffectiveSet{
 		TenantID:         snap.TenantID,
@@ -542,6 +546,7 @@ func snapToEffectiveSet(snap *domain.EntitlementSnapshot) *domain.EffectiveSet {
 		State:            snap.State,
 		FeatureFlags:     snap.FeatureFlags,
 		ModelTier:        snap.ModelTier,
+		CustomBranding:   normalizeBranding(snap.CustomBranding),
 		Limits:           snap.Limits,
 		TrialProfile:     snap.TrialProfile,
 		Cause:            snap.Cause,
@@ -598,16 +603,17 @@ func computeAddonEligibility(state domain.EntitlementState, limits map[domain.Li
 
 func effectiveSetToSnap(es *domain.EffectiveSet) *domain.EntitlementSnapshot {
 	return &domain.EntitlementSnapshot{
-		TenantID:     es.TenantID,
-		Version:      es.Version,
-		Plan:         es.PlanCode,
-		State:        es.State,
-		FeatureFlags: es.FeatureFlags,
-		ModelTier:    es.ModelTier,
-		Limits:       es.Limits,
-		TrialProfile: es.TrialProfile,
-		Cause:        es.Cause,
-		ComputedAt:   es.ComputedAt,
+		TenantID:       es.TenantID,
+		Version:        es.Version,
+		Plan:           es.PlanCode,
+		State:          es.State,
+		FeatureFlags:   es.FeatureFlags,
+		ModelTier:      es.ModelTier,
+		CustomBranding: es.CustomBranding,
+		Limits:         es.Limits,
+		TrialProfile:   es.TrialProfile,
+		Cause:          es.Cause,
+		ComputedAt:     es.ComputedAt,
 	}
 }
 

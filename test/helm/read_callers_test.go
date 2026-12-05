@@ -17,7 +17,11 @@ import (
 	"testing"
 )
 
-const aiPrincipal = "cluster.local/ns/tender-app/sa/llm-retrieval-generation"
+// aiNamespace is the AI team's proposed namespace (pending Platform, PL-11).
+const (
+	aiNamespace = "llm-rag"
+	aiPrincipal = "cluster.local/ns/" + aiNamespace + "/sa/llm-retrieval-generation"
+)
 
 // principalRules returns the methods and paths of the ALLOW rules for principal.
 func principalRules(t *testing.T, docs []map[string]any, principal string) (methods, paths []string) {
@@ -59,8 +63,8 @@ func TestHelmReadCallers_AIAdmittedToENTI1ReadOnly(t *testing.T) {
 	}
 	// The shared namespace is never admitted wholesale.
 	for _, p := range findResource(docs, "AuthorizationPolicy", "callers") {
-		if strings.Contains(fmt.Sprint(p["spec"]), "namespaces:[tender-app") {
-			t.Fatal("tender-app is in a namespace-wide ALLOW rule")
+		if strings.Contains(fmt.Sprint(p["spec"]), "namespaces:["+aiNamespace) {
+			t.Fatal(aiNamespace + " is in a namespace-wide ALLOW rule")
 		}
 	}
 }
@@ -79,18 +83,18 @@ func TestHelmReadCallers_NetworkPolicyMatchesPodsNotNamespace(t *testing.T) {
 			f := from.(map[string]any)
 			ns, _ := f["namespaceSelector"].(map[string]any)
 			nsLabels, _ := ns["matchLabels"].(map[string]any)
-			if nsLabels["kubernetes.io/metadata.name"] != "tender-app" {
+			if nsLabels["kubernetes.io/metadata.name"] != aiNamespace {
 				continue
 			}
 			found = true
 			pod, _ := f["podSelector"].(map[string]any)
 			podLabels, _ := pod["matchLabels"].(map[string]any)
 			if podLabels["app.kubernetes.io/name"] != "llm-retrieval-generation" {
-				t.Fatalf("tender-app rule must match the API pods by label, got podSelector %v", pod)
+				t.Fatalf(aiNamespace+" rule must match the API pods by label, got podSelector %v", pod)
 			}
 			ports, _ := ingress["ports"].([]any)
 			if len(ports) != 1 || fmt.Sprint(ports[0].(map[string]any)["port"]) != fmt.Sprint(apiPort) {
-				t.Fatalf("tender-app rule must admit the API port only, got %v", ports)
+				t.Fatalf(aiNamespace+" rule must admit the API port only, got %v", ports)
 			}
 		}
 	}
@@ -123,9 +127,25 @@ func TestHelmReadCallers_Workflow(t *testing.T) {
 		}
 	}
 	rendered := fmt.Sprint(findResource(docs, "Deployment", ""))
-	want := aiPrincipal + ",cluster.local/ns/workflow-app/sa/workflow-definition-service,cluster.local/ns/workflow-app/sa/workflow-execution-service-api"
+	want := aiPrincipal + ",cluster.local/ns/notification/sa/notification-dispatcher,cluster.local/ns/notification/sa/notification-router,cluster.local/ns/workflow-app/sa/workflow-definition-service,cluster.local/ns/workflow-app/sa/workflow-execution-service-api"
 	if !strings.Contains(rendered, want) {
 		t.Fatalf("ENT_I1_READ_PRINCIPALS should be %s", want)
+	}
+}
+
+func TestHelmReadCallers_Notification(t *testing.T) {
+	docs := renderChart(t, stagingSets...)
+	if strings.Contains(fmt.Sprint(docs), "ns/tender-app/sa/notification") {
+		t.Fatal("Notification runs in the notification namespace; the tender-app principals must not render")
+	}
+	if !strings.Contains(fmt.Sprint(findResource(docs, "NetworkPolicy", "")), "notification") {
+		t.Fatal("NetworkPolicy has no rule for the notification namespace")
+	}
+	for _, sa := range []string{"notification-router", "notification-dispatcher"} {
+		methods, paths := principalRules(t, docs, "cluster.local/ns/notification/sa/"+sa)
+		if !reflect.DeepEqual(methods, []string{"GET"}) || !reflect.DeepEqual(paths, []string{"/api/v1/internal/tenants/*"}) {
+			t.Fatalf("%s rule: methods %v paths %v", sa, methods, paths)
+		}
 	}
 }
 
@@ -138,7 +158,7 @@ func TestHelmReadCallers_NotRenderedWithoutIstio(t *testing.T) {
 	if strings.Contains(fmt.Sprint(findResource(docs, "Deployment", "")), "ENT_I1_READ_PRINCIPALS") {
 		t.Fatal("ENT_I1_READ_PRINCIPALS must not render without Istio")
 	}
-	if strings.Contains(fmt.Sprint(findResource(docs, "NetworkPolicy", "")), "tender-app") {
+	if strings.Contains(fmt.Sprint(findResource(docs, "NetworkPolicy", "")), aiNamespace) {
 		t.Fatal("the read callers' NetworkPolicy rule must not render without Istio")
 	}
 }

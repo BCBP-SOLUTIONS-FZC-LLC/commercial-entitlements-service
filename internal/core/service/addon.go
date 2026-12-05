@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -208,13 +209,6 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 	}
 
 	now := time.Now().UTC()
-	// LLD ENT-O5 `add`: expires_at = now() + 12 months (D-035), the same
-	// AddDate(1, 0, 0) as ApplyBillingPurchase. An explicit expires_at is kept.
-	expiresAt := req.ExpiresAt
-	if expiresAt == nil {
-		e := now.AddDate(1, 0, 0)
-		expiresAt = &e
-	}
 	a := &domain.QuotaAddon{
 		ID:              uuid.New(),
 		TenantID:        req.TenantID,
@@ -224,7 +218,7 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 		GrantedBy:       req.GrantedBy,
 		Reason:          req.Reason,
 		Status:          domain.AddonStatusActive,
-		ExpiresAt:       expiresAt,
+		ExpiresAt:       req.ExpiresAt,
 		RecordVersion:   1,
 		CreatedAt:       now,
 		UpdatedAt:       now,
@@ -381,11 +375,7 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 		return nil, domain.NewError(domain.ErrInvalidPeriodStart, "period_start is required")
 	}
 	if req.TokensConsumed <= 0 {
-		return nil, domain.NewError(domain.ErrTokensRequired, "tokens_consumed must be positive")
-	}
-	// LLD §5.4 ENT-I3 / §17: period_start must be the first day of a UTC calendar month.
-	if req.PeriodStart.UTC().Day() != 1 {
-		return nil, domain.NewError(domain.ErrInvalidPeriodStart, "period_start must be the first day of a UTC month")
+		return nil, domain.NewError(domain.ErrTokensRequired, "tokens_consumed must be positive").WithField("tokens_consumed")
 	}
 	if err := validateLimitKey(req.LimitKey); err != nil {
 		return nil, err
@@ -625,16 +615,16 @@ func (s *AddonService) ResolveShortfall(ctx context.Context, req port.ResolveSho
 	switch req.Status {
 	case domain.ShortfallStatusUnderReview:
 		if req.Resolution != nil {
-			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is set only with status resolved")
+			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is set only with status resolved").WithField("resolution")
 		}
 	case domain.ShortfallStatusResolved:
 		if req.Resolution == nil {
-			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is required with status resolved")
+			return nil, domain.NewError(domain.ErrInvalidAction, "resolution is required with status resolved").WithField("resolution")
 		}
 		o, ok := req.Resolution.Owner()
 		if !ok {
 			return nil, domain.NewError(domain.ErrInvalidAction,
-				"resolution must be one of: accepted_loss, entitlement_correction, metering_correction, billing_escalation")
+				"resolution must be one of: accepted_loss, entitlement_correction, metering_correction, billing_escalation").WithField("resolution")
 		}
 		owner = o
 		if req.Resolution.RequiresRef() && (req.DispositionRef == nil || strings.TrimSpace(*req.DispositionRef) == "") {
@@ -642,9 +632,9 @@ func (s *AddonService) ResolveShortfall(ctx context.Context, req port.ResolveSho
 				"disposition_ref is required for "+string(*req.Resolution))
 		}
 	case domain.ShortfallStatusOpen:
-		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved")
+		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved").WithField("status")
 	default:
-		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved")
+		return nil, domain.NewError(domain.ErrInvalidAction, "status must be under_review or resolved").WithField("status")
 	}
 
 	sf, err := s.shortfalls.GetByID(ctx, req.ShortfallID)
@@ -1379,6 +1369,24 @@ func recordAudit(ctx context.Context, log port.Logger, entry port.AuditEntry) {
 	}
 }
 
+// maxDeferReasonBytes bounds the expiry_deferred reason. It carries Usage &
+// Metering's problem detail verbatim; a long one could push the entry's
+// metadata past Audit Log's 8192-byte limit and the entry would be dropped at
+// enqueue.
+const maxDeferReasonBytes = 1024
+
+// truncateReason cuts s to maxDeferReasonBytes on a rune boundary.
+func truncateReason(s string) string {
+	if len(s) <= maxDeferReasonBytes {
+		return s
+	}
+	cut := maxDeferReasonBytes - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
 // expiryDeferredEntry is the AL-5 entry for a pack's first deferred expiry
 // (billing.token_addon.expiry_deferred, Audit Log LLD §7.1 rev 0.41): once
 // per pack per due date, keyed on addon_id and expires_at.
@@ -1387,7 +1395,7 @@ func expiryDeferredEntry(a *domain.QuotaAddon, now time.Time, cause error) port.
 	meta := map[string]any{
 		"limit_key":        string(a.LimitKey),
 		"remaining_tokens": a.RemainingTokens,
-		"reason":           cause.Error(),
+		"reason":           truncateReason(cause.Error()),
 	}
 	key := "expiry_deferred:" + a.ID.String()
 	if a.ExpiresAt != nil {

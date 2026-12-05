@@ -29,9 +29,19 @@ done < <(grep -rlE '\boutbox\.(Enqueue|EnqueueOrdered)\b' --include='*.go' cmd/ 
 # platformInbox.Store directly. The port.Inbox interface (which internal/adapter/
 # inbound/consumer/dedup.go uses via port.Inbox.ProcessOnce) is explicitly
 # allowed — it is the correct abstraction layer.
+# internal/adapter/outbound/postgres/migrate.go may import it for
+# inbox.ApplySchema only (the processed_events schema is the library's).
+MIGRATE_GO="internal/adapter/outbound/postgres/migrate.go"
 while IFS= read -r f; do
   [[ "$f" == "$IDEMPOTENCY_REPO" ]] && continue
   [[ "$f" == *"_test.go" ]] && continue
+  if [[ "$f" == "$MIGRATE_GO" ]]; then
+    if grep -v '^\s*//' "$f" | grep -oE '\binbox\.[A-Za-z]+' | grep -qv '^inbox\.ApplySchema$'; then
+      echo "::error file=$f::$MIGRATE_GO may use platform-events pkg/inbox for inbox.ApplySchema only."
+      fail=1
+    fi
+    continue
+  fi
   echo "::error file=$f::Direct import of platform-events pkg/inbox outside $IDEMPOTENCY_REPO. All inbox operations go through port.Inbox / InboxRepository."
   fail=1
 done < <(grep -rl '"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/inbox"' --include='*.go' cmd/ internal/ 2>/dev/null || true)

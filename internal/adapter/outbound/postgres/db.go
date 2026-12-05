@@ -8,9 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
@@ -20,30 +17,62 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/port"
 )
 
-// DSNFromEnv builds a PostgreSQL connection URL for the application pool.
-// DATABASE_URL takes precedence; falls back to assembling from PG_* vars.
+// Every connection setting is read by platform-pgcommon (ConfigFromEnv,
+// ConfigFromEnvWith, MigrationDSNFromEnv*); this package never reads a
+// database environment variable itself.
+
+// DSNFromEnv returns the application pool's DSN as pgcommon.ConfigFromEnv
+// builds it (DATABASE_URL, else PG_*); empty when neither is complete.
 func DSNFromEnv() string {
 	cfg, _ := pgcommon.ConfigFromEnv()
 	return cfg.DSN
 }
 
-// MigrationDSNFromEnv returns the DSN for schema migrations.
-// MIGRATION_DATABASE_URL when set, else the app DSN.
-// Migrations MUST bypass PgBouncer because the migration runner uses
-// pg_advisory_lock (session-scoped, breaks under transaction pooling — CONFIG-2).
+// MigrationDSN returns the DSN for schema migrations: MIGRATION_DATABASE_URL,
+// a direct, DDL-privileged connection (the migrator's pg_advisory_lock is
+// session-scoped and breaks under PgBouncer transaction pooling — CONFIG-2).
+// Outside local dev it is required (pgcommon.MigrationDSNFromEnvStrict,
+// ErrMigrationDSNRequired); with devFallback it falls back to the app DSN.
+func MigrationDSN(devFallback bool) (string, error) {
+	if devFallback {
+		return pgcommon.MigrationDSNFromEnv(), nil
+	}
+	return pgcommon.MigrationDSNFromEnvStrict()
+}
+
+// MigrationDSNFromEnv is MigrationDSN(true): the migration DSN, falling back
+// to the app DSN.
 func MigrationDSNFromEnv() string {
 	return pgcommon.MigrationDSNFromEnv()
 }
 
-// SystemDSNFromEnv returns the BYPASSRLS connection string used by
-// cmd/reconciler and cmd/worker. Falls back to DSNFromEnv() when unset, which
-// is meant for local dev only: both binaries refuse to start without it
-// elsewhere, since the app role would find no tenant rows.
-func SystemDSNFromEnv() string {
-	if dsn := os.Getenv("SYSTEM_DATABASE_URL"); dsn != "" {
-		return dsn
+// systemEnvKeys are the environment variables pgcommon reads for the
+// BYPASSRLS system pool's connection: its own names, so an unset system DSN
+// never silently assembles the app role's PG_* settings. Pool tuning
+// (PG_MAX_CONNS, PG_STATEMENT_TIMEOUT, ...) keeps the standard names.
+var systemEnvKeys = pgcommon.EnvKeys{
+	DSN:      "SYSTEM_DATABASE_URL",
+	Host:     "SYSTEM_PG_HOST",
+	Port:     "SYSTEM_PG_PORT",
+	User:     "SYSTEM_PG_USER",
+	Password: "SYSTEM_PG_PASSWORD",
+	DBName:   "SYSTEM_PG_DBNAME",
+	SSLMode:  "SYSTEM_PG_SSLMODE",
+}
+
+// SystemPoolConfigFromEnv builds the BYPASSRLS system pool's configuration
+// through pgcommon.ConfigFromEnvWith (SYSTEM_DATABASE_URL, or SYSTEM_PG_*).
+// configured is false when no system connection is set; the configuration is
+// then the app pool's (pgcommon.ConfigFromEnv), which is meant for local dev
+// only: cmd/reconciler and cmd/worker refuse it elsewhere, since the app role
+// would find no tenant rows. Warnings are pgcommon's, for the caller to log.
+func SystemPoolConfigFromEnv(log port.Logger) (cfg pgcommon.Config, configured bool, warnings []pgcommon.ConfigWarning) {
+	cfg, warnings = pgcommon.ConfigFromEnvWith(systemEnvKeys)
+	configured = cfg.DSN != ""
+	if !configured {
+		cfg, warnings = pgcommon.ConfigFromEnv()
 	}
-	return DSNFromEnv()
+	return systemPool(cfg, log), configured, warnings
 }
 
 // SystemPoolConfig returns pgcommon.Config for the BYPASSRLS system pool.
@@ -52,6 +81,11 @@ func SystemDSNFromEnv() string {
 func SystemPoolConfig(dsn string, log port.Logger) pgcommon.Config {
 	cfg, _ := pgcommon.ConfigFromEnv()
 	cfg.DSN = dsn
+	return systemPool(cfg, log)
+}
+
+// systemPool applies the system pool's fixed settings to cfg.
+func systemPool(cfg pgcommon.Config, log port.Logger) pgcommon.Config {
 	cfg.PoolName = "system"
 	cfg.GUCProvider = nil
 	cfg.PGBouncerMode = true
@@ -198,33 +232,21 @@ func wrapConnErr(err error) error {
 }
 
 // isRLSViolation reports whether err is a PostgreSQL row-level security policy
-// violation. SQLSTATE 42501 (insufficient_privilege) checked via pgcommon.SQLState
-// plus the "row-level security" message substring to distinguish an RLS block
-// from a schema-level permission denial (both return 42501, only the former
-// mentions "row-level security" in the message text).
+// violation, as platform-pgcommon classifies it (v2.2.0, PGP-1 closed): a
+// 42501 whose server message names row-level security, read from the
+// *pgconn.PgError, so wrapping does not matter. It relies on English
+// lc_messages (RDS default); with another locale an RLS block is not counted.
 func isRLSViolation(err error) bool {
-	return pgcommon.SQLState(err) == "42501" && strings.Contains(err.Error(), "row-level security")
+	return pgcommon.IsRLSViolation(err)
 }
 
-// isDBUnavailable reports whether err is a database availability failure.
-// Covers all SQLSTATE-class availability errors via pgcommon helpers.
-// Transport-level failures (pgconn.ConnectError — dial/TLS errors before
-// any SQLSTATE response) are intentionally not matched here because
-// platform-pgcommon does not expose IsConnectError; those errors propagate
-// as-is rather than being classified as ErrDBUnavailable.
-// TODO(pgcommon): add pgcommon.IsConnectError() so transport failures are
-// also classified, then extend this function.
+// isDBUnavailable reports whether err is a database availability failure, as
+// platform-pgcommon classifies it (pgcommon.IsUnavailable, v2.1.0): a connect
+// (dial/TLS) error, SQLSTATE class 08, 53, 57 (not 57014, handled above as a
+// timeout) or 58, a closed pool, or a network error. The caller's own
+// deadline is not one (handled above).
 func isDBUnavailable(err error) bool {
-	return pgcommon.IsConnectionException(err) || pgcommon.IsInsufficientResources(err) ||
-		pgcommon.IsOperatorIntervention(err) || pgcommon.IsSystemError(err) || pgcommon.IsPoolClosed(err)
-}
-
-// itoa converts int to string for use in raw SQL LIMIT clauses.
-func itoa(n int) string {
-	if n <= 0 {
-		return "100"
-	}
-	return strconv.Itoa(n)
+	return pgcommon.IsUnavailable(err)
 }
 
 // Ensure TxRunner implements port.TxRunner at compile time.

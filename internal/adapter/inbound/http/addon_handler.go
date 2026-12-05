@@ -28,11 +28,11 @@ func NewAddonHandler(addonSvc port.AddonService) *AddonHandler {
 //
 //	@Summary	List quota addon packs
 //	@Tags		addons
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id	path		string	true	"Tenant UUID"
 //	@Success	200	{array}		AddonResponse
-//	@Failure	400	{object}	map[string]interface{}
-//	@Failure	404	{object}	map[string]interface{}
+//	@Failure	400	{object}	problem.Problem
+//	@Failure	404	{object}	problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons [get]
 func (h *AddonHandler) List(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -53,20 +53,19 @@ func (h *AddonHandler) List(c *gin.Context) {
 //	@Summary	Grant a quota addon pack
 //	@Tags		addons
 //	@Accept		json
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id		path		string			true	"Tenant UUID"
 //	@Param		body	body		AddAddonBody	true	"Addon grant request"
 //	@Success	201		{object}	AddonResponse
-//	@Failure	400		{object}	map[string]interface{}
-//	@Failure	413		{object}	map[string]interface{}
+//	@Failure	400		{object}	problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons [post]
 func (h *AddonHandler) Add(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	actorID := actorFromClaims(c)
 
 	var body AddAddonBody
-	if err := c.ShouldBindJSON(&body); err != nil {
-		gincommon.AbortWithProblem(c, gincommon.BindingError(err))
+	if err := gincommon.ShouldBindJSON(c, &body); err != nil {
+		gincommon.AbortWithProblem(c, err)
 		return
 	}
 
@@ -95,8 +94,8 @@ func (h *AddonHandler) Add(c *gin.Context) {
 //	@Param		addonId	path	string							true	"Addon UUID"
 //	@Param		body	body	map[string]string				false	"Optional reason"
 //	@Success	204
-//	@Failure	400		{object}	map[string]interface{}
-//	@Failure	404		{object}	map[string]interface{}
+//	@Failure	400		{object}	problem.Problem
+//	@Failure	404		{object}	problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons/{addonId} [delete]
 func (h *AddonHandler) Remove(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -108,12 +107,11 @@ func (h *AddonHandler) Remove(c *gin.Context) {
 		return
 	}
 
-	// Reason is validated by AddonService.RemoveAddon (ErrReasonRequired → 400, errorCode BAD_REQUEST).
 	var body struct {
-		Reason string `json:"reason"`
+		Reason string `json:"reason" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		gincommon.AbortWithProblem(c, gincommon.BindingError(err))
+	if err := gincommon.ShouldBindJSON(c, &body); err != nil {
+		gincommon.AbortWithProblem(c, err)
 		return
 	}
 
@@ -134,11 +132,11 @@ func (h *AddonHandler) Remove(c *gin.Context) {
 //
 //	@Summary	List quota drawdown records
 //	@Tags		addons
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id			path		string	true	"Tenant UUID"
 //	@Param		limit_key	query		string	false	"Filter by limit key"
 //	@Success	200			{array}		DrawdownResponse
-//	@Failure	400			{object}	map[string]interface{}
+//	@Failure	400			{object}	problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons/drawdowns [get]
 func (h *AddonHandler) ListDrawdowns(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -168,20 +166,20 @@ func (h *AddonHandler) ListDrawdowns(c *gin.Context) {
 //	@Summary	Record a quota drawdown (internal)
 //	@Tags		internal
 //	@Accept		json
-//	@Produce	json
+//	@Produce	json,application/problem+json
 //	@Param		id		path		string				true	"Tenant UUID"
 //	@Param		body	body		RecordDrawdownBody	true	"Drawdown request"
 //	@Success	201		{object}	DrawdownResponse
-//	@Failure	400		{object}	map[string]interface{}
-//	@Failure	401		{object}	map[string]interface{}	"No x-service-token and no admitted mTLS principal"
-//	@Failure	403		{object}	map[string]interface{}	"Caller is not commercial-usage-metering (UM-OQ-3)"
+//	@Failure	400		{object}	problem.Problem
+//	@Failure	401		{object}	problem.Problem	"No x-service-token and no admitted mTLS principal"
+//	@Failure	403		{object}	problem.Problem	"Caller is not commercial-usage-metering (UM-OQ-3)"
 //	@Router		/api/v1/internal/tenants/{id}/entitlements/drawdown [post]
 func (h *AddonHandler) RecordDrawdownInternal(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 
 	var body RecordDrawdownBody
-	if err := c.ShouldBindJSON(&body); err != nil {
-		gincommon.AbortWithProblem(c, gincommon.BindingError(err))
+	if err := gincommon.ShouldBindJSON(c, &body); err != nil {
+		gincommon.AbortWithProblem(c, err)
 		return
 	}
 

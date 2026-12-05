@@ -70,25 +70,8 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 		return nil, domain.NewError(domain.ErrExpiresAtInPast, "expires_at must be in the future")
 	}
 
-	// Fetch existing to record history delta and check the caller's version.
-	existing, err := s.overrides.Get(ctx, req.TenantID, req.LimitKey)
-	if err != nil {
-		if !errors.Is(err, domain.ErrOverrideNotFound) {
-			return nil, fmt.Errorf("get override: %w", err)
-		}
-		existing = nil
-	}
-
-	// LLD ENT-O1 / §9.1 optimistic locking (D-030): 0 for a new override,
-	// otherwise the stored record_version. Checked before any write.
-	var storedVersion int64
-	if existing != nil {
-		storedVersion = existing.RecordVersion
-	}
-	if req.RecordVersion != storedVersion {
-		return nil, domain.NewError(domain.ErrOptimisticLockConflict,
-			fmt.Sprintf("record_version %d does not match current record_version %d", req.RecordVersion, storedVersion))
-	}
+	// Fetch existing to record history delta.
+	existing, _ := s.overrides.Get(ctx, req.TenantID, req.LimitKey)
 
 	now := time.Now().UTC()
 	ov := &domain.Override{
@@ -125,10 +108,6 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.overrides.Upsert(txCtx, ov); err != nil {
-			// A concurrent write with the same record_version won (repository guard).
-			if errors.Is(err, domain.ErrOptimisticLockConflict) {
-				return domain.NewError(domain.ErrOptimisticLockConflict, "override was changed concurrently; re-read record_version and retry")
-			}
 			return fmt.Errorf("upsert override: %w", err)
 		}
 		if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
@@ -216,6 +195,66 @@ func (s *OverrideService) RemoveOverride(ctx context.Context, req port.RemoveOve
 			map[string]interface{}{"tenant_id": req.TenantID, "error": err.Error()})
 	}
 	return nil
+}
+
+// purgeReason is the history and audit reason of an override deleted by a
+// tenant purge.
+const purgeReason = "tenant purged"
+
+// PurgeOverridesForTenant deletes every subscription override of a purged
+// tenant (LLD §15.2 step 1) in the caller's transaction: the inbox
+// transaction of the TenantMembershipsPurged consumer, so a failure
+// redelivers the event. Each deletion appends a "removed" history row
+// (entitlement_override_history is retained, B-2) and writes
+// config.entitlement_override.removed with the Commercial system actor. No
+// recompute: the purge handler recomputes once afterwards.
+func (s *OverrideService) PurgeOverridesForTenant(ctx context.Context, tenantID uuid.UUID) (int, error) {
+	ctx = port.WithTenantID(ctx, tenantID) // RLS-1: bind the tenant for every tx below
+	n := 0
+	err := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
+		// Only the rows this statement deleted get history and audit: when both
+		// queues deliver the purge at once, the loser's DELETE waits on the
+		// winner's locks and returns nothing, so no duplicate is written.
+		list, err := s.overrides.DeleteAllForTenant(txCtx, tenantID)
+		if err != nil {
+			return fmt.Errorf("delete overrides: %w", err)
+		}
+		now := time.Now().UTC()
+		for i := range list {
+			ov := &list[i]
+			if err := s.overrides.InsertHistory(txCtx, &domain.OverrideHistory{
+				TenantID:  tenantID,
+				LimitKey:  ov.LimitKey,
+				OldValue:  ov.Value,
+				Action:    domain.ActionRemoved,
+				Reason:    purgeReason,
+				ActorID:   ov.SetBy,
+				CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+			recordAudit(txCtx, s.log, overrideAudit{
+				tenantID: tenantID, limitKey: ov.LimitKey, scope: overrideScopeSubscription,
+				action: domain.ActionRemoved, actor: port.CommercialSystemActor,
+				previous: ov.Value, hadPrev: true, reason: purgeReason, at: now,
+				version: purgeVersion(ov),
+			}.entry())
+		}
+		n = len(list)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// purgeVersion keys a purge's audit entry on the deleted row's version and
+// last change time. record_version restarts at 1 when an override is set again
+// after a removal, so the version alone could repeat an earlier removal's key
+// and Audit Log would drop the purge entry as a duplicate.
+func purgeVersion(ov *domain.Override) string {
+	return fmt.Sprintf("purge:%d:%s", ov.RecordVersion, ov.UpdatedAt.UTC().Format(time.RFC3339Nano))
 }
 
 // GetOverride returns a single override for a tenant+key.

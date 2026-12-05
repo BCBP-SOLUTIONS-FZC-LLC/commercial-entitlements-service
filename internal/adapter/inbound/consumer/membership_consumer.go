@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/google/uuid"
@@ -23,6 +24,7 @@ type MembershipConsumer struct {
 	effectSvc port.EffectiveSetService
 	trialSvc  port.TrialService
 	addons    port.AddonForfeiter
+	overrides port.OverridePurger
 	forget    port.TenantForgetter
 	log       port.Logger
 }
@@ -36,6 +38,13 @@ func (c *MembershipConsumer) WithTenantForgetter(f port.TenantForgetter) *Member
 // WithAddonForfeiter wires the add-on forfeiture run on TenantMembershipsPurged (E-9).
 func (c *MembershipConsumer) WithAddonForfeiter(f port.AddonForfeiter) *MembershipConsumer {
 	c.addons = f
+	return c
+}
+
+// WithOverridePurger wires the override deletion run on TenantMembershipsPurged
+// (LLD §15.2 step 1).
+func (c *MembershipConsumer) WithOverridePurger(p port.OverridePurger) *MembershipConsumer {
+	c.overrides = p
 	return c
 }
 
@@ -76,6 +85,12 @@ func (c *MembershipConsumer) handlePurge(ctx context.Context, env events.Envelop
 		return nil //nolint:nilerr // ack malformed
 	}
 	if err := forfeitAddonsAtPurge(ctx, c.addons, c.log, MembershipConsumerName, payload.TenantID); err != nil {
+		return err
+	}
+	if err := purgeOverrides(ctx, c.overrides, c.log, MembershipConsumerName, payload.TenantID); err != nil {
+		return err
+	}
+	if err := purgeTrial(ctx, c.trialSvc, payload.TenantID); err != nil {
 		return err
 	}
 	_, err := c.effectSvc.Recompute(ctx, payload.TenantID, domain.CauseTenantLifecycle)
@@ -142,6 +157,42 @@ func forfeitAddonsAtPurge(ctx context.Context, f port.AddonForfeiter, log port.L
 	if n > 0 && log != nil {
 		log.Info("purge: add-on packs forfeited",
 			map[string]interface{}{"consumer": consumer, "tenant_id": tenantID, "packs": n})
+	}
+	return nil
+}
+
+// purgeOverrides deletes the purged tenant's subscription overrides inside the
+// inbox transaction (LLD §15.2 step 1); a failure redelivers the event.
+// Without a purger wired the purge still completes and the gap is logged.
+func purgeOverrides(ctx context.Context, p port.OverridePurger, log port.Logger, consumer string, tenantID uuid.UUID) error {
+	if p == nil {
+		if log != nil {
+			log.Warn("purge: no override purger wired; overrides not deleted",
+				map[string]interface{}{"consumer": consumer, "tenant_id": tenantID})
+		}
+		return nil
+	}
+	n, err := p.PurgeOverridesForTenant(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if n > 0 && log != nil {
+		log.Info("purge: overrides deleted",
+			map[string]interface{}{"consumer": consumer, "tenant_id": tenantID, "overrides": n})
+	}
+	return nil
+}
+
+// purgeTrial deletes the tenant's trial assignment and trial overrides
+// (LLD §15.2 steps 2-3) without a recompute of its own: the handler
+// recomputes once afterwards. Its error fails the inbox transaction, so the
+// event is redelivered instead of leaving trial rows behind.
+func purgeTrial(ctx context.Context, t port.TrialService, tenantID uuid.UUID) error {
+	if t == nil {
+		return nil
+	}
+	if err := t.DeleteTrialDataForTenant(ctx, tenantID); err != nil {
+		return fmt.Errorf("purge trial: %w", err)
 	}
 	return nil
 }

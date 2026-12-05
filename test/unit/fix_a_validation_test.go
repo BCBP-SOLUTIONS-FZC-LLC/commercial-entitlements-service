@@ -3,7 +3,7 @@ package unit_test
 // Fix A (D-029, D-032, D-033): service-level validation for subscription and
 // trial overrides, judged against LLD §17.
 //   - api_rate_limit_rps with value null → 400 rps_cannot_be_unlimited (ENT-O1/O4)
-//   - DELETE of a trial override that does not exist → 404 override_not_found (ENT-O4 DELETE)
+//   - DELETE of a trial override that does not exist → 404 TRIAL_OVERRIDE_NOT_FOUND (ENT-O4 DELETE)
 
 import (
 	"context"
@@ -97,7 +97,7 @@ func TestFixA_RemoveTrialOverride_Missing_OverrideNotFound(t *testing.T) {
 	err := svc.RemoveTrialOverride(context.Background(), port.RemoveTrialOverrideRequest{
 		TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit,
 	})
-	requireDomainCode(t, err, domain.ErrOverrideNotFound)
+	requireDomainCode(t, err, domain.ErrTrialOverrideNotFound)
 }
 
 func TestFixA_RemoveTrialOverride_Existing_StillRemoved(t *testing.T) {

@@ -29,7 +29,7 @@ func billingRouter() *Router {
 	return NewRouter(RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{}),
-		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
@@ -108,13 +108,10 @@ func TestBillingPrincipal_Disabled_NotAdmitted(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-// x-service-token callers keep full internal access (with gateway identity
-// headers, required on internal routes since D-016).
+// x-service-token callers keep full internal access.
 func TestServiceTokenCaller_InternalRoutes_Unaffected(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/"+uuid.NewString()+"/plans/current", nil)
 	req.Header.Set(headerServiceToken, "t")
-	req.Header.Set("x-user-id", uuid.NewString())
-	req.Header.Set("x-tenant-id", uuid.NewString())
 	w := httptest.NewRecorder()
 	billingRouter().Handler().ServeHTTP(w, req)
 	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
@@ -189,7 +186,7 @@ func TestENTI1_ErrorCodesOnTheWire(t *testing.T) {
 	r := NewRouter(RouterConfig{
 		GinConfig:          gincommon.Config{ServiceName: "test", BuildVersion: "test", Domain: "iam", Environment: "test"},
 		EntitlementHandler: NewEntitlementHandler(&fakeEffectiveSvc{getEffErr: domain.NewError(domain.ErrSnapshotNotFound, "no entitlement snapshot for tenant")}),
-		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}, &fakeEffectiveSvc{}),
+		OverrideHandler:    NewOverrideHandler(&fakeOverrideSvc{}),
 		AddonHandler:       NewAddonHandler(&fakeAddonSvc{}),
 		ShortfallHandler:   NewShortfallHandler(&fakeAddonSvc{}),
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
@@ -217,4 +214,23 @@ func TestENTI1_ErrorCodesOnTheWire(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p))
 		assert.Equal(t, tc.code, p.ErrorCode, "%s %s", tc.method, tc.path)
 	}
+}
+
+// C-COM-6: ENT-I1 carries the plan's branding enum as custom_branding, passed
+// through unchanged (not a derived boolean).
+func TestEffectiveSetToResponse_CustomBranding(t *testing.T) {
+	for _, level := range []string{"none", "logo"} {
+		raw, err := json.Marshal(effectiveSetToResponse(&domain.EffectiveSet{CustomBranding: level}))
+		require.NoError(t, err)
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(raw, &got))
+		assert.Equal(t, level, got["custom_branding"])
+	}
+}
+
+// An effective set cached before 000014 (or a snapshot without the value)
+// must answer "none", never "": consumers treat anything but "none" as branded.
+func TestEffectiveSetToResponse_CustomBrandingEmptyIsNone(t *testing.T) {
+	assert.Equal(t, "none", effectiveSetToResponse(&domain.EffectiveSet{}).CustomBranding)
+	assert.Equal(t, "logo", effectiveSetToResponse(&domain.EffectiveSet{CustomBranding: "logo"}).CustomBranding)
 }

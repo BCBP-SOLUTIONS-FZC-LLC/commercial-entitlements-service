@@ -169,7 +169,7 @@ func TestSortAddonsByExpiry_EarlierExpirysFirst(t *testing.T) {
 	// Request 600 tokens — should drain A(500) first, then 100 from B
 	d, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 600, PeriodStart: monthStartOf(now),
+		TokensConsumed: 600, PeriodStart: now,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(600), d.TokensConsumed)
@@ -217,7 +217,7 @@ func TestSortAddonsByExpiry_NilExpiryLastAfterNonNil(t *testing.T) {
 	// Request 600: should drain B(500) first (non-nil expiry), then 100 from A
 	d, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 600, PeriodStart: monthStartOf(now),
+		TokensConsumed: 600, PeriodStart: now,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(600), d.TokensConsumed)
@@ -255,7 +255,7 @@ func TestSortAddonsByExpiry_BothNilExpiry(t *testing.T) {
 	// Just exercise the sort (both nil → ai==nil && aj==nil branch)
 	d, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 300, PeriodStart: monthStartOf(now),
+		TokensConsumed: 300, PeriodStart: now,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(300), d.TokensConsumed)
@@ -755,7 +755,7 @@ func TestRecordDrawdown_DrawdownInsertError(t *testing.T) {
 
 	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 100, PeriodStart: monthStartOf(now),
+		TokensConsumed: 100, PeriodStart: now,
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "insert drawdown")
@@ -786,7 +786,7 @@ func TestRecordDrawdown_RecomputeFailsNonFatal(t *testing.T) {
 
 	d, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
 		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
-		TokensConsumed: 100, PeriodStart: monthStartOf(now),
+		TokensConsumed: 100, PeriodStart: now,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(100), d.TokensConsumed)
@@ -987,7 +987,7 @@ func TestRecordDrawdown_AddonUpdateError_PropagatesTxError(t *testing.T) {
 		TenantID:       tenantID,
 		LimitKey:       domain.LimitKeyLLMTokenQuotaMonthly,
 		TokensConsumed: 500,
-		PeriodStart:    monthStartOf(now),
+		PeriodStart:    now,
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "update addon")

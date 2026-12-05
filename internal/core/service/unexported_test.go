@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -605,3 +607,36 @@ func (c *trackingCache) Health(_ context.Context) error                         
 func (c *trackingCache) Close() error                                              { return nil }
 
 var _ port.Cache = (*trackingCache)(nil)
+
+// The expiry_deferred reason carries Usage & Metering's problem detail; it is
+// bounded so the entry's metadata stays under Audit Log's 8192 bytes.
+func TestTruncateReason(t *testing.T) {
+	if got := truncateReason("short"); got != "short" {
+		t.Fatalf("short reason changed: %q", got)
+	}
+	long := strings.Repeat("é", maxDeferReasonBytes) // 2 bytes per rune
+	got := truncateReason(long)
+	if len(got) > maxDeferReasonBytes {
+		t.Fatalf("len %d > %d", len(got), maxDeferReasonBytes)
+	}
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Fatalf("not a valid truncated string: %q", got[len(got)-8:])
+	}
+}
+
+func TestEffectiveSetUnchanged_DifferentCustomBranding(t *testing.T) {
+	es := &domain.EffectiveSet{PlanCode: "pro", State: domain.EntitlementStateActive, ModelTier: "standard", CustomBranding: "logo", Limits: map[domain.LimitKey]domain.LimitValue{}}
+	snap := &domain.EntitlementSnapshot{Plan: "pro", State: domain.EntitlementStateActive, ModelTier: "standard", CustomBranding: "none", Limits: map[domain.LimitKey]domain.LimitValue{}}
+	assert.False(t, effectiveSetUnchanged(es, snap))
+	snap.CustomBranding = "logo"
+	assert.True(t, effectiveSetUnchanged(es, snap))
+	snap.CustomBranding = "" // pre-000014 snapshot
+	assert.False(t, effectiveSetUnchanged(es, snap))
+}
+
+func TestNormalizeBranding(t *testing.T) {
+	assert.Equal(t, "none", normalizeBranding(""))
+	assert.Equal(t, "none", normalizeBranding("none"))
+	assert.Equal(t, "logo", normalizeBranding("logo"))
+	assert.Equal(t, "future_level", normalizeBranding("future_level"))
+}

@@ -18,7 +18,7 @@ Go service for the XpertPMS Commercial domain. Resolves each tenant's **effectiv
 | `quota_addon_drawdown_requests` + `quota_addon_drawdowns` — ENT-I3 requests (idempotent, ENT-INV-3) and their per-pack ledger | Billing plan changes / payment events (Billing Service) |
 | `quota_addon_shortfalls` — raised when packs are exhausted; auto-accepted within tolerance or resolved by an operator with an ENT-D11 resolution | Tenant provisioning, realm management (Realm Provisioner) |
 | `tenant_trial_assignments` / `trial_entitlement_overrides` — trial profile bundles applied only while `state == trial` | Display identity, membership roles (IAM Org Membership) |
-| `plan_catalog_cache` (Postgres: last applied definition per plan) + Valkey `ent:plans:*` — read-through over the Catalog plan definitions (CAT-I2) | Workflow execution or tender ACL (Workflow Service / Tender ACL) |
+| `plan_catalog_cache` (Postgres: last applied definition per plan) + Valkey `ent:plans:*` — read-through over the Catalog plan definitions (CAT-I2a single plan; CAT-I2 bulk) | Workflow execution or tender ACL (Workflow Service / Tender ACL) |
 | Token ceiling key in Valkey (`quota:tenant:{id}:llm_token_quota_monthly`) — the only writer; the Rate Limit Service enforces against it | Audit records (Audit Log Service — receives this service's AL-5 entries and subscribes to `tenant_entitlements_changed`) |
 
 This service is **internal-only** — no public internet exposure. All routes are in-mesh mTLS only.
@@ -32,7 +32,7 @@ Every quota-gated request in the platform needs one authoritative answer to "wha
 - Usage & Metering (`ENT-I3`) has exactly one place to deduct from, with one idempotency contract (`request_id`), instead of re-reading addons and overrides per request.
 - Plan overrides, trial overrides, addon packs, and manual overrides are merged in one deterministic 5-step pipeline (Recompute) and published atomically — downstream consumers never see partial updates.
 - Trial profiles are enforced at the merge step (ENT-INV-5) so trial limits automatically disappear on conversion, without any downstream service needing to track trial state.
-- The catalog read-through (Valkey → Catalog CAT-I2) means a plan-definition change is applied to all affected tenants in one place — via Temporal when configured, otherwise by the hourly `catalog-refresh` reconciler job — rather than each service re-fetching catalog definitions independently.
+- The catalog read-through (Valkey → Catalog CAT-I2a) means a plan-definition change is applied to all affected tenants in one place — via Temporal when configured, otherwise by the hourly `catalog-refresh` reconciler job — rather than each service re-fetching catalog definitions independently.
 
 ---
 
@@ -60,7 +60,7 @@ See `Makefile` for the complete target list (`make help`).
 | Quota enforcement | Records drawdowns against addon packs (ENT-I3); raises shortfalls when packs are exhausted; operator resolves with an ENT-D11 resolution (ENT-O7) |
 | Overrides | Operator-set per-tenant, per-limit-key value overrides with optional expiry |
 | Trial profiles | Plan-override bundles applied only while `state == trial`; purged on offboarding |
-| Catalog | Read-through over Catalog plan definitions (Valkey cache → CAT-I2 on miss); a change is applied by Temporal fan-out, or by the hourly `catalog-refresh` job |
+| Catalog | Read-through over Catalog plan definitions (Valkey cache → CAT-I2a on miss); a change is applied by Temporal fan-out, or by the hourly `catalog-refresh` job |
 | Advisory cache | Valkey caches effective sets and plan definitions; this service writes the token ceiling the Rate Limit Service enforces against, and deletes old usage counters monthly |
 
 ---
@@ -100,7 +100,7 @@ internal/
       postgres/   ← repository implementations (pgcommon) + embedded migrations
       valkey/     ← advisory cache (go-redis)
       eventbus/   ← transactional outbox publisher, Glue codec, embedded JSON schemas
-      iamclient/  ← Catalog CAT-I2 plans + Core I-17 plan-context HTTP client
+      iamclient/  ← Catalog CAT-I2/CAT-I2a plans + Core I-17 plan-context HTTP client (commercial-system identity headers)
       usagemetering/ ← Usage & Metering UM-I2 settlement client (ENT-D8)
       auditrecorder/ ← AL-5 audit entries via platform-audit outbox
       metrics/    ← Prometheus Tier-3 collectors (gincommon)
@@ -461,7 +461,7 @@ Schedules are `cronjobs.<name>.schedule` in `deploy/helm/values.yaml`; each run 
 | `RUN_MIGRATIONS` | `true` | Set `false` in Kubernetes replicas (the Helm migrate Job owns the schema) |
 | `MIGRATE_TIMEOUT` | unset (no bound); Helm `migrations.job.timeout` `10m` | `cmd/migrate` cancels the run after this Go duration, below the Job's `activeDeadlineSeconds` (900), so a stuck migration closes its connection before the pod is killed |
 | `VALKEY_URL` | `localhost:6379` | Valkey advisory cache; `rediss://` required outside dev |
-| `IAM_CATALOG_BASE_URL` | — | Catalog (iam-catalog-admin) base URL — used by `iamclient` for `FetchPlan` and `FetchAllPlans` (CAT-I2); required |
+| `IAM_CATALOG_BASE_URL` | — | Catalog (iam-catalog-admin) base URL — used by `iamclient` for `FetchPlan` (CAT-I2a) and `FetchAllPlans` (CAT-I2); required |
 | `IAM_ORG_BASE_URL` | — | Core (iam-org-membership) base URL — used by `iamclient` for `FetchTenantSubscription` (I-17 plan-context); required |
 | `IAM_CATALOG_TIMEOUT` | `10s` | Per-request HTTP timeout for IAM calls; override with e.g. `"5s"` or `"15s"` |
 | `TEMPORAL_HOST_PORT` | — | Temporal; optional — if unset, catalog fan-out is skipped (degrades gracefully) |
@@ -511,8 +511,8 @@ Read paths (ENT-I1, ENT-T1) have **no** synchronous cross-service dependency —
 
 | Operation | Dependency | Adapter package | Posture | On failure |
 |---|---|---|---|---|
-| Recompute step 1 — fetch tenant plan context (every Recompute) | **Core (IAM Org Membership)** `GET /api/v1/internal/tenants/:id/plan-context` (I-17) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry (except I-17 `tenant_not_found` after a purge: `TenantMembershipsPurged` and Billing add-on events are acked, E-9 / T-1) |
-| Recompute step 2 — fetch plan definition on Valkey miss | **Catalog** `GET /api/v1/internal/plans/:code` (CAT-I2a; bulk CAT-I2 for missing trial profiles), `IAM_CATALOG_BASE_URL` | `outbound/iamclient/` | fail-closed | No Postgres fallback: a Valkey miss during a Catalog outage fails the recompute |
+| Recompute step 1 — fetch tenant plan context (every Recompute) | **Core (IAM Org Membership)** `GET /api/v1/internal/tenants/:id/plan-context` (I-17), as `commercial-system` (`x-user-id`, `x-tenant-roles`; `x-tenant-id` = the tenant) | `outbound/iamclient/` | fail-closed | Recompute fails; no snapshot written, no event emitted — the consumer will retry (except I-17 `tenant_not_found` after a purge: `TenantMembershipsPurged` and Billing add-on events are acked, E-9 / T-1) |
+| Recompute step 2 — fetch plan definition on Valkey miss | **Catalog** `GET /api/v1/internal/plans/:code` (CAT-I2a; bulk CAT-I2 for missing trial profiles), `IAM_CATALOG_BASE_URL`, as `commercial-system` (`x-tenant-id` = the nil UUID) | `outbound/iamclient/` | fail-closed | No Postgres fallback: a Valkey miss during a Catalog outage fails the recompute |
 | Catalog fan-out — trigger per-tenant Recompute after `PlanCatalogChanged` | **Temporal** (optional) | `adapter/temporal/starter.go` | degraded-open | If `TEMPORAL_HOST_PORT` is unset, fan-out is skipped; the hourly `catalog-refresh` job recomputes the plan's tenants |
 | Audit log entries (`config.entitlement_override.*`, `config.trial_assignment.set`, `billing.token_addon.*`) | **Audit Log Service** (AL-5, `AUDIT_LOG_BASE_URL`) | `outbound/auditrecorder/` + platform-audit runner | queued (async) | Entries stay in `pending_audit_entries` and deliver after recovery; the request never fails or waits |
 | `catalog-refresh` job — detect and apply changed plans | **Catalog** CAT-I2 bulk + CAT-I2a, then Core I-17 per tenant | `outbound/iamclient/` | fail-closed per plan | A plan is not recorded as applied; the next hourly run retries |

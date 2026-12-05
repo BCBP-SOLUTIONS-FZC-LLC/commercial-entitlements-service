@@ -145,7 +145,7 @@ graph LR
 `POST /api/v1/internal/tenants/:id/entitlements/recompute` (ENT-I1b), and every override, trial, addon and consumer path:
 1. `tenantIDGate` (or the service method) binds the tenant with `port.WithTenantID`; the pool's `GUCProvider` (`postgres.TenantGUCProvider`) sets `app.tenant_id` for every tx opened.
 2. `EntitlementHandler.Recompute` → `EffectiveSetService.Recompute(ctx, tenantID, manual_recompute)`.
-3. Before any tx: Core I-17 plan-context (`FetchTenantSubscription`), plan via `CatalogService.GetPlan` (Valkey `ent:plans:{code}`, Catalog CAT-I2 on miss); merge plan → trial profile → trial overrides → operator overrides → addon balance; read the latest snapshot.
+3. Before any tx: Core I-17 plan-context (`FetchTenantSubscription`), plan via `CatalogService.GetPlan` (Valkey `ent:plans:{code}`, Catalog CAT-I2a `GET /internal/plans/:code` on miss; bulk CAT-I2 only for missing trial profiles); both calls carry the `commercial-system` identity headers; merge plan → trial profile → trial overrides → operator overrides → addon balance; read the latest snapshot.
 4. If the computed set equals the stored one (ENT-INV-6): return it, no write, no event. Otherwise, inside `RunInTx`: `SnapshotRepository.Upsert` (only if the version is newer and `source_record_version` not older, ENT-INV-1) + `Publisher.Enqueue(txCtx, tenant_entitlements_changed)` → `outbox.Enqueue` (EVT-10).
 5. COMMIT — snapshot + outbox row atomic. Then SET the token ceiling and `ent:tenant:{id}` in Valkey.
 6. Outbox runner polls (`OUTBOX_POLL_INTERVAL`, Helm 500ms) → `GlueCodec.Encode` → `sns:Publish(entitlement-events)`.

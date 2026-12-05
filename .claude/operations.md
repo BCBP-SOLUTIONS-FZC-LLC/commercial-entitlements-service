@@ -162,6 +162,8 @@ See `.env-example` for the full list; Helm sets non-secret values in `values.yam
 | `AUDIT_LOG_BASE_URL` | — (Helm `http://iam-audit-log.iam.svc.cluster.local:8080`) | AL-5 delivery by the server's audit runner; unset → no runner, entries stay queued |
 | `AUDIT_LOG_TIMEOUT_MS` | `5000` | AL-5 client timeout |
 | `TEMPORAL_HOST_PORT` | — (`localhost:7233` in `cmd/expiry`) | Temporal; optional in the server — fan-out skipped if unset (Helm `""`) |
+| `TEMPORAL_TASK_QUEUE` | `ent-catalog-fanout` (Helm same) | Temporal task queue for the catalog fan-out (D-045) |
+| `TEMPORAL_EXPIRY_TASK_QUEUE` | `ent-expiry-fanout` (Helm same) | Temporal task queue for the expiry fan-out (D-045) |
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | SNS topic for produced events |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing events queue (`SQS_*_CONCURRENCY` per queue, Helm 2) |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to the internal group and confined to GET ENT-I1 (B-2). Unset disables principal admission |

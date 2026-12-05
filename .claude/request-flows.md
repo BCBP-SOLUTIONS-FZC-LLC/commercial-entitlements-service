@@ -25,8 +25,9 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
          → base = trial_specific for trial_specific/custom, reduced_plan for
            reduced_plan, none for full_plan (plan row used as-is)
          → apply plan.TrialProfiles[base] (NULL column = inherit plan) (step 2)
-       TrialRepository.ListOverrides(ctx, tenantID)
-         → apply per-key trial overrides (step 3 override)
+       if profile == custom (TTA-4, D-047):
+         TrialRepository.ListOverrides(ctx, tenantID)
+           → apply per-key trial overrides (step 3 override)
   5. OverrideRepository.ListByTenant(ctx, tenantID)
        → skip expired (expires_at <= now)
        → apply per-key (step 4 override)
@@ -34,7 +35,7 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
        AddonRepository.SumRemainingByTenantAndKey(ctx, tenantID, key)
          → additive: limits[key].Value += addonBalance  (step 5 addons)
          → skip if plan is unlimited for that key
-     feature_flags = plan flags ∪ I-17 feature_flags (never null); addon_eligibility computed
+     feature_flags = plan flags, then the I-17 per-tenant delta per key (tenant wins; false removes a plan flag; D-039) (never null); addon_eligibility computed
   7. ENT-INV-6 no-op guard:
        SnapshotRepository.GetLatest(ctx, tenantID)
        if effectiveSetUnchanged(computed, existing):   (plan, state, model_tier, custom_branding, feature_flags,

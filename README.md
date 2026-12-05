@@ -465,6 +465,8 @@ Schedules are `cronjobs.<name>.schedule` in `deploy/helm/values.yaml`; each run 
 | `IAM_ORG_BASE_URL` | — | Core (iam-org-membership) base URL — used by `iamclient` for `FetchTenantSubscription` (I-17 plan-context); required |
 | `IAM_CATALOG_TIMEOUT` | `10s` | Per-request HTTP timeout for IAM calls; override with e.g. `"5s"` or `"15s"` |
 | `TEMPORAL_HOST_PORT` | — | Temporal; optional — if unset, catalog fan-out is skipped (degrades gracefully) |
+| `TEMPORAL_TASK_QUEUE` | `ent-catalog-fanout` | Temporal task queue for the catalog fan-out (D-045) |
+| `TEMPORAL_EXPIRY_TASK_QUEUE` | `ent-expiry-fanout` | Temporal task queue for the expiry fan-out (D-045) |
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | **Required outside dev.** SNS topic for `tenant_entitlements_changed` |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing lifecycle events queue |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm: `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to `/api/v1/internal` and confined to GET ENT-I1 (B-2). Unset disables principal admission |

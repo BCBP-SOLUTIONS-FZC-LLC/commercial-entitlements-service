@@ -123,6 +123,27 @@ func (c *Client) do(req *http.Request, dependency, operation string) (*http.Resp
 	return resp, err
 }
 
+// Service identity of every internal IAM call (CD-19 commercial-system).
+// Core I-17 and Catalog CAT-I2/CAT-I2a run gincommon.ProtectedMiddlewares on
+// /api/v1 (401 without x-user-id / x-tenant-id) and admit commercial-system by
+// x-tenant-roles (403 otherwise). The identity is this service's, never the
+// inbound caller's.
+const (
+	serviceUserID = "commercial-system"
+	serviceRole   = "commercial-system"
+	// nilTenantID is x-tenant-id on cross-tenant Catalog calls, as
+	// iam-audit-log and bff-signup send it.
+	nilTenantID = "00000000-0000-0000-0000-000000000000"
+)
+
+// setServiceIdentityHeaders sets the caller identity headers on an internal
+// IAM request: the target tenant for I-17, nilTenantID for CAT-I2/CAT-I2a.
+func setServiceIdentityHeaders(req *http.Request, tenantID string) {
+	req.Header.Set("x-user-id", serviceUserID)
+	req.Header.Set("x-tenant-id", tenantID)
+	req.Header.Set("x-tenant-roles", serviceRole)
+}
+
 // FetchPlan fetches a single plan definition from iam-catalog-admin (CAT-I2 single).
 // Path: GET {IAM_CATALOG_BASE_URL}/api/v1/internal/plans/{planCode}
 func (c *Client) FetchPlan(ctx context.Context, planCode string) (*domain.Plan, error) {
@@ -131,6 +152,7 @@ func (c *Client) FetchPlan(ctx context.Context, planCode string) (*domain.Plan, 
 	if err != nil {
 		return nil, fmt.Errorf("iam: build request: %w", err)
 	}
+	setServiceIdentityHeaders(req, nilTenantID)
 
 	resp, err := c.do(req, depCatalog, opGetPlan)
 	if err != nil {
@@ -167,6 +189,7 @@ func (c *Client) FetchAllPlans(ctx context.Context) ([]*domain.Plan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("iam: build request: %w", err)
 	}
+	setServiceIdentityHeaders(req, nilTenantID)
 
 	resp, err := c.do(req, depCatalog, opListPlans)
 	if err != nil {
@@ -198,6 +221,7 @@ func (c *Client) FetchTenantSubscription(ctx context.Context, tenantID uuid.UUID
 	if err != nil {
 		return nil, fmt.Errorf("iam: build request: %w", err)
 	}
+	setServiceIdentityHeaders(req, tenantID.String())
 
 	resp, err := c.do(req, depOrg, opPlanContext)
 	if err != nil {

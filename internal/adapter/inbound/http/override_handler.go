@@ -78,6 +78,7 @@ func (h *OverrideHandler) Get(c *gin.Context) {
 //	@Param		body		body		SetOverrideBody	true	"Override value and reason"
 //	@Success	200			{object}	OverrideResponse
 //	@Failure	400			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Failure	413			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey} [put]
 func (h *OverrideHandler) Set(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

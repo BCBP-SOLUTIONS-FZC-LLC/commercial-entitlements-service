@@ -61,5 +61,6 @@ Binding failures from Gin's validator carry no field `code`, only the library's 
 | `BAD_REQUEST` | 400 | A path parameter that is not a UUID, or another malformed request that is not a field |
 | `ROUTE_NOT_FOUND` | 404 | No route matches the path (never "no entitlements") |
 | `METHOD_NOT_ALLOWED` | 405 | Known path, unsupported method |
+| `PAYLOAD_TOO_LARGE` | 413 | Operator `POST`/`PUT`/`PATCH` request body over 1 MiB (D-031); rejected before the service runs |
 | `REQUEST_TIMEOUT` | 503 | The request deadline passed |
 | `INTERNAL_ERROR` | 500 | Unexpected error or panic. No `detail` and no internal text; counted in `platform_unclassified_errors_total` when unclassified |

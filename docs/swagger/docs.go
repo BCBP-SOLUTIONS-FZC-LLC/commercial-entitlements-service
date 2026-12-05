@@ -983,6 +983,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "$ref": "#/responses/BadRequest"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Grant a quota addon pack",
@@ -1267,6 +1273,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "$ref": "#/responses/BadRequest"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Set or update a limit override",
@@ -1422,6 +1434,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "$ref": "#/responses/BadRequest"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Set a trial-scoped limit override",
@@ -1519,6 +1537,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "$ref": "#/responses/BadRequest"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Assign or update a trial profile",
@@ -1583,6 +1607,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "$ref": "#/responses/Conflict"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Review or resolve a quota shortfall (ENT-O7)",

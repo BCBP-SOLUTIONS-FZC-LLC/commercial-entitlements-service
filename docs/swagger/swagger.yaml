@@ -696,6 +696,10 @@ paths:
                         $ref: '#/definitions/http.AddonResponse'
                 "400":
                     $ref: '#/responses/BadRequest'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Grant a quota addon pack
             tags:
                 - addons
@@ -884,6 +888,10 @@ paths:
                         $ref: '#/definitions/http.OverrideResponse'
                 "400":
                     $ref: '#/responses/BadRequest'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Set or update a limit override
             tags:
                 - overrides
@@ -987,6 +995,10 @@ paths:
                         $ref: '#/definitions/http.TrialOverrideResponse'
                 "400":
                     $ref: '#/responses/BadRequest'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Set a trial-scoped limit override
             tags:
                 - trial
@@ -1051,6 +1063,10 @@ paths:
                         $ref: '#/definitions/http.TrialAssignmentResponse'
                 "400":
                     $ref: '#/responses/BadRequest'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Assign or update a trial profile
             tags:
                 - trial
@@ -1094,6 +1110,10 @@ paths:
                     $ref: '#/responses/NotFound'
                 "409":
                     $ref: '#/responses/Conflict'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Review or resolve a quota shortfall (ENT-O7)
             tags:
                 - shortfalls

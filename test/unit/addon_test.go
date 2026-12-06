@@ -395,7 +395,7 @@ func TestRecordDrawdown_Shortfall_EscalatedDueToRecentCount(t *testing.T) {
 	effectSvc := buildEffectSvcForAddon(snaps, overrides, addons, trials, tx)
 
 	shortfalls := newShortfallRepo()
-	shortfalls.countFn = func(_ uuid.UUID, _ int) (int, error) {
+	shortfalls.countFn = func(_ uuid.UUID, _, _ time.Time) (int, error) {
 		return 5, nil // 5 recent shortfalls → escalate
 	}
 	drawdowns := newDrawdownRepo()

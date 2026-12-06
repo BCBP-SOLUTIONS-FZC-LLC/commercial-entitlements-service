@@ -116,7 +116,9 @@ type ShortfallRepository interface {
 	// list_shortfalls_all_tenants SECURITY DEFINER function: the app role's
 	// only cross-tenant read (BacklogStats is the system pool's).
 	ListAllTenants(ctx context.Context, f ShortfallListFilter) ([]domain.QuotaAddonShortfall, error)
-	CountRecentForTenant(ctx context.Context, tenantID uuid.UUID, windowDays int) (int, error)
+	// CountRecentForTenant counts the tenant's shortfalls of any status and
+	// limit key whose drawdown period_start is in [from, to) (QAS-7 repeat).
+	CountRecentForTenant(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (int, error)
 	// BacklogStats counts unresolved shortfalls across all tenants: by status,
 	// escalated, created before overdueBefore, and the distinct tenants with a
 	// shortfall (not auto-accepted) created at or after periodStart. Reconciler

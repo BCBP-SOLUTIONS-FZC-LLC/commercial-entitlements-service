@@ -740,7 +740,7 @@ func TestP5Sf006_ListByTenantWithStatusFilter(t *testing.T) {
 // Test Case ID:      P5-SF-007
 // Module:            commercial-entitlements · Persistence
 // Feature:           quota_addon_shortfalls · CountRecentForTenant
-// Scenario:          Insert two non-auto-accepted shortfalls; count in window
+// Scenario:          Insert two shortfalls; count by drawdown period_start in window
 // Expected Result:   Count = 2
 func TestP5Sf007_CountRecentForTenant(t *testing.T) {
 	t.Parallel()
@@ -753,7 +753,8 @@ func TestP5Sf007_CountRecentForTenant(t *testing.T) {
 	}
 
 	sfRepo := pgadapter.NewShortfallRepository(appPool)
-	count, err := sfRepo.CountRecentForTenant(ctx, tenantID, 30)
+	now := time.Now().UTC()
+	count, err := sfRepo.CountRecentForTenant(ctx, tenantID, now.AddDate(0, -1, 0), now.AddDate(0, 1, 0))
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
 }

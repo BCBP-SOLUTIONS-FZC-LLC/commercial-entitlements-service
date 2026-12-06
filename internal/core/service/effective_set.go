@@ -292,11 +292,17 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 			}
 			// R-1: refresh the ENT-D13 ceiling's 32-day TTL (restoring the key
 			// if missing, never replacing a newer value) when nothing changed.
+			// An ENT-I1b internal recompute (manual_recompute) SETs it instead,
+			// so it repairs a ceiling left stale by a failed write (ENT-D13d).
 			// Skipped inside a transaction (inbox join mode): the snapshot read
 			// there may be the transaction's own uncommitted write (ENT-RISK-3);
 			// those tenants are covered by the monthly quota-reset refresh.
 			if _, inTx := port.TxFromContext(ctx); !inTx {
-				s.refreshQuotaCeiling(ctx, tenantID, existingSnap.Limits)
+				if cause == domain.CauseManualRecompute {
+					s.writeQuotaCeiling(ctx, tenantID, existingSnap.Limits)
+				} else {
+					s.refreshQuotaCeiling(ctx, tenantID, existingSnap.Limits)
+				}
 			}
 			existing := snapToEffectiveSet(existingSnap)
 			return existing, nil

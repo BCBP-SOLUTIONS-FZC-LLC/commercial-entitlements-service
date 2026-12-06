@@ -153,18 +153,19 @@ func (r *ShortfallRepository) list(ctx context.Context, query string, args ...an
 	return out, err
 }
 
-// CountRecentForTenant returns shortfalls that are not auto-accepted in a
-// rolling window (used by ENT-D12 escalation policy).
-func (r *ShortfallRepository) CountRecentForTenant(ctx context.Context, tenantID uuid.UUID, windowDays int) (int, error) {
+// CountRecentForTenant returns the tenant's shortfalls of any status
+// (auto-accepted included) whose drawdown period_start is in [from, to):
+// the QAS-7 repeat count by quota period (ENT-D12).
+func (r *ShortfallRepository) CountRecentForTenant(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (int, error) {
 	var count int
 	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT COUNT(*)
-			FROM quota_addon_shortfalls
-			WHERE tenant_id=$1
-			  AND NOT auto_accepted
-			  AND created_at >= now() - ($2::int * INTERVAL '1 day')`,
-			tenantID, windowDays).Scan(&count)
+			FROM quota_addon_shortfalls s
+			JOIN quota_addon_drawdown_requests d ON d.id = s.drawdown_id AND d.tenant_id = s.tenant_id
+			WHERE s.tenant_id=$1
+			  AND d.period_start >= $2 AND d.period_start < $3`,
+			tenantID, from.UTC(), to.UTC()).Scan(&count)
 	})
 	return count, err
 }

@@ -607,7 +607,11 @@ type fakeShortfallRepo struct {
 	insertErr  error
 	updateErr  error
 	getErr     error
-	countFn    func(tenantID uuid.UUID, windowDays int) (int, error)
+	countFn    func(tenantID uuid.UUID, from, to time.Time) (int, error)
+	// drawdowns, when set, makes CountRecentForTenant count the stored rows
+	// by their drawdown's period_start, like the Postgres join (QAS-7).
+	drawdowns  *fakeDrawdownRepo
+	countCalls int
 }
 
 func newShortfallRepo() *fakeShortfallRepo {
@@ -705,11 +709,26 @@ func (r *fakeShortfallRepo) BacklogStats(_ context.Context, _, _ time.Time) (dom
 	return domain.ShortfallStats{}, nil
 }
 
-func (r *fakeShortfallRepo) CountRecentForTenant(_ context.Context, tenantID uuid.UUID, windowDays int) (int, error) {
+func (r *fakeShortfallRepo) CountRecentForTenant(_ context.Context, tenantID uuid.UUID, from, to time.Time) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.countCalls++
 	if r.countFn != nil {
-		return r.countFn(tenantID, windowDays)
+		return r.countFn(tenantID, from, to)
 	}
-	return 0, nil
+	if r.drawdowns == nil {
+		return 0, nil
+	}
+	r.drawdowns.mu.Lock()
+	defer r.drawdowns.mu.Unlock()
+	n := 0
+	for _, s := range r.shortfalls {
+		d, ok := r.drawdowns.drawdowns[s.DrawdownID]
+		if ok && s.TenantID == tenantID && d.TenantID == tenantID && !d.PeriodStart.Before(from) && d.PeriodStart.Before(to) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // ── fakeTrialRepo ──────────────────────────────────────────────────────────

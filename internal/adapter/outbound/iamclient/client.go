@@ -124,6 +124,26 @@ func (c *Client) do(req *http.Request, dependency, operation string) (*http.Resp
 	return resp, err
 }
 
+// unavailable marks a failed call to Core (I-17) or Catalog (CAT-I2) with the
+// domain sentinel, so the caller answers 503 UPSTREAM_UNAVAILABLE /
+// CATALOG_UNAVAILABLE (LLD §17, docs/errors.md) instead of an unclassified
+// 500. A call whose own request context ended is left unchanged.
+func unavailable(req *http.Request, sentinel, err error) error {
+	if req.Context().Err() != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", sentinel, err)
+}
+
+// unavailableStatus applies unavailable to a 5xx answer only; any other
+// unexpected status is a contract fault and stays unclassified.
+func unavailableStatus(req *http.Request, resp *http.Response, sentinel, err error) error {
+	if resp.StatusCode < http.StatusInternalServerError {
+		return err
+	}
+	return unavailable(req, sentinel, err)
+}
+
 // Service identity of every internal IAM call (CD-19 commercial-system).
 // Core I-17 and Catalog CAT-I2/CAT-I2a run gincommon.ProtectedMiddlewares on
 // /api/v1 (401 without x-user-id / x-tenant-id) and admit commercial-system by
@@ -161,7 +181,7 @@ func (c *Client) FetchPlan(ctx context.Context, planCode string) (*domain.Plan, 
 
 	resp, err := c.do(req, depCatalog, opGetPlan)
 	if err != nil {
-		return nil, fmt.Errorf("iam: fetch plan %q: %w", planCode, err)
+		return nil, unavailable(req, domain.ErrCatalogUnavailable, fmt.Errorf("iam: fetch plan %q: %w", planCode, err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -170,7 +190,7 @@ func (c *Client) FetchPlan(ctx context.Context, planCode string) (*domain.Plan, 
 		return nil, domain.ErrPlanNotFound
 	case http.StatusOK:
 	default:
-		return nil, fmt.Errorf("iam: fetch plan %q: unexpected status %d", planCode, resp.StatusCode)
+		return nil, unavailableStatus(req, resp, domain.ErrCatalogUnavailable, fmt.Errorf("iam: fetch plan %q: unexpected status %d", planCode, resp.StatusCode))
 	}
 
 	var out domain.Plan
@@ -198,12 +218,12 @@ func (c *Client) FetchAllPlans(ctx context.Context) ([]*domain.Plan, error) {
 
 	resp, err := c.do(req, depCatalog, opListPlans)
 	if err != nil {
-		return nil, fmt.Errorf("iam: fetch all plans: %w", err)
+		return nil, unavailable(req, domain.ErrCatalogUnavailable, fmt.Errorf("iam: fetch all plans: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("iam: fetch all plans: unexpected status %d", resp.StatusCode)
+		return nil, unavailableStatus(req, resp, domain.ErrCatalogUnavailable, fmt.Errorf("iam: fetch all plans: unexpected status %d", resp.StatusCode))
 	}
 
 	var body internalPlansResponse
@@ -230,7 +250,7 @@ func (c *Client) FetchTenantSubscription(ctx context.Context, tenantID uuid.UUID
 
 	resp, err := c.do(req, depOrg, opPlanContext)
 	if err != nil {
-		return nil, fmt.Errorf("iam: fetch subscription for %s: %w", tenantID, err)
+		return nil, unavailable(req, domain.ErrUpstreamUnavailable, fmt.Errorf("iam: fetch subscription for %s: %w", tenantID, err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -246,7 +266,7 @@ func (c *Client) FetchTenantSubscription(ctx context.Context, tenantID uuid.UUID
 		return nil, fmt.Errorf("iam: fetch subscription for %s: 404 without errorCode %s", tenantID, tenantNotFoundCode)
 	case http.StatusOK:
 	default:
-		return nil, fmt.Errorf("iam: fetch subscription for %s: unexpected status %d", tenantID, resp.StatusCode)
+		return nil, unavailableStatus(req, resp, domain.ErrUpstreamUnavailable, fmt.Errorf("iam: fetch subscription for %s: unexpected status %d", tenantID, resp.StatusCode))
 	}
 
 	var out port.TenantSubscription

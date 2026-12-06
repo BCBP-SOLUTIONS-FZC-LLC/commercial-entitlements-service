@@ -330,3 +330,51 @@ func TestFetchTenantSubscription_TransportError_ReturnsError(t *testing.T) {
 
 // Keep port.TenantSubscription in scope so the import is used.
 var _ = port.TenantSubscription{}
+
+// LLD rev 1.62 (15): Core or Catalog down (transport error or 5xx)
+// is marked unavailable, so recompute answers 503 UPSTREAM_UNAVAILABLE (LLD
+// §17) and plan refresh 503 CATALOG_UNAVAILABLE, not an unclassified 500.
+// A 404 keeps its own meaning; a caller whose request ended is not marked.
+func TestUnavailable_TransportAnd5xx_MarkedWithSentinel(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	down := NewWithConfig(dead.URL, dead.URL, nopIAMLogger{})
+	_, err := down.FetchTenantSubscription(context.Background(), uuid.New())
+	assert.ErrorIs(t, err, domain.ErrUpstreamUnavailable)
+	_, err = down.FetchPlan(context.Background(), "pro")
+	assert.ErrorIs(t, err, domain.ErrCatalogUnavailable)
+	_, err = down.FetchAllPlans(context.Background())
+	assert.ErrorIs(t, err, domain.ErrCatalogUnavailable)
+
+	for _, code := range []int{http.StatusBadGateway, http.StatusServiceUnavailable} {
+		c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+		_, err = c.FetchTenantSubscription(context.Background(), uuid.New())
+		assert.ErrorIs(t, err, domain.ErrUpstreamUnavailable, code)
+		_, err = c.FetchPlan(context.Background(), "pro")
+		assert.ErrorIs(t, err, domain.ErrCatalogUnavailable, code)
+		_, err = c.FetchAllPlans(context.Background())
+		assert.ErrorIs(t, err, domain.ErrCatalogUnavailable, code)
+	}
+}
+
+func TestUnavailable_4xxAndEndedRequest_NotMarked(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	_, err := c.FetchTenantSubscription(context.Background(), uuid.New())
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, domain.ErrUpstreamUnavailable)
+	_, err = c.FetchPlan(context.Background(), "pro")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, domain.ErrCatalogUnavailable)
+
+	nf := newTestClient(t, http.NotFoundHandler())
+	_, err = nf.FetchPlan(context.Background(), "pro")
+	assert.ErrorIs(t, err, domain.ErrPlanNotFound)
+	assert.NotErrorIs(t, err, domain.ErrCatalogUnavailable)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = c.FetchTenantSubscription(ctx, uuid.New())
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, domain.ErrUpstreamUnavailable)
+	assert.ErrorIs(t, err, context.Canceled)
+}

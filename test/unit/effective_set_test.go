@@ -243,6 +243,41 @@ func TestRecompute_ConcurrentWrite_WrittenFalse(t *testing.T) {
 	assert.Empty(t, tx.pub.events)
 }
 
+// A recompute that loses the race returns the snapshot the winner stored, not
+// its own unsaved set: the two can differ under the same version when the
+// winner read a newer I-17 row (LLD §5.4 `version`: same version, same entry).
+func TestRecompute_LostRace_ReturnsStoredSnapshot(t *testing.T) {
+	tenantID := uuid.New()
+	snaps := newSnapshotRepo()
+	snaps.upsertFn = func(snap *domain.EntitlementSnapshot) (bool, error) {
+		// A concurrent recompute (newer I-17 read: plan pro) commits the same
+		// version first, so this upsert writes nothing.
+		snaps.mu.Lock()
+		defer snaps.mu.Unlock()
+		snaps.snaps[tenantID] = &domain.EntitlementSnapshot{
+			TenantID:            tenantID,
+			Version:             snap.Version,
+			SourceRecordVersion: snap.SourceRecordVersion + 1,
+			Plan:                "pro",
+			State:               domain.EntitlementStateActive,
+			Limits:              map[domain.LimitKey]domain.LimitValue{domain.LimitKeyAPIRateLimitRPS: {Value: i64ptr(50)}},
+			ModelTier:           "standard",
+			Cause:               domain.CauseBillingEvent,
+		}
+		return false, nil
+	}
+	tx := newTxRunner()
+	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), &fakeCatalogSvc{}, &fakeIAMClient{}, nil, tx)
+
+	es, err := svc.Recompute(context.Background(), tenantID, domain.CauseManualRecompute)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), es.Version)
+	assert.Equal(t, "pro", es.PlanCode, "the stored plan, not this call's starter read")
+	assert.Equal(t, domain.CauseBillingEvent, es.Cause, "the stored cause")
+	assert.Empty(t, tx.pub.events, "the loser emits no event")
+}
+
 // ── Recompute hook ─────────────────────────────────────────────────────────
 
 func TestRecompute_HookFiredOnSuccess(t *testing.T) {

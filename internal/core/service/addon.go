@@ -432,9 +432,9 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 		TokensRequested: req.TokensConsumed,
 		TokensConsumed:  tokensDrawn,
 		ShortfallTokens: shortfall,
-		PeriodStart:     req.PeriodStart,
+		PeriodStart:     req.PeriodStart.UTC().Truncate(time.Microsecond), // as stored: the 201 and a replay echo the same value
 		RequestID:       req.RequestID,
-		RecordedAt:      now,
+		RecordedAt:      now.Truncate(time.Microsecond), // Postgres keeps µs: the 201 and a replay echo the same value
 		Packs:           packs,
 	}
 
@@ -465,8 +465,10 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 	if txErr != nil {
 		// A concurrent call with the same request_id committed first (both
 		// passed the read check above): this transaction rolled back, nothing
-		// was drawn twice; answer with the recorded request (ENT-INV-3).
-		if req.RequestID != nil && errors.Is(txErr, domain.ErrDrawdownAlreadyRecorded) {
+		// was drawn twice; answer with the recorded request (ENT-INV-3). The
+		// loser can also fail first on a pack's version (CONC-1): then the
+		// request is answered only if it was recorded, else the 409 stands.
+		if req.RequestID != nil && (errors.Is(txErr, domain.ErrDrawdownAlreadyRecorded) || errors.Is(txErr, domain.ErrOptimisticLockConflict)) {
 			if existing, err := s.drawdowns.GetByRequestID(ctx, req.TenantID, *req.RequestID); err == nil && existing != nil {
 				return existing, nil
 			}

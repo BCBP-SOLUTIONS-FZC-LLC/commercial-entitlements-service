@@ -294,7 +294,8 @@ type fakeAddonRepo struct {
 	expiredList    []domain.QuotaAddon
 	sumFn          func(tenantID uuid.UUID, key domain.LimitKey) (int64, error)
 	deferErr       error
-	conflictOnce   bool // next Update returns ErrOptimisticLockConflict once
+	conflictOnce   bool   // next Update returns ErrOptimisticLockConflict once
+	onConflict     func() // runs when conflictOnce fires (e.g. a concurrent winner commits)
 }
 
 func newAddonRepo() *fakeAddonRepo {
@@ -318,6 +319,9 @@ func (r *fakeAddonRepo) Update(_ context.Context, a *domain.QuotaAddon) error {
 	}
 	if r.conflictOnce {
 		r.conflictOnce = false
+		if r.onConflict != nil {
+			r.onConflict()
+		}
 		return domain.ErrOptimisticLockConflict
 	}
 	r.mu.Lock()

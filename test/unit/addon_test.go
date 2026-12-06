@@ -1435,6 +1435,102 @@ func TestRecordDrawdown_InsertConflictWithoutRequestIDFails(t *testing.T) {
 	require.Error(t, err)
 }
 
+// lockConflictFixture: one active pack; the next pack update fails on its
+// version (CONC-1), as when a concurrent drawdown committed first.
+func lockConflictFixture(t *testing.T) (*service.AddonService, *fakeAddonRepo, *fakeDrawdownRepo, uuid.UUID) {
+	t.Helper()
+	svc, addons, drawdowns, _, _ := newAddonService()
+	tenantID := uuid.New()
+	now := time.Now().UTC()
+	require.NoError(t, addons.Insert(context.Background(), &domain.QuotaAddon{
+		ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TotalTokens: 1_000, RemainingTokens: 1_000, Status: domain.AddonStatusActive,
+		RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}))
+	addons.conflictOnce = true
+	return svc, addons, drawdowns, tenantID
+}
+
+// ENT-INV-3: the concurrent winner had the same request_id; this call lost on
+// the pack's version, not on the unique index. It returns the recorded request.
+func TestRecordDrawdown_LockConflictSameRequestIDReturnsRecorded(t *testing.T) {
+	svc, addons, drawdowns, tenantID := lockConflictFixture(t)
+	reqID := uuid.New()
+	winner := &domain.QuotaAddonDrawdown{ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TokensConsumed: 400, PeriodStart: time.Now().UTC(), RequestID: &reqID, RecordedAt: time.Now().UTC().Truncate(time.Microsecond)}
+	addons.onConflict = func() {
+		drawdowns.mu.Lock()
+		drawdowns.byReqID[reqID] = winner
+		drawdowns.mu.Unlock()
+	}
+
+	got, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 400,
+		PeriodStart: winner.PeriodStart, RequestID: &reqID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, winner.ID, got.ID)
+	assert.Empty(t, drawdowns.drawdowns, "nothing drawn twice")
+}
+
+// A lock conflict caused by another request (a different request_id) is not
+// a replay: the 409 stands.
+func TestRecordDrawdown_LockConflictUnrecordedRequestStays409(t *testing.T) {
+	svc, _, _, tenantID := lockConflictFixture(t)
+	reqID := uuid.New()
+	_, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 400,
+		PeriodStart: time.Now().UTC(), RequestID: &reqID,
+	})
+	require.ErrorIs(t, err, domain.ErrOptimisticLockConflict)
+}
+
+// recorded_at is answered at the precision Postgres stores (µs), so the 201
+// and a later replay of the same request carry the same value.
+func TestRecordDrawdown_RecordedAtIsMicrosecondPrecision(t *testing.T) {
+	svc, addons, _, _, _ := newAddonService()
+	tenantID := uuid.New()
+	now := time.Now().UTC()
+	require.NoError(t, addons.Insert(context.Background(), &domain.QuotaAddon{
+		ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TotalTokens: 1_000, RemainingTokens: 1_000, Status: domain.AddonStatusActive,
+		RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}))
+	for i := 0; i < 20; i++ { // a ns clock lands on a whole µs 1 time in 1000
+		reqID := uuid.New()
+		d, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
+			TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 1,
+			PeriodStart: now, RequestID: &reqID,
+		})
+		require.NoError(t, err)
+		require.Equal(t, d.RecordedAt.Truncate(time.Microsecond), d.RecordedAt)
+	}
+}
+
+// period_start is answered as Postgres stores it (UTC, µs), so the 201 and a
+// later replay of the same request carry the same value (ENT-INV-3). The instant is
+// unchanged: +04:00 at 04:00 on Dec 1 is 00:00 UTC on Dec 1.
+func TestRecordDrawdown_PeriodStartIsUTCMicrosecond(t *testing.T) {
+	svc, addons, _, _, _ := newAddonService()
+	tenantID := uuid.New()
+	now := time.Now().UTC()
+	require.NoError(t, addons.Insert(context.Background(), &domain.QuotaAddon{
+		ID: uuid.New(), TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TotalTokens: 1_000, RemainingTokens: 1_000, Status: domain.AddonStatusActive,
+		RecordVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}))
+	in := time.Date(2026, 12, 1, 4, 0, 0, 123_456_789, time.FixedZone("+04:00", 4*3600))
+	reqID := uuid.New()
+	d, err := svc.RecordDrawdown(context.Background(), port.RecordDrawdownRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, TokensConsumed: 1,
+		PeriodStart: in, RequestID: &reqID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.UTC, d.PeriodStart.Location())
+	assert.Equal(t, time.Date(2026, 12, 1, 0, 0, 0, 123_456_000, time.UTC), d.PeriodStart)
+	assert.True(t, d.PeriodStart.Equal(in.Truncate(time.Microsecond)), "same instant, only sub-µs dropped")
+}
+
 // A database failure reading the shortfall is not a 404 (review finding 6).
 func TestResolveShortfall_ReadError_NotNotFound(t *testing.T) {
 	f := newResolveFixture(t, nil)

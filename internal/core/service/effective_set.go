@@ -361,6 +361,12 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 		if noopOut != nil {
 			*noopOut = true
 		}
+		// Return what is stored, not this call's unsaved set: the winner may
+		// have read a newer I-17 row, and a caller must never see two
+		// different sets under one version (LLD §5.4 `version`).
+		if stored, err := s.snapshots.GetLatest(ctx, tenantID); err == nil {
+			return snapToEffectiveSet(stored), nil
+		}
 		return es, nil
 	}
 

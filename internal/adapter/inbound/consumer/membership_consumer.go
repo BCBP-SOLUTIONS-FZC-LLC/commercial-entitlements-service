@@ -123,6 +123,11 @@ var billingStateCauses = map[string]struct{}{
 // Recompute is a no-op when the computed set equals the latest snapshot
 // (ENT-INV-6), so a relay that duplicates a recompute already done writes
 // nothing and emits no event.
+//
+// Core relays this event for an offboarded tenant too, after it has hidden
+// the tenant from I-17. A retry cannot succeed then, so the event is acked
+// with a WARN, as the purge path treats a tenant Core no longer knows (T-1);
+// the TenantMembershipsPurged relayed with it drops the snapshot.
 func (c *MembershipConsumer) handleTenantStateChanged(ctx context.Context, env events.Envelope[json.RawMessage]) error {
 	var payload domain.InboundTenantStateChangedEvent
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
@@ -140,6 +145,11 @@ func (c *MembershipConsumer) handleTenantStateChanged(ctx context.Context, env e
 		cause = domain.CauseBillingEvent
 	}
 	_, err := c.effectSvc.Recompute(ctx, payload.TenantID, cause)
+	if errors.Is(err, domain.ErrTenantNotFound) {
+		c.log.Warn("tenant state changed: tenant not found in Core; skipping recompute",
+			map[string]interface{}{"consumer": MembershipConsumerName, "tenant_id": payload.TenantID, "cause": payload.Cause})
+		return nil
+	}
 	return err
 }
 

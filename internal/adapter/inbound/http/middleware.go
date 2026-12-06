@@ -143,12 +143,14 @@ func principalFromXFCC(h string) string {
 // the gin context, and binds it to the request context with port.WithTenantID
 // so every transaction the request opens sets app.tenant_id to it and RLS
 // admits that tenant's rows (RLS-1). The route's own middleware decides who
-// may act for the tenant; this gate only binds it.
+// may act for the tenant; this gate only binds it. The nil UUID is refused
+// too: no tenant has it, and port.WithTenantID ignores it, so a request for it
+// would reach the database with no tenant bound.
 func tenantIDGate() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		idStr := c.Param("id")
 		tenantID, err := uuid.Parse(idStr)
-		if err != nil {
+		if err != nil || tenantID == uuid.Nil {
 			gincommon.AbortWithProblem(c, problem.NewBadRequestError("Path parameter :id must be a valid UUID."))
 			return
 		}

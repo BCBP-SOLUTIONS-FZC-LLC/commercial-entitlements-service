@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -146,9 +147,13 @@ func setServiceIdentityHeaders(req *http.Request, tenantID string) {
 
 // FetchPlan fetches a single plan definition from iam-catalog-admin (CAT-I2 single).
 // Path: GET {IAM_CATALOG_BASE_URL}/api/v1/internal/plans/{planCode}
+//
+// planCode is escaped as one path segment: ENT-I2 passes the caller's
+// plan_code query value here, and an unescaped "/", "?" or ".." would send
+// this service's commercial-system identity to another Catalog route.
 func (c *Client) FetchPlan(ctx context.Context, planCode string) (*domain.Plan, error) {
-	url := fmt.Sprintf("%s/api/v1/internal/plans/%s", c.catalogBaseURL, planCode)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	endpoint := fmt.Sprintf("%s/api/v1/internal/plans/%s", c.catalogBaseURL, url.PathEscape(planCode))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("iam: build request: %w", err)
 	}

@@ -52,6 +52,28 @@ func TestFetchPlan_200_DecodesResponse(t *testing.T) {
 	assert.Equal(t, "standard", got.ModelTier)
 }
 
+// ENT-I2 passes the caller's plan_code here: it must reach Catalog as one
+// segment of /plans/:code, never as another path or a query string.
+func TestFetchPlan_PlanCodeIsOnePathSegment(t *testing.T) {
+	cases := map[string]string{
+		"starter":        "/api/v1/internal/plans/starter",
+		"../departments": "/api/v1/internal/plans/..%2Fdepartments",
+		"pro?x=1":        "/api/v1/internal/plans/pro%3Fx=1",
+		"a/b":            "/api/v1/internal/plans/a%2Fb",
+	}
+	for code, wantPath := range cases {
+		t.Run(code, func(t *testing.T) {
+			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, wantPath, r.URL.EscapedPath())
+				assert.Empty(t, r.URL.RawQuery)
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			_, err := c.FetchPlan(context.Background(), code)
+			assert.ErrorIs(t, err, domain.ErrPlanNotFound)
+		})
+	}
+}
+
 func TestFetchPlan_404_ReturnsErrPlanNotFound(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)

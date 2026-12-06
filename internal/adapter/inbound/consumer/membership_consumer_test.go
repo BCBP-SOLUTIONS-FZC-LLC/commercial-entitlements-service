@@ -3,6 +3,8 @@ package consumer
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -112,4 +114,66 @@ func TestMembershipConsumer_TenantStateChanged_PlanOrStatusChanged_Recomputes(t 
 		require.Len(t, eff.recomputedWith, 1, name)
 		assert.Equal(t, domain.CauseTenantLifecycle, eff.recomputedWith[0], name)
 	}
+}
+
+// ── TenantStateChanged for a tenant Core no longer knows ──────────────────
+
+// offboardedStateChanged is the relay Core sends when it offboards a tenant.
+func offboardedStateChanged(id string, tenantID uuid.UUID) events.Envelope[json.RawMessage] {
+	return membershipEnv(id, "TenantStateChanged", tenantID, map[string]any{
+		"cause": "TenantOffboarded", "plan": "pro", "previous_plan": "pro",
+		"status": "offboarded", "previous_status": "active",
+	})
+}
+
+// I-17 answers TENANT_NOT_FOUND once Core has offboarded the tenant: the relay
+// is acked with a WARN instead of being retried into the DLQ.
+func TestMembershipConsumer_TenantStateChanged_TenantNotFound_AcksWithWarn(t *testing.T) {
+	tenantID := uuid.New()
+	eff := &fakeEffectiveSvc{recomputeErr: fmt.Errorf("fetch subscription: %w", domain.ErrTenantNotFound)}
+	log := &warnCapturingLogger{}
+	c := NewMembershipConsumer(&fakeInbox{}, eff, &fakeTrialSvc{}, log)
+
+	require.NoError(t, c.Handle(context.Background(), offboardedStateChanged("tnf1", tenantID)), "acked: no error returned")
+
+	assert.Len(t, eff.recomputedWith, 1, "the recompute was attempted once")
+	require.Len(t, log.warns, 1, "exactly one WARN")
+	assert.Equal(t, "tenant state changed: tenant not found in Core; skipping recompute", log.warns[0].msg)
+	assert.Equal(t, tenantID, log.warns[0].fields["tenant_id"])
+}
+
+// Any other recompute failure, including a 404 that is not Core's
+// TENANT_NOT_FOUND, still fails the handler so the event is retried.
+func TestMembershipConsumer_TenantStateChanged_OtherRecomputeError_Retries(t *testing.T) {
+	for name, recomputeErr := range map[string]error{
+		"upstream unavailable":         errors.New("iam: fetch subscription: unexpected status 503"),
+		"404 without TENANT_NOT_FOUND": errors.New("iam: fetch subscription: 404 without errorCode TENANT_NOT_FOUND"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			eff := &fakeEffectiveSvc{recomputeErr: recomputeErr}
+			log := &warnCapturingLogger{}
+			c := NewMembershipConsumer(&fakeInbox{}, eff, &fakeTrialSvc{}, log)
+
+			err := c.Handle(context.Background(), offboardedStateChanged("oth-"+name, uuid.New()))
+
+			require.ErrorIs(t, err, recomputeErr)
+			assert.Empty(t, log.warns, "no tenant-gone WARN")
+		})
+	}
+}
+
+// A normal state change recomputes and logs no WARN, as before.
+func TestMembershipConsumer_TenantStateChanged_NormalChange_Unchanged(t *testing.T) {
+	eff := &fakeEffectiveSvc{}
+	log := &warnCapturingLogger{}
+	c := NewMembershipConsumer(&fakeInbox{}, eff, &fakeTrialSvc{}, log)
+	env := membershipEnv("norm1", "TenantStateChanged", uuid.New(), map[string]any{
+		"cause": "TenantSuspended", "plan": "pro", "previous_plan": "pro",
+		"status": "suspended", "previous_status": "active",
+	})
+
+	require.NoError(t, c.Handle(context.Background(), env))
+	require.Len(t, eff.recomputedWith, 1)
+	assert.Equal(t, domain.CauseTenantLifecycle, eff.recomputedWith[0])
+	assert.Empty(t, log.warns)
 }

@@ -6,6 +6,23 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — behaviour found by retest (most recorded in LLD rev 1.62)
+
+- A nil UUID in `:id` answers `400 BAD_REQUEST` before any database access.
+- A `TenantStateChanged` for a tenant Core no longer knows (I-17 `TENANT_NOT_FOUND`) is acked with a WARN instead of being retried into the DLQ.
+- `plan_code` is sent to Catalog CAT-I2 as one escaped path segment.
+- A recompute that loses a concurrent write returns the stored snapshot, not its own unsaved set.
+- ENT-I3: a same-`request_id` drawdown that loses on a pack version answers the recorded request (ENT-INV-3); `period_start` and `recorded_at` are answered as stored (UTC, microseconds), so a replay is byte-identical.
+- ENT-O1/ENT-O4: a numeric override `value` above `9007199254740991` (2^53 − 1) answers `400 INVALID_VALUE`; base plus add-on balance, and the ENT-D13 ceiling `V + Sc`, saturate at the int64 maximum instead of wrapping negative.
+- ENT-O2: of concurrent removals of one override, exactly one answers `204` and writes history; the others answer `404 OVERRIDE_NOT_FOUND`. The `override-expiry` job skips an override already removed.
+- A body whose declared `Content-Length` is over 1 MiB answers `413 PAYLOAD_TOO_LARGE` before it is read.
+- ENT-O4: a trial override `value` ≤ 0 or above the cap answers `400 INVALID_VALUE` (it was `500`).
+- ENT-O5: `total_tokens` above `9007199254740991` answers `400 INVALID_VALUE`.
+- ENT-O1/ENT-O4: a body without `value` answers `400 INVALID_VALUE` (explicit `null` still means unlimited); a missing `reason` and a missing or non-positive `total_tokens` answer with their field codes (`REASON_REQUIRED`, `TOKENS_REQUIRED`). Swagger marks `value`, `reason` and `total_tokens` required.
+- ENT-I1b and the operator plan refresh answer `503 UPSTREAM_UNAVAILABLE` / `503 CATALOG_UNAVAILABLE` when Core or Catalog is unreachable or answers 5xx (it was `500`).
+- An ENT-I1b recompute that changes nothing rewrites the ENT-D13 token ceiling to `V + Sc`, so one call repairs a ceiling left stale by a failed write.
+- Shortfall repeat escalation (QAS-7) counts every shortfall of the tenant, auto-accepted ones included, by UTC calendar quota period, plus the current one; it is counted inside the drawdown transaction.
+
 ### Fixed — Notification namespace is `notification`, not `tender-app` (LLD rev 1.59)
 
 - Notification's first hand-off named `tender-app`; it runs in its own `notification` namespace (their HLD v0.8, C-COM-5). As built, the `readCallers` entries would have refused every Notification call. `notification-router` and `notification-dispatcher` now use namespace `notification` (principals `cluster.local/ns/notification/sa/notification-router` and `…/notification-dispatcher`); pod labels and the GET-ENT-I1-only confinement are unchanged. The old `tender-app` principals are refused (unit and helm tests). The two earlier changelog entries below that name `tender-app` for Notification were corrected in place.

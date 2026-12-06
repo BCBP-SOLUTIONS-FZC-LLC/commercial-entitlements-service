@@ -384,7 +384,7 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 	// the adapter, ENT-D13d).
 	if s.cache != nil {
 		s.writeQuotaCeiling(ctx, tenantID, finalES.Limits)
-		// Invalidate effective set cache; re-warm with new value.
+		// Overwrite the effective set cache with the new value (no DEL, LLD :1547).
 		_ = s.cache.SetEffectiveSet(ctx, tenantID, finalES)
 	}
 

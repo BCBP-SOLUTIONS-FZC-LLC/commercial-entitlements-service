@@ -188,7 +188,7 @@ Optimistic locking (`record_version` in `WHERE`, `ErrOptimisticLockConflict` on 
 |---|---|---|---|
 | `ent:tenant:{tenantID}` | 300s | `Recompute` that writes a snapshot (overwrites); `GetEffectiveSet` on a miss | `ForgetTenant` (tenant gone, F1) |
 | `ent:plans:{planCode}` | 600s | `CatalogService.RefreshPlan` (recompute miss, `PlanCatalogChanged`, operator refresh, `catalog-refresh` job); `cmd/catalog-refresh` | `PlanCatalogChanged` consumer |
-| `quota:tenant:{tenantID}:llm_token_quota_monthly` | 32 days | `Recompute` that writes a snapshot (SET); no-op recompute and `quota-reset` refresh (`SET NX` + `EXPIRE`, R-1) | `ForgetTenant` only (ENT-D13c) |
+| `quota:tenant:{tenantID}:llm_token_quota_monthly` | 32 days | `Recompute` that writes a snapshot and monthly `quota-reset` (SET, ENT-D13b); ENT-I1b (`manual_recompute`) no-op outside a tx (SET, rev 1.62); other no-op recomputes outside a tx refresh (`SET NX` + `EXPIRE`, R-1) | `ForgetTenant` only (ENT-D13c) |
 | `quota:usage:{tenantID}:{limitKey}:{period}` | Set by the Rate Limit Service (Entitlements sets none) | Rate Limit Service (`INCR`) | `quota-reset` reconciler deletes month M−2 (UM-OQ-6); `TenantConverted` deletes the month's counter (ENT-D13e) |
 
 **CACHE-1:** Valkey is advisory for reads — a miss or error falls back to Postgres. The token ceiling is the exception in kind: this service is its only writer and the Rate Limit Service enforces against it, so ceiling writes are retried and counted. No RLS on Valkey; tenant isolation is enforced at the repository layer before any cache write.

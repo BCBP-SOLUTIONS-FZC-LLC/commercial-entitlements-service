@@ -444,7 +444,7 @@ Schedules are `cronjobs.<name>.schedule` in `deploy/helm/values.yaml`; each run 
 | `outbox-prune` | `commercial-entitlements-outbox-prune` | `0 3 * * *` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` |
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | `0 4 * * *` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` |
 | `catalog-refresh` | `commercial-entitlements-catalog-refresh` | `15 * * * *` | Apply changed Catalog plan definitions to every tenant on the plan, without Temporal (option A, ENT-RISK-4); also the backstop for a lost `PlanCatalogChanged` |
-| `quota-reset` | `commercial-entitlements-quota-reset` | `0 0 1 * *` | SCAN+DEL Valkey `quota:usage:*:{key}:{M−2}` at billing period rollover (ENT-D13; M−1 kept for Usage & Metering, UM-OQ-6), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) |
+| `quota-reset` | `commercial-entitlements-quota-reset` | `0 0 1 * *` | SCAN+DEL Valkey `quota:usage:*:{key}:{M−2}` at billing period rollover (ENT-D13; M−1 kept for Usage & Metering, UM-OQ-6), then rewrite (`SET`) every snapshot tenant's `quota:tenant:*` ceiling (ENT-D13b) |
 | `shortfall-report` | `commercial-entitlements-shortfall-report` | `45 * * * *` | Read-only: count the unresolved add-on shortfall backlog across tenants (`ShortfallRepository.BacklogStats`, system pool) and set the `commercial_entitlements_addon_shortfall*` gauges (ENT-D11, QAS-3) |
 
 ---

@@ -84,11 +84,15 @@ func (h *TrialHandler) SetOverride(c *gin.Context) {
 		gincommon.AbortWithProblem(c, err)
 		return
 	}
+	if !body.Value.Set {
+		HandleError(c, domain.NewError(domain.ErrInvalidValue, "value is required (null means unlimited)"))
+		return
+	}
 
 	o, err := h.trialSvc.SetTrialOverride(c.Request.Context(), port.SetTrialOverrideRequest{
 		TenantID: tenantID,
 		LimitKey: key,
-		Value:    body.Value,
+		Value:    body.Value.V,
 		SetBy:    actorID,
 		Reason:   body.Reason,
 	})

@@ -479,11 +479,13 @@ const docTemplate = `{
                 },
                 "value": {
                     "description": "null = unlimited",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 }
             },
             "required": [
-                "reason"
+                "reason",
+                "value"
             ],
             "type": "object"
         },
@@ -496,9 +498,13 @@ const docTemplate = `{
                 },
                 "value": {
                     "description": "null = unlimited",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 }
             },
+            "required": [
+                "value"
+            ],
             "type": "object"
         },
         "http.ShortfallPageResponse": {

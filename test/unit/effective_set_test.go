@@ -3,6 +3,7 @@ package unit_test
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -1011,4 +1012,31 @@ func TestRecompute_CustomBranding_TrialTenantTakesPlanValue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.EntitlementStateTrial, es.State)
 	assert.Equal(t, "logo", es.CustomBranding)
+}
+
+// LLD rev 1.62 (11): base + add-on balance must never wrap negative; it saturates at
+// MaxInt64 (LLD :1339 "base plus" the balance; a negative ceiling would
+// refuse every call).
+func TestRecompute_AddonBalanceOverflowSaturates(t *testing.T) {
+	tenantID := uuid.New()
+	overrides := newOverrideRepo()
+	require.NoError(t, overrides.Upsert(context.Background(), &domain.Override{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		Value: i64ptr(math.MaxInt64 - 10), Reason: "stored before the cap", SetBy: uuid.New(), RecordVersion: 1,
+	}))
+	addons := newAddonRepo()
+	addons.sumFn = func(_ uuid.UUID, key domain.LimitKey) (int64, error) {
+		if key == domain.LimitKeyLLMTokenQuotaMonthly {
+			return 1_000, nil
+		}
+		return 0, nil
+	}
+	svc := newEffectSvc(newSnapshotRepo(), overrides, addons, newTrialRepo(), &fakeCatalogSvc{}, &fakeIAMClient{}, nil, newTxRunner())
+
+	es, err := svc.Recompute(context.Background(), tenantID, domain.CauseOverrideChange)
+	require.NoError(t, err)
+	llm := es.Limits[domain.LimitKeyLLMTokenQuotaMonthly]
+	require.NotNil(t, llm.Value)
+	assert.Equal(t, int64(math.MaxInt64), *llm.Value)
+	assert.Equal(t, int64(1_000), llm.AddonBalance)
 }

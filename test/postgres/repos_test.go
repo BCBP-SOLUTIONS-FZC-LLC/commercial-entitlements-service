@@ -369,6 +369,24 @@ func TestP5Ov002_Delete(t *testing.T) {
 	assert.ErrorIs(t, err, domain.ErrOverrideNotFound)
 }
 
+// Test Case ID:      P5-OV-002b
+// Module:            commercial-entitlements · Persistence
+// Feature:           entitlement_overrides · Delete of a missing row (EOH-2)
+// Scenario:          Delete twice; the second deletes no row
+// Expected Result:   ErrOverrideNotFound on the second Delete (EOH-2)
+func TestP5Ov002b_DeleteMissing_NotFound(t *testing.T) {
+	t.Parallel()
+	appPool, _, _, tenantID := setupTestDB(t)
+	ctx := withTenant(context.Background(), tenantID)
+
+	repo := pgadapter.NewOverrideRepository(appPool)
+	require.NoError(t, repo.Upsert(ctx, sampleOverride(tenantID, domain.LimitKeyAPIRateLimitRPS)))
+	require.NoError(t, repo.Delete(ctx, tenantID, domain.LimitKeyAPIRateLimitRPS))
+
+	err := repo.Delete(ctx, tenantID, domain.LimitKeyAPIRateLimitRPS)
+	assert.ErrorIs(t, err, domain.ErrOverrideNotFound)
+}
+
 // Test Case ID:      P5-OV-003
 // Module:            commercial-entitlements · Persistence
 // Feature:           entitlement_overrides · History

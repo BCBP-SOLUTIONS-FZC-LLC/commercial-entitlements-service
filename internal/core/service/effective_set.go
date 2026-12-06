@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -243,6 +244,9 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 			}
 			if current.Value != nil {
 				newVal := *current.Value + addonBalance
+				if newVal < *current.Value { // int64 overflow: saturate, never wrap negative
+					newVal = math.MaxInt64
+				}
 				lv := domain.LimitValue{Value: &newVal}
 				// EN-4: ENT-I1 reports the token balance separately so Usage &
 				// Metering can split base from add-on (only this key, UM-5).

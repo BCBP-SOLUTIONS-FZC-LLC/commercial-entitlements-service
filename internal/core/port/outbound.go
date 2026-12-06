@@ -29,6 +29,7 @@ type SnapshotRepository interface {
 // OverrideRepository persists and retrieves operator overrides.
 type OverrideRepository interface {
 	Upsert(ctx context.Context, o *domain.Override) error
+	// Delete returns ErrOverrideNotFound when no row was deleted.
 	Delete(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) error
 	// DeleteAllForTenant deletes every override of the tenant and returns the
 	// rows this call deleted (DELETE … RETURNING). A concurrent caller that

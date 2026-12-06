@@ -42,6 +42,11 @@ type OverrideHistory struct {
 	CreatedAt time.Time
 }
 
+// MaxOverrideValue is the largest numeric override (2^53-1, the largest
+// integer every JSON client reads exactly). It leaves room for the add-on
+// balance, so base + balance cannot overflow int64 in practice.
+const MaxOverrideValue int64 = 1<<53 - 1
+
 // OverrideExpiryResult summarises one run of subscription-override expiry.
 type OverrideExpiryResult struct {
 	// Due is the number of overrides past expires_at at the start of the run.

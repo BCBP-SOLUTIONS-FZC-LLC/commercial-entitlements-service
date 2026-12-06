@@ -1540,3 +1540,31 @@ func TestResolveShortfall_ReadError_NotNotFound(t *testing.T) {
 	assert.NotErrorIs(t, err, domain.ErrShortfallNotFound)
 	assert.ErrorIs(t, err, domain.ErrDBUnavailable)
 }
+
+// LLD rev 1.62 (14): an operator grant above 2^53 − 1 (the override cap) is
+// refused with invalid_value on total_tokens and nothing is written; the cap
+// itself is allowed.
+func TestAddAddon_AboveCap_InvalidValue_NothingWritten_CapAllowed(t *testing.T) {
+	svc, addons, _, _, _ := newAddonService()
+	tenantID := uuid.New()
+	req := port.AddAddonRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		TotalTokens: domain.MaxOverrideValue + 1, GrantedBy: uuid.New(), Reason: "top-up",
+	}
+	_, err := svc.AddAddon(context.Background(), req)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, domain.ErrInvalidValue))
+	var de *domain.DomainError
+	require.True(t, errors.As(err, &de))
+	assert.Equal(t, "total_tokens", de.Field)
+	lk := domain.LimitKeyLLMTokenQuotaMonthly
+	list, err := addons.ListByTenant(context.Background(), tenantID, &lk)
+	require.NoError(t, err)
+	assert.Empty(t, list, "nothing may be written")
+
+	req.TotalTokens = domain.MaxOverrideValue
+	a, err := svc.AddAddon(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, domain.MaxOverrideValue, a.TotalTokens)
+	assert.Equal(t, domain.MaxOverrideValue, a.RemainingTokens)
+}

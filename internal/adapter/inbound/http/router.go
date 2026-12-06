@@ -89,6 +89,13 @@ func maxBodySize() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		switch c.Request.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch:
+			// A declared length over the cap is refused before reading: the JSON
+			// decoder stops at the end of the object, so padding after a small
+			// object would never reach the MaxBytesReader limit (LLD rev 1.62 (12)).
+			if c.Request.ContentLength > maxBodyBytes {
+				gincommon.AbortWithProblem(c, gincommon.BindingError(&http.MaxBytesError{Limit: maxBodyBytes}))
+				return
+			}
 			if c.Request.Body != nil {
 				c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
 			}

@@ -351,8 +351,10 @@ definitions:
             value:
                 description: null = unlimited
                 type: integer
+                x-nullable: true
         required:
             - reason
+            - value
         type: object
     http.SetTrialOverrideBody:
         properties:
@@ -363,6 +365,9 @@ definitions:
             value:
                 description: null = unlimited
                 type: integer
+                x-nullable: true
+        required:
+            - value
         type: object
     http.ShortfallPageResponse:
         properties:

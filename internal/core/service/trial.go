@@ -148,6 +148,15 @@ func (s *TrialService) SetTrialOverride(ctx context.Context, req port.SetTrialOv
 	if err := validateRPSNotUnlimited(req.LimitKey, req.Value); err != nil {
 		return nil, err
 	}
+	// LLD TEO-3 / §17 invalid_value (ENT-O1/O4): a numeric value must be > 0
+	// (null = unlimited is allowed); otherwise the table CHECK answered a 500.
+	// The ENT-O1 cap (2^53 − 1, domain.MaxOverrideValue) applies too (TEO-3).
+	if req.Value != nil && *req.Value <= 0 {
+		return nil, domain.NewError(domain.ErrInvalidValue, "value must be greater than 0")
+	}
+	if req.Value != nil && *req.Value > domain.MaxOverrideValue {
+		return nil, domain.NewError(domain.ErrInvalidValue, fmt.Sprintf("value must be at most %d", domain.MaxOverrideValue))
+	}
 
 	now := time.Now().UTC()
 	ov := &domain.TrialEntitlementOverride{

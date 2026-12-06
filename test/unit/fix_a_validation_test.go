@@ -113,3 +113,44 @@ func TestFixA_RemoveTrialOverride_Existing_StillRemoved(t *testing.T) {
 	_, getErr := trials.GetOverride(context.Background(), tenantID, domain.LimitKeyTenderLimit)
 	assert.True(t, errors.Is(getErr, domain.ErrTrialOverrideNotFound))
 }
+
+// ── ENT-O4: trial override value must be > 0 (TEO-3, §17 invalid_value) ──
+
+func TestB6_SetTrialOverride_NonPositive_InvalidValue_NothingWritten(t *testing.T) {
+	for _, v := range []int64{0, -5} {
+		svc, trials, _ := newTrialService()
+		tenantID := uuid.New()
+		_, err := svc.SetTrialOverride(context.Background(), port.SetTrialOverrideRequest{
+			TenantID: tenantID, LimitKey: domain.LimitKeyWorkflowTemplateLimit, Value: i64ptr(v), SetBy: uuid.New(),
+		})
+		requireDomainCode(t, err, domain.ErrInvalidValue)
+		_, getErr := trials.GetOverride(context.Background(), tenantID, domain.LimitKeyWorkflowTemplateLimit)
+		assert.True(t, errors.Is(getErr, domain.ErrTrialOverrideNotFound), "value %d: nothing may be written", v)
+	}
+}
+
+func TestB6_SetTrialOverride_PositiveAndNull_StillAllowed(t *testing.T) {
+	svc, _, _ := newTrialService()
+	for _, v := range []*int64{i64ptr(1), nil} {
+		_, err := svc.SetTrialOverride(context.Background(), port.SetTrialOverrideRequest{
+			TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit, Value: v, SetBy: uuid.New(),
+		})
+		assert.NoError(t, err)
+	}
+}
+
+func TestB6_SetTrialOverride_AboveCap_InvalidValue_CapItselfAllowed(t *testing.T) {
+	svc, trials, _ := newTrialService()
+	tenantID := uuid.New()
+	_, err := svc.SetTrialOverride(context.Background(), port.SetTrialOverrideRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(domain.MaxOverrideValue + 1), SetBy: uuid.New(),
+	})
+	requireDomainCode(t, err, domain.ErrInvalidValue)
+	_, getErr := trials.GetOverride(context.Background(), tenantID, domain.LimitKeyTenderLimit)
+	assert.True(t, errors.Is(getErr, domain.ErrTrialOverrideNotFound), "nothing may be written")
+
+	_, err = svc.SetTrialOverride(context.Background(), port.SetTrialOverrideRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(domain.MaxOverrideValue), SetBy: uuid.New(),
+	})
+	assert.NoError(t, err, "2^53-1 itself is allowed")
+}

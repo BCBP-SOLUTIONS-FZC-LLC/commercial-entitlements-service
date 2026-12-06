@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // QuotaCeilingUnlimited is the value written to the ENT-D13 ceiling key for a
 // tenant whose token quota is unlimited (ENT-D13c). A missing key is a fault
@@ -24,7 +27,11 @@ func TokenCeiling(v LimitValue, coveredThisSegment int64) *int64 {
 	}
 	c := *v.Value
 	if coveredThisSegment > 0 {
-		c += coveredThisSegment
+		if c > math.MaxInt64-coveredThisSegment { // int64 overflow: saturate, never wrap negative
+			c = math.MaxInt64
+		} else {
+			c += coveredThisSegment
+		}
 	}
 	return &c
 }

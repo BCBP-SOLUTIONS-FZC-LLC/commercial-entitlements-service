@@ -3,6 +3,7 @@ package unit_test
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -269,4 +270,15 @@ func TestTokenCeiling(t *testing.T) {
 	assert.Nil(t, domain.TokenCeiling(domain.LimitValue{}, 10))
 	assert.Equal(t, int64(15), *domain.TokenCeiling(domain.LimitValue{Value: i64ptr(10)}, 5))
 	assert.Equal(t, int64(10), *domain.TokenCeiling(domain.LimitValue{Value: i64ptr(10)}, -3), "negative add-back ignored")
+}
+
+// LLD rev 1.62 (11): V + Sc saturates at the int64 maximum instead of
+// wrapping negative; sums below it are unchanged.
+func TestTokenCeiling_SaturatesAtMaxInt64(t *testing.T) {
+	assert.Equal(t, int64(math.MaxInt64), *domain.TokenCeiling(domain.LimitValue{Value: i64ptr(math.MaxInt64)}, 1000))
+	assert.Equal(t, int64(math.MaxInt64), *domain.TokenCeiling(domain.LimitValue{Value: i64ptr(math.MaxInt64 - 5)}, 6))
+	assert.Equal(t, int64(math.MaxInt64), *domain.TokenCeiling(domain.LimitValue{Value: i64ptr(math.MaxInt64 - 5)}, 5), "exactly the maximum")
+	assert.Equal(t, int64(math.MaxInt64-1), *domain.TokenCeiling(domain.LimitValue{Value: i64ptr(math.MaxInt64 - 5)}, 4))
+	assert.Equal(t, int64(1_001_000), *domain.TokenCeiling(domain.LimitValue{Value: i64ptr(1_000_000)}, 1_000))
+	assert.Equal(t, int64(math.MaxInt64), *domain.TokenCeiling(domain.LimitValue{Value: i64ptr(math.MaxInt64)}, 0), "no add-back")
 }

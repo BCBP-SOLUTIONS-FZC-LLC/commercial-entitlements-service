@@ -67,8 +67,8 @@ func TestProblemContract(t *testing.T) {
 	internal := "/api/v1/internal/tenants/" + tenant + "/entitlements"
 
 	for _, tc := range []problemCase{
-		{name: "400 binding", method: http.MethodPut, path: override, body: `{"value":5}`, headers: operator,
-			status: 400, code: "VALIDATION_FAILED", typeSuffix: "/platform/validation-failed", tenantID: tenant, fields: []string{"reason"}},
+		{name: "400 binding", method: http.MethodPut, path: override, body: `{"value":"five","reason":"r"}`, headers: operator,
+			status: 400, code: "VALIDATION_FAILED", typeSuffix: "/platform/validation-failed", tenantID: tenant, fields: []string{"value"}},
 		{name: "400 malformed JSON", method: http.MethodPut, path: override, body: `{"value":`, headers: operator,
 			status: 400, code: "VALIDATION_FAILED", typeSuffix: "/platform/validation-failed", tenantID: tenant},
 		{name: "401 internal without credentials", method: http.MethodGet, path: internal,

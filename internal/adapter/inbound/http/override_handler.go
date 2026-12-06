@@ -67,7 +67,7 @@ func (h *OverrideHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, overrideToResponse(o))
 }
 
-// Set handles PUT /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey (ENT-O2).
+// Set handles PUT /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey (ENT-O1).
 //
 //	@Summary	Set or update a limit override
 //	@Tags		overrides
@@ -90,11 +90,15 @@ func (h *OverrideHandler) Set(c *gin.Context) {
 		gincommon.AbortWithProblem(c, err)
 		return
 	}
+	if !body.Value.Set {
+		HandleError(c, domain.NewError(domain.ErrInvalidValue, "value is required (null means unlimited)"))
+		return
+	}
 
 	o, err := h.overrideSvc.SetOverride(c.Request.Context(), port.SetOverrideRequest{
 		TenantID:  tenantID,
 		LimitKey:  key,
-		Value:     body.Value,
+		Value:     body.Value.V,
 		Reason:    body.Reason,
 		SetBy:     actorID,
 		ExpiresAt: body.ExpiresAt,

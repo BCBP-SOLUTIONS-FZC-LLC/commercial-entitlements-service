@@ -785,14 +785,17 @@ func TestSetOverride_MissingReason_400(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// Reason is checked by OverrideService, not by binding, so the 400 carries
+// the REASON_REQUIRED field code (LLD §17). The fake returns the service's error.
 func TestSetOverride_EmptyReason_400(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewOverrideHandler(&fakeOverrideSvc{})
+	h := NewOverrideHandler(&fakeOverrideSvc{setErr: domain.NewError(domain.ErrReasonRequired, "reason is required")})
 	c, w := newHandlerCtx(http.MethodPut, "/", tenantID, map[string]any{"value": 50, "reason": ""})
 	c.Params = gin.Params{{Key: "limitKey", Value: "tender_limit"}}
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Set(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), `"code":"REASON_REQUIRED"`)
 }
 
 func TestSetOverride_ExpiresAtInPast_400(t *testing.T) {
@@ -1295,24 +1298,29 @@ func TestAddAddon_CrossTenantBillingRef_409(t *testing.T) {
 
 func TestAddAddon_ZeroTokens_400(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewAddonHandler(&fakeAddonSvc{})
+	h := NewAddonHandler(&fakeAddonSvc{addErr: domain.NewError(domain.ErrTokensRequired, "total_tokens must be positive")})
 	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{
 		"limit_key": "llm_token_quota_monthly", "total_tokens": int64(0), "reason": "zero",
 	})
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Add(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "VALIDATION_FAILED", problemErrorCode(t, w))
+	ve := firstValidationError(t, w.Body.Bytes())
+	assert.Equal(t, "total_tokens", ve["field"])
+	assert.Equal(t, FieldCodeTokensRequired, ve["code"])
 }
 
 func TestAddAddon_MissingReason_400(t *testing.T) {
 	tenantID := uuid.New()
-	h := NewAddonHandler(&fakeAddonSvc{})
+	h := NewAddonHandler(&fakeAddonSvc{addErr: domain.NewError(domain.ErrReasonRequired, "reason is required")})
 	c, w := newHandlerCtx(http.MethodPost, "/", tenantID, map[string]any{
 		"limit_key": "llm_token_quota_monthly", "total_tokens": int64(100_000),
 	})
 	withOperatorRole(c, tenantID, uuid.New().String())
 	h.Add(c)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), `"code":"REASON_REQUIRED"`)
 }
 
 func TestRemoveAddon_Unused_StatusRevoked(t *testing.T) {

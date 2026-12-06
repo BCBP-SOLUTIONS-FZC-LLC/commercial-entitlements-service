@@ -66,6 +66,9 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 	if req.Value != nil && *req.Value <= 0 {
 		return nil, domain.NewError(domain.ErrInvalidValue, "value must be greater than 0")
 	}
+	if req.Value != nil && *req.Value > domain.MaxOverrideValue {
+		return nil, domain.NewError(domain.ErrInvalidValue, fmt.Sprintf("value must be at most %d", domain.MaxOverrideValue))
+	}
 	if req.ExpiresAt != nil && req.ExpiresAt.Before(time.Now().UTC()) {
 		return nil, domain.NewError(domain.ErrExpiresAtInPast, "expires_at must be in the future")
 	}
@@ -172,6 +175,9 @@ func (s *OverrideService) RemoveOverride(ctx context.Context, req port.RemoveOve
 
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.overrides.Delete(txCtx, req.TenantID, req.LimitKey); err != nil {
+			if errors.Is(err, domain.ErrOverrideNotFound) { // a concurrent removal won (EOH-2)
+				return domain.NewError(domain.ErrOverrideNotFound, "override not found")
+			}
 			return fmt.Errorf("delete override: %w", err)
 		}
 		if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
@@ -329,6 +335,9 @@ func (s *OverrideService) ExpireDueOverrides(ctx context.Context) (domain.Overri
 			}.entry())
 			return nil
 		})
+		if errors.Is(txErr, domain.ErrOverrideNotFound) {
+			continue // removed by an operator since the list: nothing to expire
+		}
 		if txErr != nil {
 			res.Failed++
 			s.logger().Warn("expire override failed",

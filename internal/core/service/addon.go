@@ -198,6 +198,11 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 	if req.TotalTokens <= 0 {
 		return nil, domain.NewError(domain.ErrTokensRequired, "total_tokens must be positive")
 	}
+	// Same cap as an override value (2^53 − 1), so a pack and the Σ of a
+	// tenant's packs stay exact in JSON and within int64.
+	if req.TotalTokens > domain.MaxOverrideValue {
+		return nil, domain.NewError(domain.ErrInvalidValue, fmt.Sprintf("total_tokens must be at most %d", domain.MaxOverrideValue)).WithField("total_tokens")
+	}
 	if req.Reason == "" {
 		return nil, domain.NewError(domain.ErrReasonRequired, "reason is required")
 	}

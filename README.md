@@ -174,7 +174,7 @@ Operator tooling through the gateway: `x-tenant-roles` must hold `platform_opera
 |---|---|---|
 | `GET /entitlements/overrides` | ENT-O1 | List all active overrides for a tenant |
 | `GET /entitlements/overrides/:limitKey` | ENT-O1 | Get a single active override |
-| `PUT /entitlements/overrides/:limitKey` | ENT-O2 | Set or update an override |
+| `PUT /entitlements/overrides/:limitKey` | ENT-O1 | Set or update an override |
 | `DELETE /entitlements/overrides/:limitKey` | ENT-O2 | Remove an override |
 | `GET /entitlements/overrides/:limitKey/history` | ENT-O1 | Full override lifecycle history |
 | `PUT /entitlements/trial-profile` | ENT-O3 | Assign or update trial profile |

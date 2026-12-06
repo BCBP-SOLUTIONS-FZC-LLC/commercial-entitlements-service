@@ -46,7 +46,7 @@ A request that fails binding (missing required field, wrong type, malformed or e
 | `REASON_REQUIRED` | `reason` | is required |
 | `INVALID_PROFILE` | `profile` | must be one of: trial_specific, reduced_plan, full_plan, custom |
 | `INVALID_ACTION` | `status` or `resolution` (ENT-O7) | is not valid for this change |
-| `TOKENS_REQUIRED` | `total_tokens` (ENT-O5), `tokens_consumed` (ENT-I3) | must be greater than 0 |
+| `TOKENS_REQUIRED` | `total_tokens` (ENT-O5) | must be greater than 0 |
 | `INVALID_PERIOD_START` | `period_start` | is required |
 | `DISPOSITION_REF_REQUIRED` | `disposition_ref` | is required for this resolution |
 
@@ -57,7 +57,7 @@ Binding failures from Gin's validator carry no field `code`, only the library's 
 | errorCode | Status | When |
 |---|---|---|
 | `UNAUTHORIZED` | 401 | No admitted caller on `/internal` (no `x-service-token`, no admitted mTLS principal); missing or invalid gateway identity headers on tenant and operator routes |
-| `FORBIDDEN` | 403 | Read-only caller on a route other than ENT-I1; ENT-I3 from anyone but Usage & Metering; ENT-T1 for another tenant or without `tenant_owner`/`tenant_admin`; operator routes without `platform_operator`; a pack of another tenant |
+| `FORBIDDEN` | 403 | Read-only caller on a route other than ENT-I1; ENT-I3 from anyone but Usage & Metering; ENT-T1 for another tenant or without `tenant_owner`/`tenant_admin`; operator routes without `platform_operator`; ENT-O7 with an `x-user-id` that is not a UUID |
 | `BAD_REQUEST` | 400 | A path parameter that is not a UUID, `:id` that is the nil UUID, or another malformed request that is not a field |
 | `ROUTE_NOT_FOUND` | 404 | No route matches the path (never "no entitlements") |
 | `METHOD_NOT_ALLOWED` | 405 | Known path, unsupported method |

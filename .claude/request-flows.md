@@ -179,7 +179,7 @@ SQS catalog-entitlements-q → CatalogConsumer.Handle
     1. Cache.InvalidatePlan(ctx, planCode)   → Valkey DEL ent:plans:{planCode}
        (plan_catalog_cache is not touched)
     2. CatalogService.FanoutCatalogRefresh: if TemporalStarter wired:
-         TemporalStarter.StartCatalogFanout(ctx, planCode)
+         TemporalStarter.StartCatalogFanout(ctx, planCode, env.ID)  // ID ent-catalog-fanout:{plan}:{event id}
            → CatalogFanoutWorkflow: ListTenantsByPlanActivity
                → one RecomputeEntitlementsActivity per tenant on planCode
        else: log, ack (the hourly catalog-refresh CronJob recomputes changed plans)
@@ -276,7 +276,7 @@ if tag.RowsAffected() == 0 {
 // tenant_trial_assignments; quota_addon_shortfalls bumps it in SQL.
 ```
 
-The 409 is a plain RFC 9457 conflict problem (`errorCode` `CONFLICT`) with no version in the body; the caller re-reads with GET and retries (LLD rev 1.50).
+The 409 is a plain RFC 9457 conflict problem (`errorCode` `OPTIMISTIC_LOCK_CONFLICT`) with no version in the body; the caller re-reads with GET and retries (LLD rev 1.50).
 
 **Snapshot Upsert is different:** uses `ON CONFLICT DO UPDATE WHERE version < EXCLUDED.version` to silently skip a stale recompute — no error returned, just 0 rows affected (ENT-INV-1).
 

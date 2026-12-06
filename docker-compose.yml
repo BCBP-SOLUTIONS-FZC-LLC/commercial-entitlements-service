@@ -35,7 +35,7 @@ services:
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
       AWS_ENDPOINT_URL: http://floci:4566
-      # Glue Schema Registry — Floci provisions the registry + TenantEntitlementsChanged
+      # Glue Schema Registry — Floci provisions the registry + tenant_entitlements_changed
       # schema via scripts/init-floci.sh, so the real GlueCodec wire format runs locally.
       GLUE_REGISTRY_ENTITLEMENTS_NAME: commercial-entitlements-events
       GLUE_REGISTRY_ENTITLEMENTS_ARN: arn:aws:glue:ap-south-1:000000000000:registry/commercial-entitlements-events

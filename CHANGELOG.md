@@ -22,6 +22,7 @@ This service has never been deployed to any environment — there is no released
 - ENT-I1b and the operator plan refresh answer `503 UPSTREAM_UNAVAILABLE` / `503 CATALOG_UNAVAILABLE` when Core or Catalog is unreachable or answers 5xx (it was `500`).
 - An ENT-I1b recompute that changes nothing rewrites the ENT-D13 token ceiling to `V + Sc`, so one call repairs a ceiling left stale by a failed write.
 - Shortfall repeat escalation (QAS-7) counts every shortfall of the tenant, auto-accepted ones included, by UTC calendar quota period, plus the current one; it is counted inside the drawdown transaction.
+- Docs only, no behaviour change (LLD rev 1.64): the monthly `quota-reset` rewrites the ENT-D13 ceiling with a plain `SET` as `V + Sc` (not `SET NX` + `EXPIRE`, not `S = 0`); the QAS-5 `billing.token_addon.shortfall_resolved` entry is written only when `FEATURE_AUDIT_SHORTFALL_RESOLVED` is on (default `false`); the as-built ENT-I3 answers (no `drawdown_shortfall` audit entry, a failed QAS-7 count fails the drawdown, `409 optimistic_lock_conflict` when no drawdown with that `request_id` was recorded) and ENT-O7's `400 reason_required` for a whitespace-only `reason` are recorded.
 
 ### Fixed — Notification namespace is `notification`, not `tender-app` (LLD rev 1.59)
 

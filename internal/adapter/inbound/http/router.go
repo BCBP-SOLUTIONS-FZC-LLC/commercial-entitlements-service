@@ -223,7 +223,7 @@ func NewRouter(cfg RouterConfig) *Router {
 		opOverrides := opTenant.Group("/entitlements/overrides")
 		opOverrides.GET("", cfg.OverrideHandler.List) // ENT-O1
 		opOverrides.GET("/:limitKey", cfg.OverrideHandler.Get)
-		opOverrides.PUT("/:limitKey", cfg.OverrideHandler.Set)       // ENT-O2 set
+		opOverrides.PUT("/:limitKey", cfg.OverrideHandler.Set)       // ENT-O1 set
 		opOverrides.DELETE("/:limitKey", cfg.OverrideHandler.Remove) // ENT-O2 remove
 		opOverrides.GET("/:limitKey/history", cfg.OverrideHandler.History)
 

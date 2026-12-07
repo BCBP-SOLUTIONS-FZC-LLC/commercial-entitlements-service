@@ -763,6 +763,15 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/http.EffectiveSetResponse"
                         }
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Force recompute entitlement set",
@@ -805,6 +814,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "$ref": "#/responses/NotFound"
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Get plan definition for the tenant's current plan (internal)",
@@ -866,6 +881,18 @@ const docTemplate = `{
                     },
                     "404": {
                         "$ref": "#/responses/NotFound"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Refresh a plan definition from IAM and warm local cache",

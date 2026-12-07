@@ -296,7 +296,7 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 			// so it repairs a ceiling left stale by a failed write (ENT-D13d).
 			// Skipped inside a transaction (inbox join mode): the snapshot read
 			// there may be the transaction's own uncommitted write (ENT-RISK-3);
-			// those tenants are covered by the monthly quota-reset refresh.
+			// those tenants are covered by the monthly quota-reset rewrite (SET).
 			if _, inTx := port.TxFromContext(ctx); !inTx {
 				if cause == domain.CauseManualRecompute {
 					s.writeQuotaCeiling(ctx, tenantID, existingSnap.Limits)

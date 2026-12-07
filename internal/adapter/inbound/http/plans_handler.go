@@ -32,6 +32,7 @@ func NewPlansHandler(catalogSvc port.CatalogService) *PlansHandler {
 //	@Success	200			{object}	PlanResponse
 //	@Failure	400			{object}	problem.Problem
 //	@Failure	404			{object}	problem.Problem
+//	@Failure	503			{object}	problem.Problem
 //	@Router		/api/v1/internal/tenants/{id}/plans/current [get]
 func (h *PlansHandler) GetCurrentPlan(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -79,6 +80,8 @@ func (h *PlansHandler) ListPlans(c *gin.Context) {
 //	@Success	200			{object}	PlanResponse
 //	@Failure	400			{object}	problem.Problem
 //	@Failure	404			{object}	problem.Problem
+//	@Failure	413			{object}	problem.Problem
+//	@Failure	503			{object}	problem.Problem
 //	@Router		/api/v1/operator/plans/{planCode}/refresh [post]
 func (h *PlansHandler) RefreshCatalog(c *gin.Context) {
 	planCode := c.Param("planCode")

@@ -220,7 +220,9 @@ func (f *fakeCatalogSvc) RefreshPlan(_ context.Context, planCode string) (*domai
 	}
 	return &domain.Plan{Code: planCode}, nil
 }
-func (f *fakeCatalogSvc) FanoutCatalogRefresh(_ context.Context, _ string) error { return f.fanoutErr }
+func (f *fakeCatalogSvc) FanoutCatalogRefresh(_ context.Context, _, _ string) error {
+	return f.fanoutErr
+}
 func (f *fakeCatalogSvc) ListPlans(_ context.Context) ([]string, error) {
 	return f.listPlansRes, f.listPlansErr
 }

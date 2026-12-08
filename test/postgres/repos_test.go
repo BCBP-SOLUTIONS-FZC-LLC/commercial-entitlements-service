@@ -369,6 +369,24 @@ func TestP5Ov002_Delete(t *testing.T) {
 	assert.ErrorIs(t, err, domain.ErrOverrideNotFound)
 }
 
+// Test Case ID:      P5-OV-002b
+// Module:            commercial-entitlements · Persistence
+// Feature:           entitlement_overrides · Delete of a missing row (EOH-2)
+// Scenario:          Delete twice; the second deletes no row
+// Expected Result:   ErrOverrideNotFound on the second Delete (EOH-2)
+func TestP5Ov002b_DeleteMissing_NotFound(t *testing.T) {
+	t.Parallel()
+	appPool, _, _, tenantID := setupTestDB(t)
+	ctx := withTenant(context.Background(), tenantID)
+
+	repo := pgadapter.NewOverrideRepository(appPool)
+	require.NoError(t, repo.Upsert(ctx, sampleOverride(tenantID, domain.LimitKeyAPIRateLimitRPS)))
+	require.NoError(t, repo.Delete(ctx, tenantID, domain.LimitKeyAPIRateLimitRPS))
+
+	err := repo.Delete(ctx, tenantID, domain.LimitKeyAPIRateLimitRPS)
+	assert.ErrorIs(t, err, domain.ErrOverrideNotFound)
+}
+
 // Test Case ID:      P5-OV-003
 // Module:            commercial-entitlements · Persistence
 // Feature:           entitlement_overrides · History
@@ -722,7 +740,7 @@ func TestP5Sf006_ListByTenantWithStatusFilter(t *testing.T) {
 // Test Case ID:      P5-SF-007
 // Module:            commercial-entitlements · Persistence
 // Feature:           quota_addon_shortfalls · CountRecentForTenant
-// Scenario:          Insert two non-auto-accepted shortfalls; count in window
+// Scenario:          Insert two shortfalls; count by drawdown period_start in window
 // Expected Result:   Count = 2
 func TestP5Sf007_CountRecentForTenant(t *testing.T) {
 	t.Parallel()
@@ -735,7 +753,8 @@ func TestP5Sf007_CountRecentForTenant(t *testing.T) {
 	}
 
 	sfRepo := pgadapter.NewShortfallRepository(appPool)
-	count, err := sfRepo.CountRecentForTenant(ctx, tenantID, 30)
+	now := time.Now().UTC()
+	count, err := sfRepo.CountRecentForTenant(ctx, tenantID, now.AddDate(0, -1, 0), now.AddDate(0, 1, 0))
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
 }
@@ -823,6 +842,20 @@ func TestP5Trial005_GetOverrideNotFound(t *testing.T) {
 }
 
 // Test Case ID:      P5-TRIAL-006
+// Module:            commercial-entitlements · Persistence
+// Feature:           trial_entitlement_overrides · DeleteOverride (D-033)
+// Scenario:          Delete a key that has no trial override
+// Expected Result:   ErrTrialOverrideNotFound (0 rows affected), nothing else changes
+func TestP5Trial006b_DeleteOverride_Missing_NotFound(t *testing.T) {
+	t.Parallel()
+	appPool, _, _, tenantID := setupTestDB(t)
+	ctx := withTenant(context.Background(), tenantID)
+	repo := pgadapter.NewTrialRepository(appPool)
+
+	err := repo.DeleteOverride(ctx, tenantID, domain.LimitKeyTenderLimit)
+	assert.ErrorIs(t, err, domain.ErrTrialOverrideNotFound)
+}
+
 // Module:            commercial-entitlements · Persistence
 // Feature:           trial_entitlement_overrides · DeleteOverride
 // Scenario:          Upsert two overrides, delete one; only the other remains

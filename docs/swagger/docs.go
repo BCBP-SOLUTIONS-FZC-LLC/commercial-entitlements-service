@@ -479,11 +479,13 @@ const docTemplate = `{
                 },
                 "value": {
                     "description": "null = unlimited",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 }
             },
             "required": [
-                "reason"
+                "reason",
+                "value"
             ],
             "type": "object"
         },
@@ -496,9 +498,13 @@ const docTemplate = `{
                 },
                 "value": {
                     "description": "null = unlimited",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 }
             },
+            "required": [
+                "value"
+            ],
             "type": "object"
         },
         "http.ShortfallPageResponse": {
@@ -757,6 +763,15 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/http.EffectiveSetResponse"
                         }
+                    },
+                    "404": {
+                        "$ref": "#/responses/NotFound"
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Force recompute entitlement set",
@@ -799,6 +814,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "$ref": "#/responses/NotFound"
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Get plan definition for the tenant's current plan (internal)",
@@ -860,6 +881,18 @@ const docTemplate = `{
                     },
                     "404": {
                         "$ref": "#/responses/NotFound"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Refresh a plan definition from IAM and warm local cache",
@@ -983,6 +1016,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "$ref": "#/responses/BadRequest"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Grant a quota addon pack",
@@ -1267,6 +1306,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "$ref": "#/responses/BadRequest"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Set or update a limit override",
@@ -1422,6 +1467,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "$ref": "#/responses/BadRequest"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Set a trial-scoped limit override",
@@ -1519,6 +1570,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "$ref": "#/responses/BadRequest"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Assign or update a trial profile",
@@ -1583,6 +1640,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "$ref": "#/responses/Conflict"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
                     }
                 },
                 "summary": "Review or resolve a quota shortfall (ENT-O7)",

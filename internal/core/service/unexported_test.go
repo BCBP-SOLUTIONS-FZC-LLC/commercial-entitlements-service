@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -232,6 +233,21 @@ func TestComputeChangedKeys_SameValues_Empty(t *testing.T) {
 		Limits: map[domain.LimitKey]domain.LimitValue{domain.LimitKeyTenderLimit: {Value: &v}},
 	}
 	assert.Empty(t, computeChangedKeys(limits, prev))
+}
+
+// D-041: no changed limit must give a non-nil empty slice, which marshals as
+// [] (the event schema types changed_keys as an array; null fails validation).
+func TestComputeChangedKeys_SameValues_EmptyNotNil(t *testing.T) {
+	v := int64(100)
+	limits := map[domain.LimitKey]domain.LimitValue{domain.LimitKeyTenderLimit: {Value: &v}}
+	prev := &domain.EntitlementSnapshot{
+		Limits: map[domain.LimitKey]domain.LimitValue{domain.LimitKeyTenderLimit: {Value: &v}},
+	}
+	keys := computeChangedKeys(limits, prev)
+	require.NotNil(t, keys)
+	b, err := json.Marshal(keys)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[]`, string(b))
 }
 
 func TestComputeChangedKeys_ValueChanged(t *testing.T) {

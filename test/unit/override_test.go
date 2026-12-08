@@ -359,3 +359,69 @@ func TestPurgeOverridesForTenant_DeletesAllWithHistory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "a second purge finds nothing")
 }
+
+// ── LLD rev 1.62 (11): value cap ────────────────────────────────────────────
+
+func TestSetOverride_ValueAboveMax_InvalidValue(t *testing.T) {
+	svc, overrides, _ := newOverrideService()
+	tenantID := uuid.New()
+	_, err := svc.SetOverride(context.Background(), port.SetOverrideRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		Value: i64ptr(domain.MaxOverrideValue + 1), Reason: "too big", SetBy: uuid.New(),
+	})
+	require.ErrorIs(t, err, domain.ErrInvalidValue)
+	assert.Empty(t, overrides.overrides, "nothing stored")
+	assert.Empty(t, overrides.history, "no history")
+}
+
+func TestSetOverride_ValueAtMax_Accepted(t *testing.T) {
+	svc, _, _ := newOverrideService()
+	got, err := svc.SetOverride(context.Background(), port.SetOverrideRequest{
+		TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		Value: i64ptr(domain.MaxOverrideValue), Reason: "at the cap", SetBy: uuid.New(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, domain.MaxOverrideValue, *got.Value)
+}
+
+// ── EOH-2: a removal that loses to a concurrent one ─────────────────────────
+
+// The repository reports 0 rows deleted (ErrOverrideNotFound): the call answers
+// 404 override_not_found and writes no history row (EOH-2).
+func TestRemoveOverride_ConcurrentlyRemoved_NotFoundNoHistory(t *testing.T) {
+	svc, overrides, _ := newOverrideService()
+	tenantID := uuid.New()
+	_, err := svc.SetOverride(context.Background(), port.SetOverrideRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(30), Reason: "set", SetBy: uuid.New(),
+	})
+	require.NoError(t, err)
+	histBefore := len(overrides.history)
+	overrides.deleteErr = domain.ErrOverrideNotFound // the other DELETE committed first
+
+	err = svc.RemoveOverride(context.Background(), port.RemoveOverrideRequest{
+		TenantID: tenantID, LimitKey: domain.LimitKeyTenderLimit, RemovedBy: uuid.New(), Reason: "late",
+	})
+	var de *domain.DomainError
+	require.ErrorAs(t, err, &de)
+	assert.ErrorIs(t, err, domain.ErrOverrideNotFound)
+	assert.Equal(t, "override not found", de.Message)
+	assert.Len(t, overrides.history, histBefore, "no history row without its mutation")
+}
+
+// An override removed by an operator after the expiry list was read is
+// skipped: not expired, not failed (the job does not report a failure).
+func TestExpireOverrides_AlreadyRemoved_SkippedNotFailed(t *testing.T) {
+	svc, overrides, _ := newOverrideService()
+	past := time.Now().UTC().Add(-time.Hour)
+	overrides.expiredList = []domain.Override{
+		{TenantID: uuid.New(), LimitKey: domain.LimitKeyTenderLimit, Value: i64ptr(1), Reason: "x", SetBy: uuid.New(), ExpiresAt: &past},
+	}
+	overrides.deleteErr = domain.ErrOverrideNotFound
+
+	res, err := svc.ExpireDueOverrides(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Due)
+	assert.Equal(t, 0, res.Expired)
+	assert.Equal(t, 0, res.Failed)
+	assert.Empty(t, overrides.history)
+}

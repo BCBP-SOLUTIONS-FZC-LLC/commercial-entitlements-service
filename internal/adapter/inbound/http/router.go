@@ -76,13 +76,42 @@ func (r *Router) Handler() http.Handler {
 	return r.engine
 }
 
+// maxBodyBytes caps operator write bodies (D-031). The LLD sets no limit; this
+// is the 1 MiB every sibling IAM service uses. When the body exceeds it,
+// http.MaxBytesReader makes ShouldBindJSON return an *http.MaxBytesError, which
+// gincommon.BindingError maps to 413 PAYLOAD_TOO_LARGE.
+const maxBodyBytes int64 = 1 << 20 // 1 MiB
+
+// maxBodySize wraps the request body with an http.MaxBytesReader for any
+// method that can carry a body (POST/PUT/PATCH), so oversized payloads are
+// rejected at the JSON-decode layer (413) rather than being buffered in full.
+func maxBodySize() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch:
+			// A declared length over the cap is refused before reading: the JSON
+			// decoder stops at the end of the object, so padding after a small
+			// object would never reach the MaxBytesReader limit (LLD rev 1.62 (12)).
+			if c.Request.ContentLength > maxBodyBytes {
+				gincommon.AbortWithProblem(c, gincommon.BindingError(&http.MaxBytesError{Limit: maxBodyBytes}))
+				return
+			}
+			if c.Request.Body != nil {
+				c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
+			}
+		}
+		c.Next()
+	}
+}
+
 // NewRouter wires up all routes with gincommon middleware:
 //   - ObservabilityMiddlewares (Prometheus, OTel tracing, request logging)
-//   - ProtectedMiddlewares (JWT auth, x-tenant-id gate)
+//   - ProtectedMiddlewares (gateway identity headers: x-user-id and x-tenant-id
+//     required, x-tenant-roles read; no JWT is verified, LLD §5.1)
 //
 // Route groups:
 //   - GET  /api/v1/internal/tenants/:id/entitlements  (ENT-I1)
-//   - GET  /api/v1/tenants/:id/entitlements            (ENT-T1 — tenant-scoped JWT)
+//   - GET  /api/v1/tenants/:id/entitlements            (ENT-T1 — tenant-scoped, gateway headers)
 //   - /api/v1/operator/**                              (operator endpoints)
 func NewRouter(cfg RouterConfig) *Router {
 	engine := gin.New()
@@ -172,7 +201,8 @@ func NewRouter(cfg RouterConfig) *Router {
 		internalTenant.POST("/entitlements/drawdown", drawdownCallerRequired(cfg.UsageMeteringPrincipal), cfg.AddonHandler.RecordDrawdownInternal) // ENT-I3
 	}
 
-	// Tenant-scoped JWT routes (ENT-T1).
+	// Tenant-scoped routes (ENT-T1): identity from the gateway headers
+	// (x-user-id, x-tenant-id, x-tenant-roles; LLD §5.1/§5.2); no JWT is verified.
 	tenantRoutes := api.Group("/tenants/:id")
 	tenantRoutes.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
 	tenantRoutes.Use(tenantIDGate(), tenantAdminRequired())
@@ -184,6 +214,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	operator := api.Group("/operator")
 	operator.Use(gincommon.ProtectedMiddlewares(cfg.GinConfig)...)
 	operator.Use(operatorRequired())
+	operator.Use(maxBodySize()) // D-031: 413 over maxBodyBytes
 	{
 		opTenant := operator.Group("/tenants/:id")
 		opTenant.Use(tenantIDGate())
@@ -192,7 +223,7 @@ func NewRouter(cfg RouterConfig) *Router {
 		opOverrides := opTenant.Group("/entitlements/overrides")
 		opOverrides.GET("", cfg.OverrideHandler.List) // ENT-O1
 		opOverrides.GET("/:limitKey", cfg.OverrideHandler.Get)
-		opOverrides.PUT("/:limitKey", cfg.OverrideHandler.Set)       // ENT-O2 set
+		opOverrides.PUT("/:limitKey", cfg.OverrideHandler.Set)       // ENT-O1 set
 		opOverrides.DELETE("/:limitKey", cfg.OverrideHandler.Remove) // ENT-O2 remove
 		opOverrides.GET("/:limitKey/history", cfg.OverrideHandler.History)
 

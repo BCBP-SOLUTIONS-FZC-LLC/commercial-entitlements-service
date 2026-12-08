@@ -101,7 +101,9 @@ func (s *EffectiveSetService) clock() time.Time {
 }
 
 // writeQuotaCeiling SETs the ENT-D13 ceiling (ENT-D13b) after a recompute
-// committed a new snapshot. If Sc cannot be read the write is skipped rather
+// committed a new snapshot, and on an ENT-I1b internal recompute that changed
+// nothing (LLD rev 1.62 (16): repairs a ceiling left stale by a failed write). If Sc
+// cannot be read the write is skipped rather
 // than publishing V alone, which would under-serve a tenant with a mid-period
 // settlement; the next recompute or quota-reset run writes it.
 func (s *EffectiveSetService) writeQuotaCeiling(ctx context.Context, tenantID uuid.UUID, limits map[domain.LimitKey]domain.LimitValue) {

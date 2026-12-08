@@ -61,7 +61,7 @@ func (o overrideAudit) entry() port.AuditEntry {
 		meta["expires_at"] = o.expiresAt.UTC().Format(time.RFC3339)
 	}
 	if o.reason != "" {
-		meta["reason"] = o.reason
+		putAuditReason(meta, o.reason) // capped at maxAuditReasonBytes (D-037)
 	}
 	tenantID := o.tenantID
 	seed := fmt.Sprintf("override:%s:%s:%s:%s:%s", o.scope, o.tenantID, o.limitKey, a.action, o.version)

@@ -65,6 +65,8 @@ func (h *EntitlementHandler) GetEffectiveSetTenant(c *gin.Context) {
 //	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
 //	@Success		200		{object}	EffectiveSetResponse
+//	@Failure		404		{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Failure		503		{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router			/api/v1/internal/tenants/{id}/entitlements/recompute [post]
 func (h *EntitlementHandler) Recompute(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

@@ -6,6 +6,24 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Fixed — behaviour found by retest (most recorded in LLD rev 1.62)
+
+- A nil UUID in `:id` answers `400 BAD_REQUEST` before any database access.
+- A `TenantStateChanged` for a tenant Core no longer knows (I-17 `TENANT_NOT_FOUND`) is acked with a WARN instead of being retried into the DLQ.
+- `plan_code` is sent to Catalog CAT-I2 as one escaped path segment.
+- A recompute that loses a concurrent write returns the stored snapshot, not its own unsaved set.
+- ENT-I3: a same-`request_id` drawdown that loses on a pack version answers the recorded request (ENT-INV-3); `period_start` and `recorded_at` are answered as stored (UTC, microseconds), so a replay is byte-identical.
+- ENT-O1/ENT-O4: a numeric override `value` above `9007199254740991` (2^53 − 1) answers `400 INVALID_VALUE`; base plus add-on balance, and the ENT-D13 ceiling `V + Sc`, saturate at the int64 maximum instead of wrapping negative.
+- ENT-O2: of concurrent removals of one override, exactly one answers `204` and writes history; the others answer `404 OVERRIDE_NOT_FOUND`. The `override-expiry` job skips an override already removed.
+- A body whose declared `Content-Length` is over 1 MiB answers `413 PAYLOAD_TOO_LARGE` before it is read.
+- ENT-O4: a trial override `value` ≤ 0 or above the cap answers `400 INVALID_VALUE` (it was `500`).
+- ENT-O5: `total_tokens` above `9007199254740991` answers `400 INVALID_VALUE`.
+- ENT-O1/ENT-O4: a body without `value` answers `400 INVALID_VALUE` (explicit `null` still means unlimited); a missing `reason` and a missing or non-positive `total_tokens` answer with their field codes (`REASON_REQUIRED`, `TOKENS_REQUIRED`). Swagger marks `value`, `reason` and `total_tokens` required.
+- ENT-I1b and the operator plan refresh answer `503 UPSTREAM_UNAVAILABLE` / `503 CATALOG_UNAVAILABLE` when Core or Catalog is unreachable or answers 5xx (it was `500`).
+- An ENT-I1b recompute that changes nothing rewrites the ENT-D13 token ceiling to `V + Sc`, so one call repairs a ceiling left stale by a failed write.
+- Shortfall repeat escalation (QAS-7) counts every shortfall of the tenant, auto-accepted ones included, by UTC calendar quota period, plus the current one; it is counted inside the drawdown transaction.
+- Docs only, no behaviour change (LLD rev 1.64): the monthly `quota-reset` rewrites the ENT-D13 ceiling with a plain `SET` as `V + Sc` (not `SET NX` + `EXPIRE`, not `S = 0`); the QAS-5 `billing.token_addon.shortfall_resolved` entry is written only when `FEATURE_AUDIT_SHORTFALL_RESOLVED` is on (default `false`); the as-built ENT-I3 answers (no `drawdown_shortfall` audit entry, a failed QAS-7 count fails the drawdown, `409 optimistic_lock_conflict` when no drawdown with that `request_id` was recorded) and ENT-O7's `400 reason_required` for a whitespace-only `reason` are recorded.
+
 ### Fixed — Notification namespace is `notification`, not `tender-app` (LLD rev 1.59)
 
 - Notification's first hand-off named `tender-app`; it runs in its own `notification` namespace (their HLD v0.8, C-COM-5). As built, the `readCallers` entries would have refused every Notification call. `notification-router` and `notification-dispatcher` now use namespace `notification` (principals `cluster.local/ns/notification/sa/notification-router` and `…/notification-dispatcher`); pod labels and the GET-ENT-I1-only confinement are unchanged. The old `tender-app` principals are refused (unit and helm tests). The two earlier changelog entries below that name `tender-app` for Notification were corrected in place.
@@ -132,7 +150,7 @@ This service has never been deployed to any environment — there is no released
 - **ENT-O7 is `PATCH /api/v1/operator/tenants/:id/quota-addon-shortfalls/:shortfall_id`** (HLD §11.4), with `If-Match: <record_version>`. The old `POST …/entitlements/addons/shortfalls/:shortfallId/resolve` (approve/reject) is removed.
 - **Migration 000011:** statuses `open`, `under_review`, `resolved`; a resolved shortfall has a `resolution` (`accepted_loss`, `entitlement_correction`, `metering_correction`, `billing_escalation`) and a derived `disposition_owner` (`commercial`, `entitlements`, `usage_metering`); every resolution but `accepted_loss` needs `disposition_ref`; `reason` is required; `record_version` locks ENT-O7. Auto-acceptance within tolerance is `resolved` / `accepted_loss` by the commercial system.
 - **ENT-O6 across tenants:** `GET /api/v1/operator/quota-addon-shortfalls` (`status`, `limit`, `cursor`) reads through `list_shortfalls_all_tenants`, a `SECURITY DEFINER` function, so the server holds no BYPASSRLS pool. The per-tenant list stays.
-- **Only `entitlement_correction` recomputes** (S-3). AL-5 `billing.token_addon.shortfall_resolved` on every disposition behind `FEATURE_AUDIT_SHORTFALL_RESOLVED` (off until `iam-audit-log` v0.6.0 is deployed; Audit Log accepted the shape). ENT-O7 answers `403` without the operator's `sub`, the audit actor.
+- **Only `entitlement_correction` recomputes** (S-3). AL-5 `billing.token_addon.shortfall_resolved` on every disposition behind `FEATURE_AUDIT_SHORTFALL_RESOLVED` (off until `iam-audit-log` v0.6.0 is deployed; Audit Log accepted the shape). ENT-O7 needs the operator's `sub` (the audit actor) in `x-user-id`: a missing one answers `401` (platform middleware), one that is not a UUID `403` (LLD rev 1.63).
 - Metric label values: `shortfall_raised_total{status}` ∈ `auto_accepted`, `open`; `shortfall_resolve_total{disposition}` is the resolution or `under_review`. The business-health dashboard panel queried a label and metric that did not exist; fixed.
 
 ### Changed — UM-I2 answers and ENT-I3 latency (Usage & Metering U-1 to U-5)
@@ -192,6 +210,23 @@ This service has never been deployed to any environment — there is no released
 - **A wrapped domain error answered 500.** `HandleError` mapped only `*DomainError`; a bare sentinel wrapped with `fmt.Errorf` — notably `ErrOptimisticLockConflict` from a concurrent ENT-I3 drawdown — fell through to `500 INTERNAL_ERROR`. Wrapped sentinels now map to their status (`409 CONFLICT` for a lock conflict).
 - **LLD error appendix corrected:** errors are RFC 9457 problems whose `errorCode` is per status (`404` → `NOT_FOUND`), not the snake_case domain codes the table listed. ENT-I1 for a tenant without a snapshot answers `404 NOT_FOUND` (the LLD said `tenant_not_found`); an unknown route `404 ROUTE_NOT_FOUND`; a wrong method `405 METHOD_NOT_ALLOWED`. Asked by Usage & Metering to tell an unknown tenant from a client bug.
 - Reviewer agents updated: `invariant-reviewer` no longer flags deferred packs (past `expires_at`, still `active`) as an ENT-INV-4 breach and checks the ENT-I3 request/ledger model; `contract-checker` covers UM-I2 and the ENT-I3 caller restriction. LLD rev 1.36.
+
+### Changed — operator request limit (QA findings, 2026-11-28)
+
+- **D-031 1 MiB request body limit on operator routes.** POST/PUT/PATCH bodies under `/api/v1/operator` over 1 MiB (`1 << 20`, the IAM siblings' value) are rejected with `413 PAYLOAD_TOO_LARGE` before the service runs.
+
+### Fixed — QA findings (2026-11-28 to 2026-11-30)
+
+- **D-014 override value.** An override `value` must be `> 0`; it is checked before any database call (`400`, field code `INVALID_VALUE`).
+- **D-029 / D-032 / D-033.** `api_rate_limit_rps` with `value: null` is `400` (`RPS_CANNOT_BE_UNLIMITED`) on overrides and trial overrides; deleting a trial override that does not exist is `404` (`TRIAL_OVERRIDE_NOT_FOUND`).
+- **D-034 add-on list and remove under PgBouncer.** The refund-sum array argument is sent as `uuid[]` text.
+- **D-037 audit reason cap.** An override audit entry's `reason` is cut at 2 KiB on a UTF-8 boundary in the AL-5 metadata only (`reason_truncated`, `reason_length`); the stored reason is unchanged.
+- **D-027 service identity on Core and Catalog calls.** Our client now sends the `commercial-system` identity headers (`x-user-id` and `x-tenant-roles: commercial-system`; `x-tenant-id` = the tenant for Core I-17, the nil UUID for Catalog CAT-I2/CAT-I2a) to Core I-17 and Catalog CAT-I2/CAT-I2a; Core and Catalog return `401` without them.
+- **D-039 Core `feature_flags`.** Core's I-17 sends `feature_flags` as the override-delta object (iam-org-membership `GetPlanContext`, `domain.Tenant.FeatureFlags map[string]any`), not an array. It is decoded and merged as Core does (plan flags first, tenant keys win per key; `false` removes a flag, `true` or any other non-null value sets it). Missing, `null` or `{}` means no overrides; the effective set stays a sorted list.
+- **D-040 PgBouncer `jsonb` parameters.** `jsonb` parameters are sent as strings so snapshot and plan cache writes work under PgBouncer.
+- **D-041 empty `changed_keys`.** `changed_keys` is an empty array, not null, when only state, trial profile or feature flags change.
+- **D-047 trial overrides only for the `custom` profile.** Recompute applies `trial_entitlement_overrides` only when the tenant's trial profile is `custom` (LLD §4.2 TTA-4); before, any trial tenant got them. The rows stay stored and apply again if the profile goes back to `custom`.
+- **D-045 Temporal workflow IDs and task queues.** Catalog fan-out runs on `TEMPORAL_TASK_QUEUE` (default `ent-catalog-fanout`) with workflow ID `ent-catalog-fanout:{plan_code}:{trigger_id}` (the `PlanCatalogChanged` event id, or `refresh-{record_version}` from the `catalog-refresh` CronJob); expiry fan-out on `TEMPORAL_EXPIRY_TASK_QUEUE` (default `ent-expiry-fanout`) with `ent-expiry-fanout:{hour, UTC}`. Both reject a duplicate ID and treat AlreadyStarted as done (LLD §8.6, §8.7). `cmd/worker` polls both queues.
 
 ### Fixed — ENT-I3 drawdowns failed against Postgres; ENT-I3 documented as built (UM-OQ-2); EN-B tidy-ups
 

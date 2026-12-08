@@ -106,6 +106,10 @@ env:
   # Temporal workflow worker — optional; server skips if unset.
   # Read in cmd/server/main.go: os.Getenv("TEMPORAL_HOST_PORT").
   TEMPORAL_HOST_PORT: ""
+  # Task queues (LLD §8.6 / §8.7; read by server, expiry, catalog-refresh and
+  # worker via temporal.QueuesFromEnv). Defaults are the LLD names.
+  TEMPORAL_TASK_QUEUE: "ent-catalog-fanout"
+  TEMPORAL_EXPIRY_TASK_QUEUE: "ent-expiry-fanout"
 
   # Reconciler config — read by cmd/reconciler/main.go.
   # 15m default: addon-expiry triggers one IAM call (10s timeout) per pack;

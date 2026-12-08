@@ -52,6 +52,28 @@ func TestFetchPlan_200_DecodesResponse(t *testing.T) {
 	assert.Equal(t, "standard", got.ModelTier)
 }
 
+// ENT-I2 passes the caller's plan_code here: it must reach Catalog as one
+// segment of /plans/:code, never as another path or a query string.
+func TestFetchPlan_PlanCodeIsOnePathSegment(t *testing.T) {
+	cases := map[string]string{
+		"starter":        "/api/v1/internal/plans/starter",
+		"../departments": "/api/v1/internal/plans/..%2Fdepartments",
+		"pro?x=1":        "/api/v1/internal/plans/pro%3Fx=1",
+		"a/b":            "/api/v1/internal/plans/a%2Fb",
+	}
+	for code, wantPath := range cases {
+		t.Run(code, func(t *testing.T) {
+			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, wantPath, r.URL.EscapedPath())
+				assert.Empty(t, r.URL.RawQuery)
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			_, err := c.FetchPlan(context.Background(), code)
+			assert.ErrorIs(t, err, domain.ErrPlanNotFound)
+		})
+	}
+}
+
 func TestFetchPlan_404_ReturnsErrPlanNotFound(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -209,6 +231,22 @@ func TestFetchTenantSubscription_500_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "unexpected status")
 }
 
+// D-039: Core's real I-17 body — feature_flags is the override-delta object
+// (iam-org-membership internal_handler.go:737-745; LLD O-4 sample :1565).
+func TestFetchTenantSubscription_CoreFeatureFlagsObject_Decodes(t *testing.T) {
+	tenantID := uuid.New()
+	body := `{"tenant_id":"` + tenantID.String() + `","plan":"enterprise","status":"active","licensed_seats":25,` +
+		`"feature_flags":{"sso_enabled":true,"custom_branding":"logo","ai_drafting":false},` +
+		`"residency_mode":"standard","record_version":5}`
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	got, err := c.FetchTenantSubscription(context.Background(), tenantID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"sso_enabled": true, "custom_branding": "logo", "ai_drafting": false}, any(got.FeatureFlags))
+}
+
 func TestFetchTenantSubscription_InvalidJSON_ReturnsDecodeError(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`bad`))
@@ -292,3 +330,51 @@ func TestFetchTenantSubscription_TransportError_ReturnsError(t *testing.T) {
 
 // Keep port.TenantSubscription in scope so the import is used.
 var _ = port.TenantSubscription{}
+
+// LLD rev 1.62 (15): Core or Catalog down (transport error or 5xx)
+// is marked unavailable, so recompute answers 503 UPSTREAM_UNAVAILABLE (LLD
+// §17) and plan refresh 503 CATALOG_UNAVAILABLE, not an unclassified 500.
+// A 404 keeps its own meaning; a caller whose request ended is not marked.
+func TestUnavailable_TransportAnd5xx_MarkedWithSentinel(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	down := NewWithConfig(dead.URL, dead.URL, nopIAMLogger{})
+	_, err := down.FetchTenantSubscription(context.Background(), uuid.New())
+	assert.ErrorIs(t, err, domain.ErrUpstreamUnavailable)
+	_, err = down.FetchPlan(context.Background(), "pro")
+	assert.ErrorIs(t, err, domain.ErrCatalogUnavailable)
+	_, err = down.FetchAllPlans(context.Background())
+	assert.ErrorIs(t, err, domain.ErrCatalogUnavailable)
+
+	for _, code := range []int{http.StatusBadGateway, http.StatusServiceUnavailable} {
+		c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+		_, err = c.FetchTenantSubscription(context.Background(), uuid.New())
+		assert.ErrorIs(t, err, domain.ErrUpstreamUnavailable, code)
+		_, err = c.FetchPlan(context.Background(), "pro")
+		assert.ErrorIs(t, err, domain.ErrCatalogUnavailable, code)
+		_, err = c.FetchAllPlans(context.Background())
+		assert.ErrorIs(t, err, domain.ErrCatalogUnavailable, code)
+	}
+}
+
+func TestUnavailable_4xxAndEndedRequest_NotMarked(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	_, err := c.FetchTenantSubscription(context.Background(), uuid.New())
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, domain.ErrUpstreamUnavailable)
+	_, err = c.FetchPlan(context.Background(), "pro")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, domain.ErrCatalogUnavailable)
+
+	nf := newTestClient(t, http.NotFoundHandler())
+	_, err = nf.FetchPlan(context.Background(), "pro")
+	assert.ErrorIs(t, err, domain.ErrPlanNotFound)
+	assert.NotErrorIs(t, err, domain.ErrCatalogUnavailable)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = c.FetchTenantSubscription(ctx, uuid.New())
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, domain.ErrUpstreamUnavailable)
+	assert.ErrorIs(t, err, context.Canceled)
+}

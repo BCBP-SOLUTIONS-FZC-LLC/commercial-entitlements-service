@@ -110,7 +110,7 @@ Dispatched by `cmd/reconciler --job=<name>` as Kubernetes CronJobs (`deploy/helm
 | `outbox-prune` | `commercial-entitlements-outbox-prune` | Delete `outbox_events` rows older than `OUTBOX_RETENTION_DAYS` (default 8 days) | Postgres (sysPool) |
 | `processed-events-prune` | `commercial-entitlements-processed-events-prune` | Delete `processed_events` rows older than `PROCESSED_EVENTS_TTL_DAYS` (default 8 days) | Postgres (sysPool) |
 | `catalog-refresh` | `commercial-entitlements-catalog-refresh` | (All Job pods are labelled `app.kubernetes.io/name: commercial-entitlements-reconciler`; Catalog and Org & Membership must admit it in their NetworkPolicy.) Hourly (`15 * * * *`): fetch the catalog (`FetchAllPlans`); for each plan whose definition changed since last applied (`plan_catalog_cache`), recompute every tenant on it, then mark it applied (option A, ENT-RISK-4; no Temporal) | Catalog (`IAM_CATALOG_BASE_URL`), Org & Membership (`IAM_ORG_BASE_URL`), Postgres (BYPASSRLS), Valkey |
-| `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{M−2}` at billing period rollover (ENT-D13; M−1 kept for Usage & Metering, UM-OQ-6), then refresh (`SET NX` + `EXPIRE`) every snapshot tenant's `quota:tenant:*` ceiling (R-1) | Valkey (`VALKEY_URL`), Postgres (BYPASSRLS reconciler pool) |
+| `quota-reset` | `commercial-entitlements-quota-reset` | SCAN+DEL Valkey `quota:usage:*:{key}:{M−2}` at billing period rollover (ENT-D13; M−1 kept for Usage & Metering, UM-OQ-6), then rewrite (`SET`) every snapshot tenant's `quota:tenant:*` ceiling (ENT-D13b) | Valkey (`VALKEY_URL`), Postgres (BYPASSRLS reconciler pool) |
 | `shortfall-report` | `commercial-entitlements-shortfall-report` | Read-only (ENT-D11, QAS-3): `ShortfallRepository.BacklogStats` counts unresolved shortfalls by status, escalated, overdue (older than `SHORTFALL_REVIEW_DAYS`) and the tenants with a shortfall this UTC month; sets the four `commercial_entitlements_addon_shortfall*` gauges, pushed to the Pushgateway | Postgres (sysPool) |
 
 Schedules (Helm `cronjobs`): `override-expiry` `0 * * * *`, `addon-expiry` `30 * * * *`, `outbox-prune` `0 3 * * *`, `processed-events-prune` `0 4 * * *`, `quota-reset` `0 0 1 * *`, `catalog-refresh` `15 * * * *`, `shortfall-report` `45 * * * *`; `activeDeadlineSeconds` default 1200.
@@ -162,6 +162,8 @@ See `.env-example` for the full list; Helm sets non-secret values in `values.yam
 | `AUDIT_LOG_BASE_URL` | — (Helm `http://iam-audit-log.iam.svc.cluster.local:8080`) | AL-5 delivery by the server's audit runner; unset → no runner, entries stay queued |
 | `AUDIT_LOG_TIMEOUT_MS` | `5000` | AL-5 client timeout |
 | `TEMPORAL_HOST_PORT` | — (`localhost:7233` in `cmd/expiry`) | Temporal; optional in the server — fan-out skipped if unset (Helm `""`) |
+| `TEMPORAL_TASK_QUEUE` | `ent-catalog-fanout` (Helm same) | Temporal task queue for the catalog fan-out (D-045) |
+| `TEMPORAL_EXPIRY_TASK_QUEUE` | `ent-expiry-fanout` (Helm same) | Temporal task queue for the expiry fan-out (D-045) |
 | `SNS_TOPIC_ENTITLEMENTS_ARN` | — | SNS topic for produced events |
 | `SQS_BILLING_ENTITLEMENTS_QUEUE_URL` | — | Billing events queue (`SQS_*_CONCURRENCY` per queue, Helm 2) |
 | `BILLING_CALLER_PRINCIPAL` | — (Helm sets `cluster.local/ns/billing/sa/commercial-billing` when `billingCaller.enabled`) | Billing's mTLS principal; a request whose last `X-Forwarded-Client-Cert` URI matches is admitted to the internal group and confined to GET ENT-I1 (B-2). Unset disables principal admission |

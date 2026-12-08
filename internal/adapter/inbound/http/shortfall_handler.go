@@ -183,6 +183,7 @@ func parseIfMatch(h string) (int64, bool) {
 //	@Failure	400				{object}	problem.Problem
 //	@Failure	404				{object}	problem.Problem
 //	@Failure	409				{object}	problem.Problem
+//	@Failure	413				{object}	problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/quota-addon-shortfalls/{shortfall_id} [patch]
 func (h *ShortfallHandler) Resolve(c *gin.Context) {
 	shortfallID, err := uuid.Parse(c.Param("shortfall_id"))

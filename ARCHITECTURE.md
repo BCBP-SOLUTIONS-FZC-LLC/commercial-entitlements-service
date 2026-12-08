@@ -145,7 +145,7 @@ graph LR
 `POST /api/v1/internal/tenants/:id/entitlements/recompute` (ENT-I1b), and every override, trial, addon and consumer path:
 1. `tenantIDGate` (or the service method) binds the tenant with `port.WithTenantID`; the pool's `GUCProvider` (`postgres.TenantGUCProvider`) sets `app.tenant_id` for every tx opened.
 2. `EntitlementHandler.Recompute` → `EffectiveSetService.Recompute(ctx, tenantID, manual_recompute)`.
-3. Before any tx: Core I-17 plan-context (`FetchTenantSubscription`), plan via `CatalogService.GetPlan` (Valkey `ent:plans:{code}`, Catalog CAT-I2 on miss); merge plan → trial profile → trial overrides → operator overrides → addon balance; read the latest snapshot.
+3. Before any tx: Core I-17 plan-context (`FetchTenantSubscription`), plan via `CatalogService.GetPlan` (Valkey `ent:plans:{code}`, Catalog CAT-I2a `GET /internal/plans/:code` on miss; bulk CAT-I2 only for missing trial profiles); both calls carry the `commercial-system` identity headers; merge plan → trial profile → trial overrides → operator overrides → addon balance; read the latest snapshot.
 4. If the computed set equals the stored one (ENT-INV-6): return it, no write, no event. Otherwise, inside `RunInTx`: `SnapshotRepository.Upsert` (only if the version is newer and `source_record_version` not older, ENT-INV-1) + `Publisher.Enqueue(txCtx, tenant_entitlements_changed)` → `outbox.Enqueue` (EVT-10).
 5. COMMIT — snapshot + outbox row atomic. Then SET the token ceiling and `ent:tenant:{id}` in Valkey.
 6. Outbox runner polls (`OUTBOX_POLL_INTERVAL`, Helm 500ms) → `GlueCodec.Encode` → `sns:Publish(entitlement-events)`.
@@ -188,7 +188,7 @@ Optimistic locking (`record_version` in `WHERE`, `ErrOptimisticLockConflict` on 
 |---|---|---|---|
 | `ent:tenant:{tenantID}` | 300s | `Recompute` that writes a snapshot (overwrites); `GetEffectiveSet` on a miss | `ForgetTenant` (tenant gone, F1) |
 | `ent:plans:{planCode}` | 600s | `CatalogService.RefreshPlan` (recompute miss, `PlanCatalogChanged`, operator refresh, `catalog-refresh` job); `cmd/catalog-refresh` | `PlanCatalogChanged` consumer |
-| `quota:tenant:{tenantID}:llm_token_quota_monthly` | 32 days | `Recompute` that writes a snapshot (SET); no-op recompute and `quota-reset` refresh (`SET NX` + `EXPIRE`, R-1) | `ForgetTenant` only (ENT-D13c) |
+| `quota:tenant:{tenantID}:llm_token_quota_monthly` | 32 days | `Recompute` that writes a snapshot and monthly `quota-reset` (SET, ENT-D13b); ENT-I1b (`manual_recompute`) no-op outside a tx (SET, rev 1.62); other no-op recomputes outside a tx refresh (`SET NX` + `EXPIRE`, R-1) | `ForgetTenant` only (ENT-D13c) |
 | `quota:usage:{tenantID}:{limitKey}:{period}` | Set by the Rate Limit Service (Entitlements sets none) | Rate Limit Service (`INCR`) | `quota-reset` reconciler deletes month M−2 (UM-OQ-6); `TenantConverted` deletes the month's counter (ENT-D13e) |
 
 **CACHE-1:** Valkey is advisory for reads — a miss or error falls back to Postgres. The token ceiling is the exception in kind: this service is its only writer and the Rate Limit Service enforces against it, so ceiling writes are retried and counted. No RLS on Valkey; tenant isolation is enforced at the repository layer before any cache write.

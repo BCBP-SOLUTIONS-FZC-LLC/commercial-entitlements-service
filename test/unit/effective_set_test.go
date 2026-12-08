@@ -3,6 +3,7 @@ package unit_test
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -241,6 +242,41 @@ func TestRecompute_ConcurrentWrite_WrittenFalse(t *testing.T) {
 	assert.NotNil(t, es)
 	// No event should be in tx.pub because written=false
 	assert.Empty(t, tx.pub.events)
+}
+
+// A recompute that loses the race returns the snapshot the winner stored, not
+// its own unsaved set: the two can differ under the same version when the
+// winner read a newer I-17 row (LLD §5.4 `version`: same version, same entry).
+func TestRecompute_LostRace_ReturnsStoredSnapshot(t *testing.T) {
+	tenantID := uuid.New()
+	snaps := newSnapshotRepo()
+	snaps.upsertFn = func(snap *domain.EntitlementSnapshot) (bool, error) {
+		// A concurrent recompute (newer I-17 read: plan pro) commits the same
+		// version first, so this upsert writes nothing.
+		snaps.mu.Lock()
+		defer snaps.mu.Unlock()
+		snaps.snaps[tenantID] = &domain.EntitlementSnapshot{
+			TenantID:            tenantID,
+			Version:             snap.Version,
+			SourceRecordVersion: snap.SourceRecordVersion + 1,
+			Plan:                "pro",
+			State:               domain.EntitlementStateActive,
+			Limits:              map[domain.LimitKey]domain.LimitValue{domain.LimitKeyAPIRateLimitRPS: {Value: i64ptr(50)}},
+			ModelTier:           "standard",
+			Cause:               domain.CauseBillingEvent,
+		}
+		return false, nil
+	}
+	tx := newTxRunner()
+	svc := newEffectSvc(snaps, newOverrideRepo(), newAddonRepo(), newTrialRepo(), &fakeCatalogSvc{}, &fakeIAMClient{}, nil, tx)
+
+	es, err := svc.Recompute(context.Background(), tenantID, domain.CauseManualRecompute)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), es.Version)
+	assert.Equal(t, "pro", es.PlanCode, "the stored plan, not this call's starter read")
+	assert.Equal(t, domain.CauseBillingEvent, es.Cause, "the stored cause")
+	assert.Empty(t, tx.pub.events, "the loser emits no event")
 }
 
 // ── Recompute hook ─────────────────────────────────────────────────────────
@@ -827,6 +863,12 @@ func TestRecompute_TrialOverrideListError_PropagatesError(t *testing.T) {
 	tenantID := uuid.New()
 	trials := newTrialRepo()
 	trials.listOvErr = errors.New("list trial overrides failed")
+	// Step 3 reads trial overrides only for the custom profile (D-047).
+	now := time.Now().UTC()
+	require.NoError(t, trials.UpsertAssignment(context.Background(), &domain.TenantTrialAssignment{
+		TenantID: tenantID, PlanCode: "starter", Profile: domain.TrialProfileCustom,
+		StartsAt: now, EndsAt: now.Add(30 * 24 * time.Hour), RecordVersion: 1,
+	}))
 	iam := &fakeIAMClient{
 		fetchSubFn: func(_ context.Context, id uuid.UUID) (*port.TenantSubscription, error) {
 			return sampleSub(id, "starter", "trial"), nil
@@ -970,4 +1012,31 @@ func TestRecompute_CustomBranding_TrialTenantTakesPlanValue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.EntitlementStateTrial, es.State)
 	assert.Equal(t, "logo", es.CustomBranding)
+}
+
+// LLD rev 1.62 (11): base + add-on balance must never wrap negative; it saturates at
+// MaxInt64 (LLD :1339 "base plus" the balance; a negative ceiling would
+// refuse every call).
+func TestRecompute_AddonBalanceOverflowSaturates(t *testing.T) {
+	tenantID := uuid.New()
+	overrides := newOverrideRepo()
+	require.NoError(t, overrides.Upsert(context.Background(), &domain.Override{
+		TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly,
+		Value: i64ptr(math.MaxInt64 - 10), Reason: "stored before the cap", SetBy: uuid.New(), RecordVersion: 1,
+	}))
+	addons := newAddonRepo()
+	addons.sumFn = func(_ uuid.UUID, key domain.LimitKey) (int64, error) {
+		if key == domain.LimitKeyLLMTokenQuotaMonthly {
+			return 1_000, nil
+		}
+		return 0, nil
+	}
+	svc := newEffectSvc(newSnapshotRepo(), overrides, addons, newTrialRepo(), &fakeCatalogSvc{}, &fakeIAMClient{}, nil, newTxRunner())
+
+	es, err := svc.Recompute(context.Background(), tenantID, domain.CauseOverrideChange)
+	require.NoError(t, err)
+	llm := es.Limits[domain.LimitKeyLLMTokenQuotaMonthly]
+	require.NotNil(t, llm.Value)
+	assert.Equal(t, int64(math.MaxInt64), *llm.Value)
+	assert.Equal(t, int64(1_000), llm.AddonBalance)
 }

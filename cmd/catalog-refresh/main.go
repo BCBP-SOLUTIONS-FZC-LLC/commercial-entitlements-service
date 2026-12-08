@@ -17,6 +17,7 @@ import (
 	pgadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/postgres"
 	valkeyadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/outbound/valkey"
 	temporaladapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/adapter/temporal"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements/internal/core/service"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
@@ -118,7 +119,7 @@ func main() {
 	addonRepo := pgadapter.NewAddonRepository(pool)
 	trialRepo := pgadapter.NewTrialRepository(pool)
 	iamClient := iamclientadapter.New(rawLog)
-	starter := temporaladapter.NewStarter(tc)
+	starter := temporaladapter.NewStarter(tc, temporaladapter.QueuesFromEnv(os.Getenv))
 	catalogCacheRepo := pgadapter.NewCatalogCacheRepository(pool)
 	catalogSvc := service.NewCatalogService(iamClient, cache, starter).
 		WithLogger(rawLog).
@@ -158,16 +159,25 @@ func main() {
 	}
 
 	for _, code := range planCodes {
-		if _, err := catalogSvc.RefreshPlan(ctx, code); err != nil {
+		plan, err := catalogSvc.RefreshPlan(ctx, code)
+		if err != nil {
 			rawLog.Warn("refresh failed", map[string]any{"plan": code, "error": err.Error()})
 			continue
 		}
-		if err := catalogSvc.FanoutCatalogRefresh(ctx, code); err != nil {
+		// LLD §8.6: the CronJob's trigger is refresh-{catalog_record_version}, so
+		// an unchanged plan never starts a second fan-out (duplicate ID rejected).
+		if err := catalogSvc.FanoutCatalogRefresh(ctx, code, catalogRefreshTrigger(plan)); err != nil {
 			rawLog.Warn("fanout failed", map[string]any{"plan": code, "error": err.Error()})
 		} else {
 			rawLog.Info("refreshed and fanned out", map[string]any{"plan": code})
 		}
 	}
+}
+
+// catalogRefreshTrigger is the catalog-refresh CronJob's fan-out trigger id
+// (LLD §8.6): refresh-{catalog_record_version}.
+func catalogRefreshTrigger(p *domain.Plan) string {
+	return fmt.Sprintf("refresh-%d", p.RecordVersion)
 }
 
 func envOr(key, def string) string {

@@ -129,6 +129,7 @@ commercial-entitlements/
 │       │   ├── iamclient/
 │       │   │   └── client.go              # IAM_CATALOG_BASE_URL (iam-catalog-admin: FetchPlan, FetchAllPlans) +
 │       │   │                              #   IAM_ORG_BASE_URL (iam-org-membership: FetchTenantSubscription); Istio mTLS, no API key;
+│       │   │                              #   sends the commercial-system identity headers (x-tenant-id: tenant for I-17, nil UUID for Catalog);
 │       │   │                              #   every call timed by commercial_entitlements_dependency_request_seconds
 │       │   ├── auditrecorder/
 │       │   │   └── recorder.go            # AL-5 outbox mode: Enqueuer → pending_audit_entries; LoadConfig

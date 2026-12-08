@@ -315,7 +315,7 @@ func main() {
 		if err != nil {
 			log.Warn("temporal dial failed — fanout workflows disabled", map[string]interface{}{"error": err.Error()})
 		} else {
-			temporalStarter = temporaladapter.NewStarter(tc)
+			temporalStarter = temporaladapter.NewStarter(tc, temporaladapter.QueuesFromEnv(os.Getenv))
 		}
 	}
 

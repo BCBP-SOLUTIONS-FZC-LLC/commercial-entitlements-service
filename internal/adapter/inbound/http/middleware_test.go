@@ -107,6 +107,39 @@ func TestTenantIDGate_InvalidUUID_BadRequest(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// The nil UUID parses but names no tenant: the gate refuses it with the same
+// 400 as an unparsable id, before any handler (and so any database read) runs.
+func TestTenantIDGate_NilUUID_BadRequest(t *testing.T) {
+	cases := []struct {
+		name       string
+		id         string
+		wantStatus int
+		wantNext   bool
+	}{
+		{"nil UUID", uuid.Nil.String(), http.StatusBadRequest, false},
+		{"valid UUID", uuid.NewString(), http.StatusOK, true},
+		{"not a UUID", "not-a-uuid", http.StatusBadRequest, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gin.New()
+			nextCalled := false
+			r.GET("/tenants/:id", tenantIDGate(), func(c *gin.Context) {
+				nextCalled = true
+				c.Status(http.StatusOK)
+			})
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tenants/"+tc.id, nil))
+
+			assert.Equal(t, tc.wantStatus, w.Code)
+			assert.Equal(t, tc.wantNext, nextCalled)
+			if !tc.wantNext {
+				assert.Contains(t, w.Body.String(), "Path parameter :id must be a valid UUID.")
+			}
+		})
+	}
+}
+
 // ── tenantIDFromContext ────────────────────────────────────────────────────
 
 func TestTenantIDFromContext_Missing_ReturnsNil(t *testing.T) {

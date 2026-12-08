@@ -97,13 +97,14 @@ func (s *CatalogService) ListPlans(ctx context.Context) ([]string, error) {
 }
 
 // FanoutCatalogRefresh triggers a Temporal workflow that recomputes all tenants
-// on this plan. The workflow handles pagination internally.
-func (s *CatalogService) FanoutCatalogRefresh(ctx context.Context, planCode string) error {
+// on this plan. The workflow handles pagination internally. triggerID keys the
+// workflow ID (LLD §8.6), so the same trigger never starts a second workflow.
+func (s *CatalogService) FanoutCatalogRefresh(ctx context.Context, planCode, triggerID string) error {
 	if s.temporal == nil {
 		s.logger().Warn("catalog: no temporal starter wired, skipping fanout", map[string]interface{}{"plan_code": planCode})
 		return nil
 	}
-	if err := s.temporal.StartCatalogFanout(ctx, planCode); err != nil {
+	if err := s.temporal.StartCatalogFanout(ctx, planCode, triggerID); err != nil {
 		return fmt.Errorf("start catalog fanout workflow for plan %q: %w", planCode, err)
 	}
 	return nil

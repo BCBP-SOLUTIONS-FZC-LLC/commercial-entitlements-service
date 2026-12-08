@@ -1,6 +1,8 @@
 package http
 
 import (
+	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -95,10 +97,36 @@ func addonEligibilityToResponse(m map[string]domain.AddonResourceEligibility) ma
 
 // ── Override ──────────────────────────────────────────────────────────────
 
+// OptionalInt64 is the override `value`: it records whether the field was
+// sent, so a missing field is refused while an explicit null still means
+// unlimited (LLD :1609, :1701). A wrong type fails as it did for *int64.
+type OptionalInt64 struct {
+	Set bool
+	V   *int64
+}
+
+// UnmarshalJSON runs only when the key is present in the body. The decoder
+// does not name the field for an error from here, so a wrong type names
+// "value" itself and still answers "must be an integer" on field value.
+func (o *OptionalInt64) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	err := json.Unmarshal(b, &o.V)
+	var ute *json.UnmarshalTypeError
+	if errors.As(err, &ute) && ute.Field == "" {
+		ute.Field = "value"
+	}
+	return err
+}
+
 type SetOverrideBody struct {
-	Value     *int64     `json:"value"` // null = unlimited
-	Reason    string     `json:"reason" binding:"required"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// value and reason are required, but checked by the handler and the
+	// service (invalid_value, reason_required), not by binding, so each 400
+	// carries a field code (LLD §17). validate:"required" only documents them
+	// for swag: Gin's validator reads the binding tag alone.
+
+	Value     OptionalInt64 `json:"value" swaggertype:"integer" validate:"required" extensions:"x-nullable"` // null = unlimited
+	Reason    string        `json:"reason" validate:"required"`
+	ExpiresAt *time.Time    `json:"expires_at,omitempty"`
 }
 
 // RemoveOverrideBody carries the optional reason for a DELETE override.
@@ -162,9 +190,14 @@ func overrideHistoryToResponse(h domain.OverrideHistory) OverrideHistoryResponse
 // ── Addon ─────────────────────────────────────────────────────────────────
 
 type AddAddonBody struct {
+	// total_tokens (> 0) and reason are required, but checked by the service
+	// (tokens_required, reason_required), not by binding, so missing, 0 and
+	// negative carry the field code (LLD §17). validate:"required" only
+	// documents them for swag: Gin's validator reads the binding tag alone.
+
 	LimitKey    string     `json:"limit_key" binding:"required"`
-	TotalTokens int64      `json:"total_tokens" binding:"required,gt=0"`
-	Reason      string     `json:"reason" binding:"required"`
+	TotalTokens int64      `json:"total_tokens" validate:"required"`
+	Reason      string     `json:"reason" validate:"required"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 }
 
@@ -341,7 +374,7 @@ type TrialAssignmentResponse struct {
 }
 
 type SetTrialOverrideBody struct {
-	Value *int64 `json:"value"` // null = unlimited
+	Value OptionalInt64 `json:"value" swaggertype:"integer" validate:"required" extensions:"x-nullable"` // null = unlimited
 	// Reason is optional; recorded on the AL-5 audit entry when given.
 	Reason string `json:"reason,omitempty" example:"Partner evaluation needs a higher token quota"`
 }

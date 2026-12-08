@@ -40,8 +40,8 @@ func (refundCatalog) GetPlan(context.Context, string) (*domain.Plan, error) { re
 func (refundCatalog) RefreshPlan(context.Context, string) (*domain.Plan, error) {
 	return refundPlan(), nil
 }
-func (refundCatalog) FanoutCatalogRefresh(context.Context, string) error { return nil }
-func (refundCatalog) ListPlans(context.Context) ([]string, error)        { return []string{"pro"}, nil }
+func (refundCatalog) FanoutCatalogRefresh(context.Context, string, string) error { return nil }
+func (refundCatalog) ListPlans(context.Context) ([]string, error)                { return []string{"pro"}, nil }
 
 func refundPlan() *domain.Plan {
 	q, b := int64(1_000_000), int64(50_000)

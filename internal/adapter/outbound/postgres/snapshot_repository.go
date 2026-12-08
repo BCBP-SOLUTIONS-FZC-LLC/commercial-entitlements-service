@@ -29,26 +29,16 @@ func NewSnapshotRepository(pool *pgcommon.Pool) *SnapshotRepository {
 
 var _ port.SnapshotRepository = (*SnapshotRepository)(nil)
 
-// Upsert inserts or replaces the snapshot for the tenant, only when the
-// incoming version is strictly greater than the stored one.
-func (r *SnapshotRepository) Upsert(ctx context.Context, snap *domain.EntitlementSnapshot) (bool, error) {
-	limitsJSON, err := json.Marshal(snap.Limits)
-	if err != nil {
-		return false, fmt.Errorf("marshal limits: %w", err)
-	}
-	flagsJSON, err := json.Marshal(snap.FeatureFlags)
-	if err != nil {
-		return false, fmt.Errorf("marshal feature_flags: %w", err)
-	}
-
-	var written bool
-	err = withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
-		tag, execErr := tx.Exec(ctx, `
+// snapshotUpsertSQL / snapshotUpsertArgs are the Upsert statement and its
+// arguments, kept separate so the argument encoding can be tested without a
+// database (the pool runs the simple protocol in PgBouncer mode, where pgx
+// encodes every argument client-side).
+const snapshotUpsertSQL = `
 			INSERT INTO entitlement_snapshots (
 				tenant_id, version, source_record_version, plan, state,
 				feature_flags, model_tier, limits, trial_profile, cause, computed_at,
 				custom_branding
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+			) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12)
 			ON CONFLICT (tenant_id) DO UPDATE
 			  SET version               = EXCLUDED.version,
 			      source_record_version = EXCLUDED.source_record_version,
@@ -66,20 +56,48 @@ func (r *SnapshotRepository) Upsert(ctx context.Context, snap *domain.Entitlemen
 			  -- (I-17 record_version) with one computed from an older read: two
 			  -- concurrent recomputes are ordered by version at write time, not
 			  -- by when they read I-17 (B-3 lost update).
-			  AND entitlement_snapshots.source_record_version <= EXCLUDED.source_record_version`,
-			snap.TenantID,
-			snap.Version,
-			snap.SourceRecordVersion,
-			snap.Plan,
-			string(snap.State),
-			flagsJSON,
-			snap.ModelTier,
-			limitsJSON,
-			snap.TrialProfile,
-			string(snap.Cause),
-			snap.ComputedAt,
-			snap.CustomBranding,
-		)
+			  AND entitlement_snapshots.source_record_version <= EXCLUDED.source_record_version`
+
+// snapshotUpsertArgs builds the Upsert arguments in $1..$12 order. The jsonb
+// values are passed as string (D-040): in the simple protocol pgx sends a
+// []byte as bytea text (\x…), which jsonb rejects (22P02); a string is sent
+// as the JSON text, and $6/$8::jsonb make the type explicit in both protocols.
+func snapshotUpsertArgs(snap *domain.EntitlementSnapshot) ([]any, error) {
+	limitsJSON, err := json.Marshal(snap.Limits)
+	if err != nil {
+		return nil, fmt.Errorf("marshal limits: %w", err)
+	}
+	flagsJSON, err := json.Marshal(snap.FeatureFlags)
+	if err != nil {
+		return nil, fmt.Errorf("marshal feature_flags: %w", err)
+	}
+	return []any{
+		snap.TenantID,
+		snap.Version,
+		snap.SourceRecordVersion,
+		snap.Plan,
+		string(snap.State),
+		string(flagsJSON),
+		snap.ModelTier,
+		string(limitsJSON),
+		snap.TrialProfile,
+		string(snap.Cause),
+		snap.ComputedAt,
+		snap.CustomBranding,
+	}, nil
+}
+
+// Upsert inserts or replaces the snapshot for the tenant, only when the
+// incoming version is strictly greater than the stored one.
+func (r *SnapshotRepository) Upsert(ctx context.Context, snap *domain.EntitlementSnapshot) (bool, error) {
+	args, err := snapshotUpsertArgs(snap)
+	if err != nil {
+		return false, err
+	}
+
+	var written bool
+	err = withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		tag, execErr := tx.Exec(ctx, snapshotUpsertSQL, args...)
 		if execErr != nil {
 			return execErr
 		}

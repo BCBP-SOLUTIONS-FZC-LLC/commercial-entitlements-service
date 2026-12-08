@@ -32,6 +32,7 @@ func NewTrialHandler(trialSvc port.TrialService) *TrialHandler {
 //	@Param		body	body		AssignTrialProfileBody	true	"Trial profile assignment"
 //	@Success	200		{object}	TrialAssignmentResponse
 //	@Failure	400		{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Failure	413		{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-profile [put]
 func (h *TrialHandler) AssignProfile(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -71,6 +72,7 @@ func (h *TrialHandler) AssignProfile(c *gin.Context) {
 //	@Param		body		body		SetTrialOverrideBody	true	"Override value (null = unlimited)"
 //	@Success	200			{object}	TrialOverrideResponse
 //	@Failure	400			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Failure	413			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-overrides/{limitKey} [put]
 func (h *TrialHandler) SetOverride(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -82,11 +84,15 @@ func (h *TrialHandler) SetOverride(c *gin.Context) {
 		gincommon.AbortWithProblem(c, err)
 		return
 	}
+	if !body.Value.Set {
+		HandleError(c, domain.NewError(domain.ErrInvalidValue, "value is required (null means unlimited)"))
+		return
+	}
 
 	o, err := h.trialSvc.SetTrialOverride(c.Request.Context(), port.SetTrialOverrideRequest{
 		TenantID: tenantID,
 		LimitKey: key,
-		Value:    body.Value,
+		Value:    body.Value.V,
 		SetBy:    actorID,
 		Reason:   body.Reason,
 	})

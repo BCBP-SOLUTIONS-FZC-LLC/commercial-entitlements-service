@@ -294,7 +294,8 @@ type fakeAddonRepo struct {
 	expiredList    []domain.QuotaAddon
 	sumFn          func(tenantID uuid.UUID, key domain.LimitKey) (int64, error)
 	deferErr       error
-	conflictOnce   bool // next Update returns ErrOptimisticLockConflict once
+	conflictOnce   bool   // next Update returns ErrOptimisticLockConflict once
+	onConflict     func() // runs when conflictOnce fires (e.g. a concurrent winner commits)
 }
 
 func newAddonRepo() *fakeAddonRepo {
@@ -318,6 +319,9 @@ func (r *fakeAddonRepo) Update(_ context.Context, a *domain.QuotaAddon) error {
 	}
 	if r.conflictOnce {
 		r.conflictOnce = false
+		if r.onConflict != nil {
+			r.onConflict()
+		}
 		return domain.ErrOptimisticLockConflict
 	}
 	r.mu.Lock()
@@ -603,7 +607,11 @@ type fakeShortfallRepo struct {
 	insertErr  error
 	updateErr  error
 	getErr     error
-	countFn    func(tenantID uuid.UUID, windowDays int) (int, error)
+	countFn    func(tenantID uuid.UUID, from, to time.Time) (int, error)
+	// drawdowns, when set, makes CountRecentForTenant count the stored rows
+	// by their drawdown's period_start, like the Postgres join (QAS-7).
+	drawdowns  *fakeDrawdownRepo
+	countCalls int
 }
 
 func newShortfallRepo() *fakeShortfallRepo {
@@ -701,11 +709,26 @@ func (r *fakeShortfallRepo) BacklogStats(_ context.Context, _, _ time.Time) (dom
 	return domain.ShortfallStats{}, nil
 }
 
-func (r *fakeShortfallRepo) CountRecentForTenant(_ context.Context, tenantID uuid.UUID, windowDays int) (int, error) {
+func (r *fakeShortfallRepo) CountRecentForTenant(_ context.Context, tenantID uuid.UUID, from, to time.Time) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.countCalls++
 	if r.countFn != nil {
-		return r.countFn(tenantID, windowDays)
+		return r.countFn(tenantID, from, to)
 	}
-	return 0, nil
+	if r.drawdowns == nil {
+		return 0, nil
+	}
+	r.drawdowns.mu.Lock()
+	defer r.drawdowns.mu.Unlock()
+	n := 0
+	for _, s := range r.shortfalls {
+		d, ok := r.drawdowns.drawdowns[s.DrawdownID]
+		if ok && s.TenantID == tenantID && d.TenantID == tenantID && !d.PeriodStart.Before(from) && d.PeriodStart.Before(to) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // ── fakeTrialRepo ──────────────────────────────────────────────────────────
@@ -804,6 +827,10 @@ func (r *fakeTrialRepo) ListOverrides(_ context.Context, tenantID uuid.UUID) ([]
 func (r *fakeTrialRepo) DeleteOverride(_ context.Context, tenantID uuid.UUID, limitKey domain.LimitKey) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, ok := r.overrides[ovKey{tenantID, limitKey}]; !ok {
+		// Same contract as postgres.TrialRepository.DeleteOverride (0 rows → not found).
+		return domain.ErrTrialOverrideNotFound
+	}
 	delete(r.overrides, ovKey{tenantID, limitKey})
 	return nil
 }
@@ -879,7 +906,7 @@ func (f *fakeCatalogSvc) RefreshPlan(ctx context.Context, planCode string) (*dom
 	return samplePlan(planCode), nil
 }
 
-func (f *fakeCatalogSvc) FanoutCatalogRefresh(ctx context.Context, planCode string) error {
+func (f *fakeCatalogSvc) FanoutCatalogRefresh(ctx context.Context, planCode, _ string) error {
 	if f.fanoutFn != nil {
 		return f.fanoutFn(ctx, planCode)
 	}
@@ -1073,15 +1100,17 @@ func (r *fakeCatalogCacheRepo) ListPlanCodes(_ context.Context) ([]string, error
 
 type fakeTemporalStarter struct {
 	calls            []string
+	triggers         []string
 	catalogFanoutErr error
 }
 
-func (f *fakeTemporalStarter) StartCatalogFanout(_ context.Context, planCode string) error {
+func (f *fakeTemporalStarter) StartCatalogFanout(_ context.Context, planCode, triggerID string) error {
 	f.calls = append(f.calls, planCode)
+	f.triggers = append(f.triggers, triggerID)
 	return f.catalogFanoutErr
 }
 
-func (f *fakeTemporalStarter) StartExpiryFanout(_ context.Context) error {
+func (f *fakeTemporalStarter) StartExpiryFanout(_ context.Context, _ time.Time) error {
 	return nil
 }
 

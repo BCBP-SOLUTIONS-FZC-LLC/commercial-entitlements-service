@@ -100,10 +100,16 @@ func (f *fakeAddonSvc) ForfeitAddonsAtPurge(_ context.Context, tenantID uuid.UUI
 
 // ── fakeCatalogSvc ────────────────────────────────────────────────────────
 
+type fanoutCall struct {
+	planCode  string
+	triggerID string
+}
+
 type fakeCatalogSvc struct {
 	refreshErr   error
 	fanoutErr    error
 	refreshCalls []string
+	fanoutCalls  []fanoutCall
 }
 
 func (f *fakeCatalogSvc) GetPlan(_ context.Context, planCode string) (*domain.Plan, error) {
@@ -113,7 +119,8 @@ func (f *fakeCatalogSvc) RefreshPlan(_ context.Context, planCode string) (*domai
 	f.refreshCalls = append(f.refreshCalls, planCode)
 	return &domain.Plan{Code: planCode}, f.refreshErr
 }
-func (f *fakeCatalogSvc) FanoutCatalogRefresh(_ context.Context, _ string) error {
+func (f *fakeCatalogSvc) FanoutCatalogRefresh(_ context.Context, planCode, triggerID string) error {
+	f.fanoutCalls = append(f.fanoutCalls, fanoutCall{planCode: planCode, triggerID: triggerID})
 	return f.fanoutErr
 }
 func (f *fakeCatalogSvc) ListPlans(_ context.Context) ([]string, error) { return nil, nil }

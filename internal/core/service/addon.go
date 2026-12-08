@@ -38,8 +38,8 @@ type ShortfallConfig struct {
 	// RepeatCount: escalate when a tenant has at least this many shortfalls
 	// within RepeatWindowMonths. ENV: SHORTFALL_REPEAT_COUNT. Default: 2.
 	RepeatCount int
-	// RepeatWindowMonths: sliding window for repeat detection (approximate —
-	// converted to days as 30 × months).
+	// RepeatWindowMonths: repeat window in UTC calendar quota periods: the
+	// drawdown's period and the RepeatWindowMonths-1 before it (CD-12).
 	// ENV: SHORTFALL_REPEAT_WINDOW_MONTHS. Default: 3.
 	RepeatWindowMonths int
 }
@@ -197,6 +197,11 @@ func (s *AddonService) AddAddon(ctx context.Context, req port.AddAddonRequest) (
 	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
 	if req.TotalTokens <= 0 {
 		return nil, domain.NewError(domain.ErrTokensRequired, "total_tokens must be positive")
+	}
+	// Same cap as an override value (2^53 − 1), so a pack and the Σ of a
+	// tenant's packs stay exact in JSON and within int64.
+	if req.TotalTokens > domain.MaxOverrideValue {
+		return nil, domain.NewError(domain.ErrInvalidValue, fmt.Sprintf("total_tokens must be at most %d", domain.MaxOverrideValue)).WithField("total_tokens")
 	}
 	if req.Reason == "" {
 		return nil, domain.NewError(domain.ErrReasonRequired, "reason is required")
@@ -432,17 +437,13 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 		TokensRequested: req.TokensConsumed,
 		TokensConsumed:  tokensDrawn,
 		ShortfallTokens: shortfall,
-		PeriodStart:     req.PeriodStart,
+		PeriodStart:     req.PeriodStart.UTC().Truncate(time.Microsecond), // as stored: the 201 and a replay echo the same value
 		RequestID:       req.RequestID,
-		RecordedAt:      now,
+		RecordedAt:      now.Truncate(time.Microsecond), // Postgres keeps µs: the 201 and a replay echo the same value
 		Packs:           packs,
 	}
 
 	var sfRecord *domain.QuotaAddonShortfall
-	if shortfall > 0 {
-		sfRecord = s.buildShortfall(ctx, drawdown.ID, req.TenantID, req.LimitKey, req.TokensConsumed, tokensDrawn, shortfall)
-	}
-
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		for _, a := range updatedAddons {
 			if err := s.addons.Update(txCtx, a); err != nil {
@@ -451,6 +452,14 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 		}
 		if err := s.drawdowns.Insert(txCtx, drawdown); err != nil {
 			return fmt.Errorf("insert drawdown: %w", err)
+		}
+		sfRecord = nil
+		if shortfall > 0 {
+			// QAS-7: counted in this transaction, before the row is inserted.
+			var err error
+			if sfRecord, err = s.buildShortfall(txCtx, drawdown.ID, req.TenantID, req.LimitKey, req.TokensConsumed, tokensDrawn, shortfall, drawdown.PeriodStart); err != nil {
+				return err
+			}
 		}
 		if sfRecord != nil {
 			if err := s.shortfalls.Insert(txCtx, sfRecord); err != nil {
@@ -465,8 +474,10 @@ func (s *AddonService) RecordDrawdown(ctx context.Context, req port.RecordDrawdo
 	if txErr != nil {
 		// A concurrent call with the same request_id committed first (both
 		// passed the read check above): this transaction rolled back, nothing
-		// was drawn twice; answer with the recorded request (ENT-INV-3).
-		if req.RequestID != nil && errors.Is(txErr, domain.ErrDrawdownAlreadyRecorded) {
+		// was drawn twice; answer with the recorded request (ENT-INV-3). The
+		// loser can also fail first on a pack's version (CONC-1): then the
+		// request is answered only if it was recorded, else the 409 stands.
+		if req.RequestID != nil && (errors.Is(txErr, domain.ErrDrawdownAlreadyRecorded) || errors.Is(txErr, domain.ErrOptimisticLockConflict)) {
 			if existing, err := s.drawdowns.GetByRequestID(ctx, req.TenantID, *req.RequestID); err == nil && existing != nil {
 				return existing, nil
 			}
@@ -516,12 +527,13 @@ func (s *AddonService) recomputeAfterDrawdown(ctx context.Context, tenantID uuid
 // Escalation (QAS-7): a shortfall is ALWAYS escalated — and therefore never
 // auto-accepted — when it meets either condition:
 //   - shortfallTokens >= cfg.HighValueTokens  (reason: "high_value")
-//   - recentCount     >= cfg.RepeatCount      (reason: "repeated")
+//   - recentCount     >= cfg.RepeatCount      (reason: "repeated"; this
+//     shortfall plus the tenant's others in the window, auto-accepted included)
 //
 // Auto-accept (QAS-5): when NOT escalated AND both tolerance conditions hold:
 //   - shortfallTokens <= cfg.ToleranceTokens
 //   - shortfallPct    <= cfg.TolerancePct
-func (s *AddonService) buildShortfall(ctx context.Context, drawdownID, tenantID uuid.UUID, limitKey domain.LimitKey, requested, drawn, shortfallTokens int64) *domain.QuotaAddonShortfall {
+func (s *AddonService) buildShortfall(ctx context.Context, drawdownID, tenantID uuid.UUID, limitKey domain.LimitKey, requested, drawn, shortfallTokens int64, periodStart time.Time) (*domain.QuotaAddonShortfall, error) {
 	now := time.Now().UTC()
 	sf := &domain.QuotaAddonShortfall{
 		ID:            uuid.New(),
@@ -538,9 +550,17 @@ func (s *AddonService) buildShortfall(ctx context.Context, drawdownID, tenantID 
 	}
 
 	cfg := s.sfCfg
-	// Count recent shortfalls using the configured window (months → days approximation).
-	windowDays := cfg.RepeatWindowMonths * 30
-	recentCount, _ := s.shortfalls.CountRecentForTenant(ctx, tenantID, windowDays)
+	// QAS-7 repeat count: every shortfall of the tenant (auto-accepted
+	// included) in the drawdown's UTC calendar period and the previous
+	// RepeatWindowMonths-1 periods, plus this one.
+	period := domain.MonthStart(periodStart)
+	prior, err := s.shortfalls.CountRecentForTenant(ctx, tenantID, period.AddDate(0, 1-cfg.RepeatWindowMonths, 0), period.AddDate(0, 1, 0))
+	if err != nil {
+		// Returned, not ignored: in Postgres a failed count aborts the
+		// transaction, and the next statement would hide the cause (25P02).
+		return nil, fmt.Errorf("count recent shortfalls: %w", err)
+	}
+	recentCount := prior + 1
 
 	shortfallPct := float64(shortfallTokens) / float64(requested) * 100
 
@@ -584,7 +604,7 @@ func (s *AddonService) buildShortfall(ctx context.Context, drawdownID, tenantID 
 			})
 	}
 
-	return sf
+	return sf, nil
 }
 
 // ListDrawdowns returns drawdown records for a tenant+key.

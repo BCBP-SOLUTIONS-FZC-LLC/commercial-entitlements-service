@@ -248,8 +248,16 @@ func TestAuditEntries_Overrides(t *testing.T) {
 			name: "trial removed", entryType: "config.entitlement_override.removed", action: "removed",
 			sourceEventType: "EntitlementOverrideRemoved", actorType: port.AuditActorUser, scope: "trial",
 			run: func(t *testing.T, rec port.AuditRecorder) {
-				require.NoError(t, newTrialServiceWithAudit(rec).RemoveTrialOverride(context.Background(), port.RemoveTrialOverrideRequest{
-					TenantID: uuid.New(), LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, RemovedBy: operator,
+				// A missing trial override is 404 (LLD ENT-O4 DELETE), so seed one;
+				// only the removal's entry is checked.
+				svc, tenantID := newTrialServiceWithAudit(rec), uuid.New()
+				_, err := svc.SetTrialOverride(context.Background(), port.SetTrialOverrideRequest{
+					TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, SetBy: operator, Reason: "seed",
+				})
+				require.NoError(t, err)
+				rec.(*capturingAuditRecorder).entries = nil
+				require.NoError(t, svc.RemoveTrialOverride(context.Background(), port.RemoveTrialOverrideRequest{
+					TenantID: tenantID, LimitKey: domain.LimitKeyLLMTokenQuotaMonthly, RemovedBy: operator,
 				}))
 			},
 			check: func(t *testing.T, e port.AuditEntry) {

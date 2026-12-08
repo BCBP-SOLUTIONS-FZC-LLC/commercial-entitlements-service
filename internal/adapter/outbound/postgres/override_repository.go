@@ -58,13 +58,20 @@ func (r *OverrideRepository) Upsert(ctx context.Context, o *domain.Override) err
 	})
 }
 
-// Delete removes an override for a tenant+key.
+// Delete removes an override for a tenant+key; ErrOverrideNotFound when no row
+// was deleted, so a losing concurrent removal writes no history (EOH-2).
 func (r *OverrideRepository) Delete(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) error {
 	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
-		_, err := tx.Exec(ctx,
+		tag, err := tx.Exec(ctx,
 			`DELETE FROM entitlement_overrides WHERE tenant_id=$1 AND limit_key=$2`,
 			tenantID, string(key))
-		return err
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 { // already removed (e.g. a concurrent DELETE won)
+			return domain.ErrOverrideNotFound
+		}
+		return nil
 	})
 }
 

@@ -46,22 +46,36 @@ func (r *CatalogCacheRepository) GetPlan(ctx context.Context, planCode string) (
 	return &plan, nil
 }
 
-// SetPlan upserts a plan definition into the cache table.
-func (r *CatalogCacheRepository) SetPlan(ctx context.Context, plan *domain.Plan) error {
-	defJSON, err := json.Marshal(plan)
-	if err != nil {
-		return err
-	}
-	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
-		_, err := tx.Exec(ctx, `
+// setPlanSQL / setPlanArgs are the SetPlan statement and its arguments, kept
+// separate so the argument encoding can be tested without a database (the
+// pool runs the simple protocol in PgBouncer mode).
+const setPlanSQL = `
 			INSERT INTO plan_catalog_cache (plan_code, display_name, record_version, definition, cached_at)
-			VALUES ($1,$2,$3,$4,now())
+			VALUES ($1,$2,$3,$4::jsonb,now())
 			ON CONFLICT (plan_code) DO UPDATE SET
 				display_name   = EXCLUDED.display_name,
 				record_version = EXCLUDED.record_version,
 				definition     = EXCLUDED.definition,
-				cached_at      = EXCLUDED.cached_at`,
-			plan.Code, plan.DisplayName, plan.RecordVersion, defJSON)
+				cached_at      = EXCLUDED.cached_at`
+
+// setPlanArgs builds the SetPlan arguments in $1..$4 order; the definition is
+// passed as string with $4::jsonb (D-040, see snapshotUpsertArgs).
+func setPlanArgs(plan *domain.Plan) ([]any, error) {
+	defJSON, err := json.Marshal(plan)
+	if err != nil {
+		return nil, err
+	}
+	return []any{plan.Code, plan.DisplayName, plan.RecordVersion, string(defJSON)}, nil
+}
+
+// SetPlan upserts a plan definition into the cache table.
+func (r *CatalogCacheRepository) SetPlan(ctx context.Context, plan *domain.Plan) error {
+	args, err := setPlanArgs(plan)
+	if err != nil {
+		return err
+	}
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		_, err := tx.Exec(ctx, setPlanSQL, args...)
 		return err
 	})
 }

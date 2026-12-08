@@ -351,8 +351,10 @@ definitions:
             value:
                 description: null = unlimited
                 type: integer
+                x-nullable: true
         required:
             - reason
+            - value
         type: object
     http.SetTrialOverrideBody:
         properties:
@@ -363,6 +365,9 @@ definitions:
             value:
                 description: null = unlimited
                 type: integer
+                x-nullable: true
+        required:
+            - value
         type: object
     http.ShortfallPageResponse:
         properties:
@@ -547,6 +552,12 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/http.EffectiveSetResponse'
+                "404":
+                    $ref: '#/responses/NotFound'
+                "503":
+                    description: Service Unavailable
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Force recompute entitlement set
             tags:
                 - entitlements
@@ -575,6 +586,10 @@ paths:
                     $ref: '#/responses/BadRequest'
                 "404":
                     $ref: '#/responses/NotFound'
+                "503":
+                    description: Service Unavailable
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Get plan definition for the tenant's current plan (internal)
             tags:
                 - internal
@@ -615,6 +630,14 @@ paths:
                     $ref: '#/responses/BadRequest'
                 "404":
                     $ref: '#/responses/NotFound'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
+                "503":
+                    description: Service Unavailable
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Refresh a plan definition from IAM and warm local cache
             tags:
                 - plans
@@ -696,6 +719,10 @@ paths:
                         $ref: '#/definitions/http.AddonResponse'
                 "400":
                     $ref: '#/responses/BadRequest'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Grant a quota addon pack
             tags:
                 - addons
@@ -884,6 +911,10 @@ paths:
                         $ref: '#/definitions/http.OverrideResponse'
                 "400":
                     $ref: '#/responses/BadRequest'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Set or update a limit override
             tags:
                 - overrides
@@ -987,6 +1018,10 @@ paths:
                         $ref: '#/definitions/http.TrialOverrideResponse'
                 "400":
                     $ref: '#/responses/BadRequest'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Set a trial-scoped limit override
             tags:
                 - trial
@@ -1051,6 +1086,10 @@ paths:
                         $ref: '#/definitions/http.TrialAssignmentResponse'
                 "400":
                     $ref: '#/responses/BadRequest'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Assign or update a trial profile
             tags:
                 - trial
@@ -1094,6 +1133,10 @@ paths:
                     $ref: '#/responses/NotFound'
                 "409":
                     $ref: '#/responses/Conflict'
+                "413":
+                    description: Request Entity Too Large
+                    schema:
+                        $ref: '#/definitions/ProblemDetails'
             summary: Review or resolve a quota shortfall (ENT-O7)
             tags:
                 - shortfalls

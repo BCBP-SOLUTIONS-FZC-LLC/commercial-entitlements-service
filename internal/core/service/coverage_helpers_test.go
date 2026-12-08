@@ -15,10 +15,11 @@ import (
 
 func TestMergeFeatureFlags(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, mergeFeatureFlags([]string{"b", "a"}, nil))
-	// Union, deduped across and within both inputs, sorted.
+	// Union, deduped across and within both inputs, sorted. Core's
+	// feature_flags is an override-delta object (D-039): true sets a flag.
 	assert.Equal(t, []string{"a", "b", "c", "d"},
-		mergeFeatureFlags([]string{"c", "a", "a"}, []string{"d", "a", "b", "d"}))
-	assert.Equal(t, []string{"x"}, mergeFeatureFlags(nil, []string{"x"}))
+		mergeFeatureFlags([]string{"c", "a", "a"}, map[string]any{"d": true, "a": true, "b": true}))
+	assert.Equal(t, []string{"x"}, mergeFeatureFlags(nil, map[string]any{"x": true}))
 }
 
 func TestOptionalStringEqual(t *testing.T) {

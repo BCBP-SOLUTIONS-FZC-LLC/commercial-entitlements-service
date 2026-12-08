@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 // EffectiveSetService computes a tenant's merged entitlement set from:
 //  1. Plan baseline (from CatalogService)
 //  2. Trial-profile limit overrides (when tenant is in trial)
-//  3. Trial-scoped entitlement overrides set by operators
+//  3. Trial-scoped entitlement overrides set by operators (custom profile only)
 //  4. Operator manual overrides
 //  5. Quota addon balance (additive on top of plan baseline)
 //
@@ -124,7 +125,7 @@ func (s *EffectiveSetService) GetEffectiveSet(ctx context.Context, tenantID uuid
 // set. It applies the merge pipeline in order:
 //  1. Plan baseline
 //  2. Trial-profile limits (when trial assignment present)
-//  3. Trial entitlement overrides (operator-set during trial)
+//  3. Trial entitlement overrides (operator-set; custom profile only)
 //  4. Operator override per-key
 //  5. Quota addon totals (additive)
 //
@@ -171,6 +172,7 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 	// No tenant_trial_assignments row means the default Trial-Specific
 	// profile (CD-6, LLD §4.2), never the paid plan's limits (E-6).
 	var trialProfile *string
+	customTrial := false
 	if state == domain.EntitlementStateTrial {
 		profile := domain.TrialProfileTrialSpecific
 		ta, err := s.trials.GetAssignment(ctx, tenantID)
@@ -185,6 +187,7 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 		}
 		p := string(profile)
 		trialProfile = &p
+		customTrial = profile == domain.TrialProfileCustom
 		if base, ok := trialProfileBase(profile); ok {
 			if profileLimits, found := plan.TrialProfiles[string(base)]; found {
 				applyTrialProfileLimits(limits, profileLimits)
@@ -198,7 +201,10 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 	}
 
 	// --- Step 3: Trial entitlement overrides ---
-	if state == domain.EntitlementStateTrial {
+	// Only the custom profile unlocks trial_entitlement_overrides (LLD §4.2
+	// TTA-4). Rows left from an earlier custom assignment stay stored but are
+	// ignored under any other profile (D-047).
+	if customTrial {
 		trialOvs, err := s.trials.ListOverrides(ctx, tenantID)
 		if err != nil {
 			return nil, fmt.Errorf("list trial overrides: %w", err)
@@ -238,6 +244,9 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 			}
 			if current.Value != nil {
 				newVal := *current.Value + addonBalance
+				if newVal < *current.Value { // int64 overflow: saturate, never wrap negative
+					newVal = math.MaxInt64
+				}
 				lv := domain.LimitValue{Value: &newVal}
 				// EN-4: ENT-I1 reports the token balance separately so Usage &
 				// Metering can split base from add-on (only this key, UM-5).
@@ -252,8 +261,8 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 	// Build computed EffectiveSet.
 	// Merge plan-baseline feature flags with per-tenant operator overrides from
 	// iam-org-membership (O-4 PATCH /operator/tenants/:id/feature-flags, returned
-	// on I-17 plan-context as feature_flags[]). Plan flags are the foundation;
-	// tenant-delta flags are unioned on top (GAP-B fix).
+	// on I-17 plan-context as the feature_flags override-delta object). Plan
+	// flags are the foundation; tenant keys override per key (D-039).
 	computedAt := time.Now().UTC()
 	es := &domain.EffectiveSet{
 		TenantID:         tenantID,
@@ -283,11 +292,17 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 			}
 			// R-1: refresh the ENT-D13 ceiling's 32-day TTL (restoring the key
 			// if missing, never replacing a newer value) when nothing changed.
+			// An ENT-I1b internal recompute (manual_recompute) SETs it instead,
+			// so it repairs a ceiling left stale by a failed write (ENT-D13d).
 			// Skipped inside a transaction (inbox join mode): the snapshot read
 			// there may be the transaction's own uncommitted write (ENT-RISK-3);
-			// those tenants are covered by the monthly quota-reset refresh.
+			// those tenants are covered by the monthly quota-reset rewrite (SET).
 			if _, inTx := port.TxFromContext(ctx); !inTx {
-				s.refreshQuotaCeiling(ctx, tenantID, existingSnap.Limits)
+				if cause == domain.CauseManualRecompute {
+					s.writeQuotaCeiling(ctx, tenantID, existingSnap.Limits)
+				} else {
+					s.refreshQuotaCeiling(ctx, tenantID, existingSnap.Limits)
+				}
 			}
 			existing := snapToEffectiveSet(existingSnap)
 			return existing, nil
@@ -356,6 +371,12 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 		if noopOut != nil {
 			*noopOut = true
 		}
+		// Return what is stored, not this call's unsaved set: the winner may
+		// have read a newer I-17 row, and a caller must never see two
+		// different sets under one version (LLD §5.4 `version`).
+		if stored, err := s.snapshots.GetLatest(ctx, tenantID); err == nil {
+			return snapToEffectiveSet(stored), nil
+		}
 		return es, nil
 	}
 
@@ -363,7 +384,7 @@ func (s *EffectiveSetService) recomputeCore(ctx context.Context, tenantID uuid.U
 	// the adapter, ENT-D13d).
 	if s.cache != nil {
 		s.writeQuotaCeiling(ctx, tenantID, finalES.Limits)
-		// Invalidate effective set cache; re-warm with new value.
+		// Overwrite the effective set cache with the new value (no DEL, LLD :1547).
 		_ = s.cache.SetEffectiveSet(ctx, tenantID, finalES)
 	}
 
@@ -381,7 +402,7 @@ func computeChangedKeys(newLimits map[domain.LimitKey]domain.LimitValue, prev *d
 		}
 		return keys
 	}
-	var changed []string
+	changed := make([]string, 0)
 	seen := make(map[domain.LimitKey]struct{}, len(newLimits))
 	for k, v := range newLimits {
 		seen[k] = struct{}{}
@@ -497,28 +518,26 @@ func stringSlicesEqual(a, b []string) bool {
 	return true
 }
 
-// mergeFeatureFlags unions planFlags (plan baseline) with tenantFlags
-// (per-tenant operator delta from iam-org-membership I-17 feature_flags[]).
-// The result is deduped and sorted for stable comparison in effectiveSetUnchanged.
-func mergeFeatureFlags(planFlags, tenantFlags []string) []string {
-	if len(tenantFlags) == 0 {
-		out := make([]string, len(planFlags))
-		copy(out, planFlags)
-		sort.Strings(out)
-		return out
-	}
-	seen := make(map[string]struct{}, len(planFlags)+len(tenantFlags))
-	merged := make([]string, 0, len(planFlags)+len(tenantFlags))
+// mergeFeatureFlags applies Core's effective-flag rule (iam-org-membership
+// authz_service.go, PLAN-6 / T-9): the plan's enabled flags first, then the
+// tenant's override delta from I-17 wins per key (false removes a plan flag).
+// A key is enabled when its value is bool true or any other non-nil value. The
+// result is sorted (and so de-duplicated) for effectiveSetUnchanged (D-039).
+func mergeFeatureFlags(planFlags []string, tenantFlags map[string]any) []string {
+	effective := make(map[string]any, len(planFlags)+len(tenantFlags))
 	for _, f := range planFlags {
-		if _, ok := seen[f]; !ok {
-			seen[f] = struct{}{}
-			merged = append(merged, f)
-		}
+		effective[f] = true
 	}
-	for _, f := range tenantFlags {
-		if _, ok := seen[f]; !ok {
-			seen[f] = struct{}{}
-			merged = append(merged, f)
+	for k, v := range tenantFlags {
+		effective[k] = v
+	}
+	merged := make([]string, 0, len(effective))
+	for k, v := range effective {
+		switch b, ok := v.(bool); {
+		case ok && b:
+			merged = append(merged, k)
+		case !ok && v != nil:
+			merged = append(merged, k)
 		}
 	}
 	sort.Strings(merged)

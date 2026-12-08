@@ -29,6 +29,7 @@ type SnapshotRepository interface {
 // OverrideRepository persists and retrieves operator overrides.
 type OverrideRepository interface {
 	Upsert(ctx context.Context, o *domain.Override) error
+	// Delete returns ErrOverrideNotFound when no row was deleted.
 	Delete(ctx context.Context, tenantID uuid.UUID, key domain.LimitKey) error
 	// DeleteAllForTenant deletes every override of the tenant and returns the
 	// rows this call deleted (DELETE … RETURNING). A concurrent caller that
@@ -115,7 +116,9 @@ type ShortfallRepository interface {
 	// list_shortfalls_all_tenants SECURITY DEFINER function: the app role's
 	// only cross-tenant read (BacklogStats is the system pool's).
 	ListAllTenants(ctx context.Context, f ShortfallListFilter) ([]domain.QuotaAddonShortfall, error)
-	CountRecentForTenant(ctx context.Context, tenantID uuid.UUID, windowDays int) (int, error)
+	// CountRecentForTenant counts the tenant's shortfalls of any status and
+	// limit key whose drawdown period_start is in [from, to) (QAS-7 repeat).
+	CountRecentForTenant(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (int, error)
 	// BacklogStats counts unresolved shortfalls across all tenants: by status,
 	// escalated, created before overdueBefore, and the distinct tenants with a
 	// shortfall (not auto-accepted) created at or after periodStart. Reconciler
@@ -180,18 +183,25 @@ type IAMClient interface {
 // table, managed via ENT-O3). TrialRepository.GetAssignment reads it
 // directly — there is no need to fetch it from org-membership.
 type TenantSubscription struct {
-	TenantID      uuid.UUID  `json:"tenant_id"`
-	PlanCode      string     `json:"plan"`
-	State         string     `json:"status"`
-	FeatureFlags  []string   `json:"feature_flags,omitempty"`
-	TrialEndsAt   *time.Time `json:"trial_ends_at,omitempty"`
-	RecordVersion int64      `json:"record_version"`
+	TenantID uuid.UUID `json:"tenant_id"`
+	PlanCode string    `json:"plan"`
+	State    string    `json:"status"`
+	// FeatureFlags is Core's per-tenant override delta (T-9): flag name → value,
+	// a JSON object (D-039). Missing, null or {} = no overrides.
+	FeatureFlags  map[string]any `json:"feature_flags,omitempty"`
+	TrialEndsAt   *time.Time     `json:"trial_ends_at,omitempty"`
+	RecordVersion int64          `json:"record_version"`
 }
 
-// TemporalStarter triggers Temporal workflows for async fanout.
+// TemporalStarter triggers Temporal workflows for async fanout (LLD §8.6, §8.7).
 type TemporalStarter interface {
-	StartCatalogFanout(ctx context.Context, planCode string) error
-	StartExpiryFanout(ctx context.Context) error
+	// StartCatalogFanout starts CatalogFanoutWorkflow with workflow ID
+	// ent-catalog-fanout:{planCode}:{triggerID}; triggerID is the
+	// PlanCatalogChanged event id or refresh-{catalog_record_version}.
+	StartCatalogFanout(ctx context.Context, planCode, triggerID string) error
+	// StartExpiryFanout starts the expiry fan-out for the hour window that
+	// contains scheduledAt (workflow ID ent-expiry-fanout:{window_end}).
+	StartExpiryFanout(ctx context.Context, scheduledAt time.Time) error
 }
 
 // ── Cache interface ────────────────────────────────────────────────────────

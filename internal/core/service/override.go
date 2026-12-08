@@ -59,6 +59,16 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 	if req.Reason == "" {
 		return nil, domain.NewError(domain.ErrReasonRequired, "reason is required when setting an override")
 	}
+	if err := validateRPSNotUnlimited(req.LimitKey, req.Value); err != nil {
+		return nil, err
+	}
+	// LLD §5.4 ENT-O1 / §17: a numeric value must be > 0 (null = unlimited is allowed).
+	if req.Value != nil && *req.Value <= 0 {
+		return nil, domain.NewError(domain.ErrInvalidValue, "value must be greater than 0")
+	}
+	if req.Value != nil && *req.Value > domain.MaxOverrideValue {
+		return nil, domain.NewError(domain.ErrInvalidValue, fmt.Sprintf("value must be at most %d", domain.MaxOverrideValue))
+	}
 	if req.ExpiresAt != nil && req.ExpiresAt.Before(time.Now().UTC()) {
 		return nil, domain.NewError(domain.ErrExpiresAtInPast, "expires_at must be in the future")
 	}
@@ -128,6 +138,15 @@ func (s *OverrideService) SetOverride(ctx context.Context, req port.SetOverrideR
 	return ov, nil
 }
 
+// validateRPSNotUnlimited enforces LLD §5.4 ENT-O1/ENT-O4 and §17: api_rate_limit_rps
+// cannot be unlimited (value null). Every other limit key accepts null.
+func validateRPSNotUnlimited(key domain.LimitKey, value *int64) error {
+	if key == domain.LimitKeyAPIRateLimitRPS && value == nil {
+		return domain.NewError(domain.ErrRPSCannotBeUnlimited, "api_rate_limit_rps cannot be unlimited (value null)")
+	}
+	return nil
+}
+
 // RemoveOverride deletes an existing override and triggers a recomputation.
 func (s *OverrideService) RemoveOverride(ctx context.Context, req port.RemoveOverrideRequest) error {
 	ctx = port.WithTenantID(ctx, req.TenantID) // RLS-1: bind the tenant for every tx below
@@ -156,6 +175,9 @@ func (s *OverrideService) RemoveOverride(ctx context.Context, req port.RemoveOve
 
 	txErr := s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.overrides.Delete(txCtx, req.TenantID, req.LimitKey); err != nil {
+			if errors.Is(err, domain.ErrOverrideNotFound) { // a concurrent removal won (EOH-2)
+				return domain.NewError(domain.ErrOverrideNotFound, "override not found")
+			}
 			return fmt.Errorf("delete override: %w", err)
 		}
 		if err := s.overrides.InsertHistory(txCtx, hist); err != nil {
@@ -313,6 +335,9 @@ func (s *OverrideService) ExpireDueOverrides(ctx context.Context) (domain.Overri
 			}.entry())
 			return nil
 		})
+		if errors.Is(txErr, domain.ErrOverrideNotFound) {
+			continue // removed by an operator since the list: nothing to expire
+		}
 		if txErr != nil {
 			res.Failed++
 			s.logger().Warn("expire override failed",

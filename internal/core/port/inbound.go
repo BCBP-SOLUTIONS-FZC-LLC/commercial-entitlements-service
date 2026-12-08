@@ -89,7 +89,9 @@ type ShortfallService interface {
 type CatalogService interface {
 	GetPlan(ctx context.Context, planCode string) (*domain.Plan, error)
 	RefreshPlan(ctx context.Context, planCode string) (*domain.Plan, error)
-	FanoutCatalogRefresh(ctx context.Context, planCode string) error
+	// FanoutCatalogRefresh starts the catalog fan-out for planCode; triggerID
+	// keys the workflow (event id, or refresh-{record_version}; D-045).
+	FanoutCatalogRefresh(ctx context.Context, planCode, triggerID string) error
 	ListPlans(ctx context.Context) ([]string, error)
 }
 

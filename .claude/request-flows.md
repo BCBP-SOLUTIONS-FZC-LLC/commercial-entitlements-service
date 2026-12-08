@@ -25,8 +25,9 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
          → base = trial_specific for trial_specific/custom, reduced_plan for
            reduced_plan, none for full_plan (plan row used as-is)
          → apply plan.TrialProfiles[base] (NULL column = inherit plan) (step 2)
-       TrialRepository.ListOverrides(ctx, tenantID)
-         → apply per-key trial overrides (step 3 override)
+       if profile == custom (TTA-4, D-047):
+         TrialRepository.ListOverrides(ctx, tenantID)
+           → apply per-key trial overrides (step 3 override)
   5. OverrideRepository.ListByTenant(ctx, tenantID)
        → skip expired (expires_at <= now)
        → apply per-key (step 4 override)
@@ -34,18 +35,20 @@ caller → EffectiveSetService.Recompute(ctx, tenantID, cause)
        AddonRepository.SumRemainingByTenantAndKey(ctx, tenantID, key)
          → additive: limits[key].Value += addonBalance  (step 5 addons)
          → skip if plan is unlimited for that key
-     feature_flags = plan flags ∪ I-17 feature_flags (never null); addon_eligibility computed
+     feature_flags = plan flags, then the I-17 per-tenant delta per key (tenant wins; false removes a plan flag; D-039) (never null); addon_eligibility computed
   7. ENT-INV-6 no-op guard:
        SnapshotRepository.GetLatest(ctx, tenantID)
        if effectiveSetUnchanged(computed, existing):   (plan, state, model_tier, custom_branding, feature_flags,
                                                          trial_profile, limits incl. addon_balance)
-         noop (recompute_total{outcome=noop}); outside a tx: refreshQuotaCeiling (SET NX + EXPIRE, R-1)
+         noop (recompute_total{outcome=noop}); outside a tx: refreshQuotaCeiling (SET NX + EXPIRE, R-1),
+           except cause manual_recompute (ENT-I1b): writeQuotaCeiling (SET V + Sc from the snapshot read above)
          → return existing snapshot (no write, no event)
   8. nextVersion = existingSnap.Version + 1  (or 1 if none); snap.SourceRecordVersion = sub.RecordVersion
   9. TxRunner.RunInTx:
        SnapshotRepository.Upsert (ON CONFLICT DO UPDATE WHERE version < EXCLUDED.version
                                   AND source_record_version <= EXCLUDED.source_record_version)
-       written=false → no event (a concurrent recompute won)
+       written=false → no event (a concurrent recompute won); returns the stored snapshot (GetLatest), not this call's set
+                       (this call's own set if that read fails)
        EventPublisher.Enqueue(tenant_entitlements_changed{...}, actor commercial-system)
        COMMIT
  10. Cache.SetEffectiveSet(ctx, tenantID, es)  [advisory, best-effort]
@@ -82,23 +85,30 @@ caller → AddonService.RecordDrawdown(ctx, {tenantID, limitKey, tokensConsumed,
   1. DrawdownRepository.GetByRequestID(ctx, tenantID, requestID)
        → existing: return existing drawdown (idempotent, no double-deduct)
        → nil: proceed
-       (concurrent replay losing the unique index → ErrDrawdownAlreadyRecorded → re-read and return it)
+       (concurrent replay losing the unique index → ErrDrawdownAlreadyRecorded → re-read and return it;
+        losing first on a pack's record_version → ErrOptimisticLockConflict → return the recorded request
+        if one exists for the request_id, else 409)
   2. AddonRepository.ListActiveByTenantAndKey(ctx, tenantID, limitKey)
        → sorted: expires_at ASC NULLS LAST, created_at ASC  (FIFO)
   3. iterate addons FIFO:
        portion = min(remaining_tokens, need)
        addon.RemainingTokens -= portion; addon.RecordVersion checked (CONC-2)
        if remaining_tokens == 0: addon.Status = consumed
-  4. if total_drawn < tokensConsumed: raise shortfall
-       ShortfallRepository.Insert({tenantID, limitKey, requested, available, deficit}) — drawdown_id = the request's id
-         within tolerance and not escalated → status resolved, resolution accepted_loss,
-               auto_accepted, owner commercial (AL-5 shortfall_resolved behind flag)
-         otherwise → status open (operator, ENT-O7)
+  4. shortfall = tokensConsumed - total_drawn
   5. TxRunner.RunInTx:
        for each modified addon: AddonRepository.Update (WHERE id=$1 AND record_version=$2 → CONC-2)
        DrawdownRepository.Insert: one quota_addon_drawdown_requests row (unique on (tenant_id, request_id))
          + one quota_addon_drawdowns ledger row per pack drawn (none if all shortfall)
-       ShortfallRepository.Insert [if shortfall]
+       if shortfall > 0: buildShortfall (QAS-7 count in this tx, before the insert):
+         ShortfallRepository.CountRecentForTenant(tenantID, from, to) — every shortfall of the tenant, any
+           status incl. auto-accepted, whose request's period_start is in the drawdown's UTC calendar month
+           or the previous RepeatWindowMonths-1 months; recentCount = count + 1 (this one)
+           (a count error fails the drawdown with that error)
+         escalated if shortfall >= HighValueTokens or recentCount >= RepeatCount (ENT-D12)
+         not escalated and within tolerance → status resolved, resolution accepted_loss,
+               auto_accepted, owner commercial (AL-5 shortfall_resolved behind flag)
+         otherwise → status open (operator, ENT-O7)
+         ShortfallRepository.Insert — drawdown_id = the request's id
        COMMIT
   6. recomputeAfterDrawdown: Recompute(ctx, tenantID, AddonChange) — in the background when async
      drawdown recompute is on and the caller holds no tx, else inline; failure logged, never returned
@@ -152,6 +162,7 @@ SQS membership-entitlements-q → MembershipConsumer.Handle
           TenantReactivated|TenantPaymentPastDue (Billing)  → Recompute(BillingEvent)   [B-3]
     plan or status changed (any other cause)                → Recompute(TenantLifecycle)
     otherwise                                               → ack
+    Recompute answers I-17 TENANT_NOT_FOUND                 → WARN log, ack (no ForgetTenant here)
   Why B-3: Billing publishes its subscription events to both Core (billing-orgm-q)
   and billing-entitlements-q, unordered. If Entitlements reads I-17 before Core
   applies the change it keeps the old plan; Core's relay is the settling recompute.
@@ -168,7 +179,7 @@ SQS catalog-entitlements-q → CatalogConsumer.Handle
     1. Cache.InvalidatePlan(ctx, planCode)   → Valkey DEL ent:plans:{planCode}
        (plan_catalog_cache is not touched)
     2. CatalogService.FanoutCatalogRefresh: if TemporalStarter wired:
-         TemporalStarter.StartCatalogFanout(ctx, planCode)
+         TemporalStarter.StartCatalogFanout(ctx, planCode, env.ID)  // ID ent-catalog-fanout:{plan}:{event id}
            → CatalogFanoutWorkflow: ListTenantsByPlanActivity
                → one RecomputeEntitlementsActivity per tenant on planCode
        else: log, ack (the hourly catalog-refresh CronJob recomputes changed plans)
@@ -180,7 +191,8 @@ SQS catalog-entitlements-q → CatalogConsumer.Handle
 ```
 caller → PUT /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey
   → OverrideService.SetOverride(ctx, {tenantID, limitKey, value, expiresAt, setBy, reason})
-      1. validateLimitKey(limitKey); value > 0 or null (rps never null); reason required;
+      1. handler: value must be present (null = unlimited) → else 400 invalid_value
+         validateLimitKey(limitKey); reason required; value > 0 and <= 2^53-1, or null (rps never null);
          expires_at in the future
       2. existing := OverrideRepository.Get → record_version = existing+1 or 1
       3. TxRunner.RunInTx:
@@ -191,7 +203,8 @@ caller → PUT /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey
            COMMIT                                  [no event here]
       4. EffectiveSetService.Recompute(ctx, tenantID, OverrideChange)
          [emits tenant_entitlements_changed if the set changed; failure logged, not returned]
-Remove: hard DELETE + history {action: removed} + AL-5, then Recompute.
+Remove: hard DELETE + history {action: removed} + AL-5, then Recompute. A DELETE that affects 0 rows
+(a concurrent removal won) → ErrOverrideNotFound → 404, the tx rolls back, no history or audit row.
 ```
 
 ## Trial Assignment Set (ENT-O3)
@@ -263,7 +276,7 @@ if tag.RowsAffected() == 0 {
 // tenant_trial_assignments; quota_addon_shortfalls bumps it in SQL.
 ```
 
-The 409 is a plain RFC 9457 conflict problem (`errorCode` `CONFLICT`) with no version in the body; the caller re-reads with GET and retries (LLD rev 1.50).
+The 409 is a plain RFC 9457 conflict problem (`errorCode` `OPTIMISTIC_LOCK_CONFLICT`) with no version in the body; the caller re-reads with GET and retries (LLD rev 1.50).
 
 **Snapshot Upsert is different:** uses `ON CONFLICT DO UPDATE WHERE version < EXCLUDED.version` to silently skip a stale recompute — no error returned, just 0 rows affected (ENT-INV-1).
 
@@ -283,4 +296,4 @@ func effectiveSetUnchanged(es *domain.EffectiveSet, snap *domain.EntitlementSnap
 }
 ```
 
-If `effectiveSetUnchanged` returns true, `Recompute` skips the write AND the `tenant_entitlements_changed` event; `recompute_total{outcome="noop"}` is counted via the recompute hook. Outside a transaction it still refreshes the ceiling key's TTL (`SET NX` + `EXPIRE`, R-1).
+If `effectiveSetUnchanged` returns true, `Recompute` skips the write AND the `tenant_entitlements_changed` event; `recompute_total{outcome="noop"}` is counted via the recompute hook. Outside a transaction it still refreshes the ceiling key's TTL (`SET NX` + `EXPIRE`, R-1), except an ENT-I1b recompute (cause `manual_recompute`), which `SET`s `V + Sc` from the snapshot it read, so it repairs a stale value; a concurrent recompute that writes in between can be overwritten until the next write (LLD ENT-D13b, rev 1.62).

@@ -20,10 +20,6 @@
 # outcomes. A commit that touches both docs and code still runs normally
 # (paths-ignore only skips when EVERY changed file matches).
 #
-# pull_request has no branches filter — every PR triggers CI regardless of its
-# target branch (stacked PRs, phase branches, etc.), matching the billing
-# service pattern.
-#
 name: CI
 
 "on":
@@ -31,6 +27,8 @@ name: CI
     branches: [main, master]
     paths-ignore: ['**.md', 'docs/architecture/**']
   pull_request:
+    # Every PR, whatever its base: the phase branches are stacked
+    # (feat/entitlements-phase-N → phase N-1), so a main-only filter skipped them.
     paths-ignore: ['**.md', 'docs/architecture/**']
   workflow_dispatch:
 

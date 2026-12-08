@@ -1,6 +1,6 @@
 # Reusable workflow — test gate.
-# Race detector (unit · postgres · integration) + coverage + arch lint + Swagger staleness
-# + event schema sync; the e2e HTTP suite runs as a parallel job.
+# Race detector (unit · postgres · integration) + coverage + e2e (real HTTP
+# router) + arch lint + Swagger staleness + event schema sync.
 # Called by ci.yml and release.yml. Gates trivy and smoke.
 name: Validate / Test
 
@@ -30,32 +30,14 @@ jobs:
     # test-ci runs unit + postgres + integration suites in parallel with
     # -race and -coverprofile, then merges coverage profiles. 40 min gives
     # headroom over the internal `go test -timeout 1500s` (25 min) for
-    # checkout/setup/lint/build.
+    # checkout/setup/lint/build. The e2e step (real HTTP router, its own
+    # testcontainers Postgres per test) adds ~2-4 min sequentially after the
+    # unit/postgres/integration step.
     timeout-minutes: 40
     outputs:
       pct: ${{ steps.gate.outputs.pct }}
-    services:
-      postgres:
-        image: postgres:19-alpine
-        env:
-          POSTGRES_DB: commercial_entitlements
-          POSTGRES_USER: app
-          POSTGRES_PASSWORD: app
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U app -d commercial_entitlements"
-          --health-interval 5s --health-timeout 3s --health-retries 10
-      valkey:
-        image: valkey/valkey:7-alpine
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "valkey-cli ping"
-          --health-interval 5s --health-timeout 3s --health-retries 10
     env:
-      DATABASE_URL: postgres://app:app@localhost:5432/commercial_entitlements?sslmode=disable
-      SYSTEM_DATABASE_URL: postgres://app:app@localhost:5432/commercial_entitlements?sslmode=disable
-      VALKEY_URL: localhost:6379
-      IAM_CATALOG_BASE_URL: http://localhost:8081
+      TESTCONTAINERS_RYUK_DISABLED: 'true'
       GOPRIVATE: github.com/BCBP-SOLUTIONS-FZC-LLC/*
       GONOSUMDB: github.com/BCBP-SOLUTIONS-FZC-LLC/*
     steps:
@@ -139,39 +121,12 @@ jobs:
             --schema-dir internal/adapter/outbound/eventbus/schemas \
             --check
 
-  # End-to-end HTTP suite (test/e2e): the full router, services and Postgres
-  # repositories behind httptest, against a testcontainers Postgres (the
-  # runner's Docker; no service containers needed). Not part of test-ci or
-  # the coverage merge. Runs in parallel with `test`; callers that need this
-  # workflow (ci.yml, release.yml) wait for both.
-  e2e:
-    name: e2e
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      GOPRIVATE: github.com/BCBP-SOLUTIONS-FZC-LLC/*
-      GONOSUMDB: github.com/BCBP-SOLUTIONS-FZC-LLC/*
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-          persist-credentials: false
-          token: ${{ secrets.CI_REPO_READ_TOKEN || github.token }}
-
-      - name: Configure private module access
-        run: |
-          git config --global credential.helper store
-          echo "https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com" > ~/.git-credentials
-          chmod 600 ~/.git-credentials
-
-      - name: Set up Go
-        uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            go.mod
-
-      - name: Tests — e2e (HTTP stack against Postgres)
+      # Mandatory blocking gate: real end-to-end HTTP tests against the
+      # actual router (httptest.NewServer wrapping the real handler chain),
+      # each with its own testcontainers Postgres — happy-path flows,
+      # cross-tenant/RLS rejection, and error-envelope shape.
+      # No coverage/-race here (mirrors `make test-e2e` exactly) — this tier
+      # is about real request/response behaviour; unit/postgres/integration
+      # above already carry the coverage gate and race detector.
+      - name: Tests — e2e (real HTTP router)
         run: make test-e2e

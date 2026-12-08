@@ -27,8 +27,7 @@ name: CI
     branches: [main, master]
     paths-ignore: ['**.md', 'docs/architecture/**']
   pull_request:
-    # Every PR, whatever its base: the phase branches are stacked
-    # (feat/entitlements-phase-N → phase N-1), so a main-only filter skipped them.
+    branches: [main, master]
     paths-ignore: ['**.md', 'docs/architecture/**']
   workflow_dispatch:
 

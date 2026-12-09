@@ -44,9 +44,9 @@ services:
       OUTBOX_CLAIM_LEASE_DURATION: 10m
       SQS_MAX_RECEIVE_COUNT: "4"
       OUTBOX_RETENTION_DAYS: "8"
-      IAM_CATALOG_BASE_URL: http://host.docker.internal:8081
-      # Required at startup (I-17 plan-context); iam-org-membership on the host.
-      IAM_ORG_BASE_URL: http://host.docker.internal:8082
+      IAM_CATALOG_BASE_URL: http://catalog-admin:8081
+      IAM_ORG_BASE_URL: http://org-membership:8080
+      AUDIT_LOG_BASE_URL: http://audit-log:8088
       TEMPORAL_HOST_PORT: temporal:7233
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -56,6 +56,12 @@ services:
       redis:
         condition: service_healthy
       floci:
+        condition: service_healthy
+      org-membership:
+        condition: service_healthy
+      catalog-admin:
+        condition: service_healthy
+      audit-log:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
@@ -82,6 +88,7 @@ services:
       # the parent, not .../data, or the container refuses to start.
       - postgres_data:/var/lib/postgresql
       - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+      - ./scripts/init-dep-dbs.sh:/docker-entrypoint-initdb.d/init-dep-dbs.sh
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d commercial_entitlements"]
       interval: 5s
@@ -209,6 +216,119 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  # ── Dependency services (real images) ─────────────────────────────────────
+
+  org-membership:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-org-membership:main
+    platform: linux/amd64
+    container_name: ent-dep-org-membership
+    ports:
+      - "8082:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-org-membership
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8080"
+      METRICS_PORT: "9091"
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/org_membership?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/org_membership?sslmode=disable
+      SYSTEM_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/org_membership?sslmode=disable
+      VALKEY_URL: redis:6379
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      SNS_TOPIC_MEMBERSHIP_ARN: arn:aws:sns:ap-south-1:000000000000:iam-membership-events
+      SNS_TOPIC_TENANT_ARN: arn:aws:sns:ap-south-1:000000000000:iam-tenant-events
+      SQS_TENANT_ORGM_QUEUE_URL: http://floci:4566/000000000000/tenant-orgm-q
+      SQS_BILLING_ORGM_QUEUE_URL: http://floci:4566/000000000000/billing-orgm-q
+      CATALOG_ADMIN_BASE_URL: http://catalog-admin:8081
+      RUN_MIGRATIONS: "true"
+      LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  catalog-admin:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-catalog-admin:main
+    platform: linux/amd64
+    container_name: ent-dep-catalog-admin
+    ports:
+      - "8081:8081"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-catalog-admin
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8081"
+      METRICS_PORT: "9092"
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/catalog_admin?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/catalog_admin?sslmode=disable
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: postgres
+      PG_PASSWORD: devpassword
+      PG_DBNAME: catalog_admin
+      PG_SSLMODE: disable
+      PG_MAX_CONNS: "10"
+      PG_BOUNCER_MODE: "false"
+      VALKEY_URL: redis:6379
+      CATALOG_TTL_SECONDS: "60"
+      RUN_MIGRATIONS: "true"
+      LOG_LEVEL: info
+      OTEL_TRACES_EXPORTER: none
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8081/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  audit-log:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-audit-log:main
+    platform: linux/amd64
+    container_name: ent-dep-audit-log
+    ports:
+      - "8084:8088"
+    environment:
+      APP_ENV: dev
+      SERVICE_NAME: iam-audit-log
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8088"
+      METRICS_PORT: "9093"
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/audit_log?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/audit_log?sslmode=disable
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      RUN_MIGRATIONS: "true"
+      LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8088/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
 
 secrets:
   go_private_token:

@@ -415,11 +415,18 @@ build:
 docker-up:
 	@echo "Starting local PostgreSQL + PgBouncer + Valkey + Floci (SNS/SQS/Glue) + Temporal..."
 	docker compose up -d postgres pgbouncer redis floci temporal
+	@echo "Starting dependency services (iam-org-membership, iam-catalog-admin, iam-audit-log)..."
+	docker compose up -d org-membership catalog-admin audit-log
 
 .PHONY: docker-down
 docker-down:
 	@echo "Stopping local containers..."
 	docker compose down
+
+.PHONY: seed
+seed:
+	@echo "Seeding manual-test data..."
+	bash scripts/seed-master.sh
 
 .PHONY: docker-build
 docker-build:

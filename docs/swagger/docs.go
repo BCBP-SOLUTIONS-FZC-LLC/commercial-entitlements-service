@@ -944,6 +944,35 @@ const docTemplate = `{
                 ]
             }
         },
+        "/api/v1/operator/tenants/{id}/entitlements": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Tenant UUID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.EffectiveSetResponse"
+                        }
+                    }
+                },
+                "summary": "Get effective entitlement set (operator)",
+                "tags": [
+                    "entitlements"
+                ]
+            }
+        },
         "/api/v1/operator/tenants/{id}/entitlements/addons": {
             "get": {
                 "parameters": [

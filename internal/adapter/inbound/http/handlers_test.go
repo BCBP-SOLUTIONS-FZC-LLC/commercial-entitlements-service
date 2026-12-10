@@ -61,6 +61,22 @@ func TestEntitlementHandler_GetEffectiveSetTenant_200(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
+func TestEntitlementHandler_GetEffectiveSetOperator_200(t *testing.T) {
+	tenantID := uuid.New()
+	h := NewEntitlementHandler(&fakeEffectiveSvc{})
+	c, w := newHandlerCtx(http.MethodGet, "/", tenantID, nil)
+	h.GetEffectiveSetOperator(c)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestEntitlementHandler_GetEffectiveSetOperator_ServiceError(t *testing.T) {
+	tenantID := uuid.New()
+	h := NewEntitlementHandler(&fakeEffectiveSvc{getEffErr: domain.NewError(domain.ErrSnapshotNotFound, "not found")})
+	c, w := newHandlerCtx(http.MethodGet, "/", tenantID, nil)
+	h.GetEffectiveSetOperator(c)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
 func TestEntitlementHandler_Recompute_200(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewEntitlementHandler(&fakeEffectiveSvc{})
@@ -664,11 +680,11 @@ func TestShortfallHandler_Resolve_ResolverIsOperatorSub(t *testing.T) {
 	assert.Equal(t, sub, svc.lastResolve.ResolvedBy)
 }
 
-// C-COM-6: both ENT-I1 and ENT-T1 put custom_branding on the wire.
+// C-COM-6: ENT-I1, ENT-T1 and the operator route all put custom_branding on the wire.
 func TestEntitlementHandlers_CustomBrandingOnTheWire(t *testing.T) {
 	tenantID := uuid.New()
 	h := NewEntitlementHandler(&fakeEffectiveSvc{getEffSet: &domain.EffectiveSet{TenantID: tenantID, CustomBranding: "logo"}})
-	for name, call := range map[string]func(*gin.Context){"ENT-I1": h.GetEffectiveSetInternal, "ENT-T1": h.GetEffectiveSetTenant} {
+	for name, call := range map[string]func(*gin.Context){"ENT-I1": h.GetEffectiveSetInternal, "ENT-T1": h.GetEffectiveSetTenant, "ENT-O": h.GetEffectiveSetOperator} {
 		c, w := newHandlerCtx(http.MethodGet, "/", tenantID, nil)
 		call(c)
 		require.Equal(t, http.StatusOK, w.Code, name)

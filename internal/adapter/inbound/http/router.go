@@ -219,6 +219,9 @@ func NewRouter(cfg RouterConfig) *Router {
 		opTenant := operator.Group("/tenants/:id")
 		opTenant.Use(tenantIDGate())
 
+		// Effective set read (HLD §11.4).
+		opTenant.GET("/entitlements", cfg.EntitlementHandler.GetEffectiveSetOperator)
+
 		// Overrides (ENT-O1, ENT-O2).
 		opOverrides := opTenant.Group("/entitlements/overrides")
 		opOverrides.GET("", cfg.OverrideHandler.List) // ENT-O1

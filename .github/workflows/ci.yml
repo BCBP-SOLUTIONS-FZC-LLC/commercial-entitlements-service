@@ -239,16 +239,17 @@ jobs:
             go_private_token=${{ secrets.GO_PRIVATE_TOKEN }}
 
       - name: Smoke tests
-        env:
-          IMAGE_TAG: commercial-entitlements-ci-test
         run: bash .github/scripts/smoke-tests.sh
 
   # ── posts or updates a single comment on every PR push ───────────────────
+  # Runs on pull_request (synchronize) and workflow_dispatch so the summary
+  # is posted even when CI is triggered manually (e.g. paths-ignore skipped
+  # the automatic run on a doc-only push).
   pr-summary:
     name: PR summary
     runs-on: ubuntu-latest
     needs: [validate-test, validate-quality, build-image, trivy, smoke]
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     timeout-minutes: 5
     permissions:
       contents: read

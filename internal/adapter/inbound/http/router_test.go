@@ -176,3 +176,12 @@ func TestRouter_ShortfallRoutes(t *testing.T) {
 	assert.True(t, routes["GET /api/v1/operator/tenants/:id/entitlements/addons/shortfalls"])
 	assert.False(t, routes["POST /api/v1/operator/tenants/:id/entitlements/addons/shortfalls/:shortfallId/resolve"])
 }
+
+// HLD §11.4 operator effective-set read is registered on the operator group.
+func TestRouter_OperatorEffectiveSetRoute(t *testing.T) {
+	routes := map[string]bool{}
+	for _, r := range buildTestRouter(DocsConfig{}).Handler().(interface{ Routes() gin.RoutesInfo }).Routes() {
+		routes[r.Method+" "+r.Path] = true
+	}
+	assert.True(t, routes["GET /api/v1/operator/tenants/:id/entitlements"])
+}

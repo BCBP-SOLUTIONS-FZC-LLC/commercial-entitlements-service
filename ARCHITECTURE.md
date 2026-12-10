@@ -28,7 +28,7 @@ graph TD
     end
 
     subgraph adapters_in["Inbound Adapters — internal/adapter/inbound/"]
-        http_h["http/\nrouter.go · middleware.go · handlers\nENT-I1/I1b/I2/I3 (internal), ENT-T1 (tenant), ENT-O1..O7 + plans (operator)\ninternalServiceRequired · readOnlyCallers · drawdownCallerRequired\ntenantIDGate (port.WithTenantID) · tenantAdminRequired (ENT-T1) · operatorRequired · HandleError\nserves /asyncapi.yaml from api/embed.go"]
+        http_h["http/\nrouter.go · middleware.go · handlers\nENT-I1/I1b/I2/I3 (internal), ENT-T1 (tenant), effective-set read + ENT-O1..O7 + plans (operator)\ninternalServiceRequired · readOnlyCallers · drawdownCallerRequired\ntenantIDGate (port.WithTenantID) · tenantAdminRequired (ENT-T1) · operatorRequired · HandleError\nserves /asyncapi.yaml from api/embed.go"]
         sqspipeline["sqspipeline/\nplatform-events GlueDecodeCodec + DLQ forwarding\nconsumed-schema validation · consumer span\nRequireDLQ fatal at startup"]
         consumer["consumer/\nbilling_consumer.go  ← billing-entitlements-q\ntenant_consumer.go   ← tenant-entitlements-q\ncatalog_consumer.go  ← catalog-entitlements-q\nmembership_consumer.go ← membership-entitlements-q\ndedup.go processOnce (inbox.ProcessOnce) / ackUnknown"]
     end

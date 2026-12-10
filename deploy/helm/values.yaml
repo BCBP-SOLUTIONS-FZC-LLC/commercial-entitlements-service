@@ -432,6 +432,14 @@ readCallers:
     serviceAccountName: notification-dispatcher
     podSelector:
       app.kubernetes.io/name: notification-dispatcher
+  # Tender Worker (tender-app): reads ENT-I1 when handling events that need
+  # plan limits or tenant state checks (B13; §16.9, open item B13).
+  tender-worker:
+    enabled: true
+    namespace: tender-app
+    serviceAccountName: tender-worker
+    podSelector:
+      app.kubernetes.io/name: tender-worker
 
 # Usage & Metering records add-on drawdowns (ENT-I3) and reads ENT-I1 (UM-OQ-3).
 # It runs in the commercial namespace, which callers.istio.existingCallerNamespaces

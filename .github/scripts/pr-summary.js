@@ -56,9 +56,26 @@ const body = [
     '/security)',
 ].join('\n');
 
+// On pull_request events context.issue.number is the PR number directly.
+// On workflow_dispatch there is no issue context — look up the open PR for
+// the current branch so the summary is posted even when CI is triggered manually.
+let prNumber = context.issue.number;
+if (!prNumber) {
+  const { data: prs } = await github.rest.pulls.list({
+    ...context.repo,
+    state: 'open',
+    head: context.repo.owner + ':' + context.ref.replace('refs/heads/', ''),
+  });
+  if (prs.length === 0) {
+    core.info('No open PR found for branch ' + context.ref + ' — skipping summary comment');
+    return;
+  }
+  prNumber = prs[0].number;
+}
+
 const { data: comments } = await github.rest.issues.listComments({
   ...context.repo,
-  issue_number: context.issue.number,
+  issue_number: prNumber,
 });
 const existing = comments.find(function (c) {
   return c.body?.startsWith(marker);
@@ -73,7 +90,7 @@ if (existing) {
 } else {
   await github.rest.issues.createComment({
     ...context.repo,
-    issue_number: context.issue.number,
+    issue_number: prNumber,
     body,
   });
 }

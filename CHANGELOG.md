@@ -6,6 +6,10 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Added — `GET /api/v1/operator/tenants/:id/entitlements` operator effective-set read (HLD §11.4)
+
+- Adds `GetEffectiveSetOperator` handler and registers `GET /api/v1/operator/tenants/:id/entitlements` on the operator route group (`operatorRequired` + `tenantIDGate`). Returns the same `EffectiveSetResponse` as ENT-I1 and ENT-T1 — computed limits, feature flags, trial profile, addon balance — in a single call. Closes the gap between HLD §11.4 (which listed this route in the IAM gateway catalogue) and LLD rev 1.50 (which silently dropped it without marking it as a target). Auth: `platform_operator` in `x-tenant-roles`; RLS bound from `:id` via `tenantIDGate`; read-only, no audit entry. Swagger docs regenerated. Tests: 200, 404 (snapshot not found), `custom_branding` on the wire (C-COM-6 coverage).
+
 ### Fixed — behaviour found by retest (most recorded in LLD rev 1.62)
 
 - A nil UUID in `:id` answers `400 BAD_REQUEST` before any database access.

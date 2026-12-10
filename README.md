@@ -172,6 +172,7 @@ Operator tooling through the gateway: `x-tenant-roles` must hold `platform_opera
 
 | Method & Path | Ref | Purpose |
 |---|---|---|
+| `GET /entitlements` | — | Read the tenant's current computed effective set (same shape as ENT-I1/ENT-T1; operator read-only, no recompute) |
 | `GET /entitlements/overrides` | ENT-O1 | List all active overrides for a tenant |
 | `GET /entitlements/overrides/:limitKey` | ENT-O1 | Get a single active override |
 | `PUT /entitlements/overrides/:limitKey` | ENT-O1 | Set or update an override |

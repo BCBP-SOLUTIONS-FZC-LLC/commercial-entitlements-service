@@ -1393,11 +1393,11 @@ The `limits` column in `entitlement_snapshots` and the `limits` field in every A
 | `PUT /api/v1/operator/tenants/:id/entitlements/trial-overrides/:key` | Same |
 | `DELETE /api/v1/operator/tenants/:id/entitlements/trial-overrides/:key` | Same |
 | `POST /api/v1/internal/tenants/:id/entitlements/drawdown` | mTLS caller is `commercial-usage-metering` (namespace `commercial`): Istio DENY policy `*-ent-i3-caller` and app check `drawdownCallerRequired` on `USAGE_METERING_CALLER_PRINCIPAL`, staging and prod (UM-OQ-3) |
-| `GET` / `POST /api/v1/operator/tenants/:id/entitlements/addons`, `DELETE …/addons/:addonId`, `GET …/addons/drawdowns`, ENT-O6, ENT-O7, `GET /api/v1/operator/plans`, `POST /api/v1/operator/plans/:planCode/refresh` | Same |
+| `GET /api/v1/operator/tenants/:id/entitlements`, `GET` / `POST /api/v1/operator/tenants/:id/entitlements/addons`, `DELETE …/addons/:addonId`, `GET …/addons/drawdowns`, ENT-O6, ENT-O7, `GET /api/v1/operator/plans`, `POST /api/v1/operator/plans/:planCode/refresh` | Same |
 
 ### 5.3 Endpoint catalogue
 
-**Endpoints (as built, `router.go`):** ENT-I1, ENT-I1b, ENT-I2, ENT-I3, ENT-T1, ENT-O1–O7, plus operator plan list/refresh. All paths are under `/api/v1`; breaking changes would ship under `/api/v2`. Outside `/api/v1`: `/healthz`, `/readyz`, `/livez`, `/asyncapi.yaml`, and the Swagger / AsyncAPI viewers when `DOCS_ENABLED=true`.
+**Endpoints (as built, `router.go`):** ENT-I1, ENT-I1b, ENT-I2, ENT-I3, ENT-T1, operator effective-set read (`GET /api/v1/operator/tenants/:id/entitlements`), ENT-O1–O7, plus operator plan list/refresh. All paths are under `/api/v1`; breaking changes would ship under `/api/v2`. Outside `/api/v1`: `/healthz`, `/readyz`, `/livez`, `/asyncapi.yaml`, and the Swagger / AsyncAPI viewers when `DOCS_ENABLED=true`.
 
 #### Internal routes
 
@@ -1424,6 +1424,7 @@ Reachable mesh-internally only. `x-tenant-roles` must contain `platform_operator
 
 | # | Method & path | Caller | Purpose | Cache |
 |---|---|---|---|---|
+| — | `GET /api/v1/operator/tenants/:id/entitlements` | Platform operator | Read the tenant's computed effective set; same `EffectiveSetResponse` as ENT-I1/ENT-T1; read-only, no recompute, no audit entry (HLD §11.4) | reads snapshot |
 | ENT-O1 | `PUT /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey`; `GET …/entitlements/overrides[/:limitKey]`, `GET …/:limitKey/history` | Platform operator | Set or update a subscription-scoped numeric override; list, read, history | invalidates |
 | ENT-O2 | `DELETE /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey` | Platform operator | Remove a subscription-scoped override | invalidates |
 | ENT-O3 | `PUT` / `GET` / `DELETE /api/v1/operator/tenants/:id/entitlements/trial-profile` | Platform operator | Assign / change, read, or purge the trial entitlement profile; `reason` required on `PUT` (CD-6, CD-51) | invalidates |

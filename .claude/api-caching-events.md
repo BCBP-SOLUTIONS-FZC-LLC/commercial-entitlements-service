@@ -46,6 +46,12 @@ Gateway identity headers (the JWT is validated at the gateway, not here) — ten
 
 Gateway identity headers (`ProtectedMiddlewares`: `x-user-id` + `x-tenant-id` required; the JWT is validated at the gateway, not here) with role `platform_operator` (`operatorRequired`). Override changes are recorded in `entitlement_override_history`; override, trial and shortfall changes also write AL-5 audit entries.
 
+**Effective set read**
+
+| Method & Path | Ref | Purpose | Handler |
+|---|---|---|---|
+| `GET /api/v1/operator/tenants/:id/entitlements` | — | Read the tenant's computed effective set; same `EffectiveSetResponse` as ENT-I1/ENT-T1; read-only, no recompute, no audit entry (HLD §11.4) | `EntitlementHandler.GetEffectiveSetOperator` |
+
 **Overrides (`/api/v1/operator/tenants/:id/entitlements/overrides`)**
 
 | Method & Path | Ref | Purpose | Handler |

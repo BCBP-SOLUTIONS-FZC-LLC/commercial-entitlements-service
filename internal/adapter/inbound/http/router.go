@@ -5,6 +5,7 @@ package http
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
 	"strings"
 
@@ -260,20 +261,50 @@ func NewRouter(cfg RouterConfig) *Router {
 }
 
 // registerDocsRoutes adds Swagger UI (with BCBP dark theme) and AsyncAPI Studio endpoints.
+// Security headers (X-Frame-Options, CSP) are applied to every docs response.
+// In production the token comparison uses crypto/subtle.ConstantTimeCompare to
+// avoid a timing side-channel that could recover the token byte by byte.
 func registerDocsRoutes(engine *gin.Engine, docs DocsConfig) {
+	secHeaders := func(c *gin.Context) {
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Content-Security-Policy",
+			"default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; "+
+				"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "+
+				"img-src 'self' data:; font-src 'self' data: https://fonts.gstatic.com; "+
+				"connect-src 'self'")
+		c.Next()
+	}
+
+	var authMiddleware gin.HandlerFunc = func(c *gin.Context) { c.Next() }
+	if docs.AuthToken != "" {
+		// Constant-time compare (crypto/subtle) rather than != — a plain
+		// string compare short-circuits on the first differing byte, a
+		// timing side-channel an attacker could use to recover the token
+		// one byte at a time.
+		want := []byte("Bearer " + docs.AuthToken)
+		authMiddleware = func(c *gin.Context) {
+			got := []byte(c.GetHeader("Authorization"))
+			if len(got) != len(want) || subtle.ConstantTimeCompare(got, want) != 1 {
+				c.Status(http.StatusUnauthorized)
+				c.Abort()
+				return
+			}
+			c.Next()
+		}
+	}
+
 	// Swagger UI — /swagger/*any.
 	// The docs/swagger package is blank-imported in cmd/server/main.go so its
 	// init() registers the spec with the swag runtime before this runs.
-	// swagger-theme.css and swagger-initializer.js are intercepted here so
-	// the BCBP dark theme and definition-order sorting are applied.
+	// /index.css is intercepted to inject the BCBP dark theme (Swagger UI 4+
+	// loads index.css; older builds used swagger-theme.css — keep both).
+	// swagger-initializer.js is intercepted to apply definition-order sorting.
 	stdSwagger := ginSwagger.WrapHandler(swaggerFiles.Handler)
-	engine.GET("/swagger/*any", func(c *gin.Context) {
-		if docs.AuthToken != "" && c.GetHeader("Authorization") != "Bearer "+docs.AuthToken {
-			c.Status(http.StatusUnauthorized)
-			return
-		}
+	engine.GET("/swagger/*any", secHeaders, authMiddleware, func(c *gin.Context) {
 		switch {
-		case strings.HasSuffix(c.Request.URL.Path, "/swagger-theme.css"):
+		case strings.HasSuffix(c.Request.URL.Path, "/index.css"),
+			strings.HasSuffix(c.Request.URL.Path, "/swagger-theme.css"):
 			SwaggerThemeHandler(c)
 		case strings.HasSuffix(c.Request.URL.Path, "/swagger-initializer.js"):
 			SwaggerInitializerHandler(c)
@@ -283,14 +314,7 @@ func registerDocsRoutes(engine *gin.Engine, docs DocsConfig) {
 	})
 
 	// AsyncAPI event-contract viewer — /asyncapi.
-	// No CDN dependency: spec is parsed from api/asyncapi.yaml (embedded via
-	// api/embed.go) and rendered as a fully self-contained HTML page by
-	// AsyncAPIHandler (internal/adapter/inbound/http/asyncapi.go).
-	engine.GET("/asyncapi", func(c *gin.Context) {
-		if docs.AuthToken != "" && c.GetHeader("Authorization") != "Bearer "+docs.AuthToken {
-			c.Status(http.StatusUnauthorized)
-			return
-		}
+	engine.GET("/asyncapi", secHeaders, authMiddleware, func(c *gin.Context) {
 		AsyncAPIHandler(c)
 	})
 }

@@ -468,7 +468,7 @@ host: localhost:8080
 info:
     contact:
         email: sharmila.dayalan@bcbpsolutions.com
-        name: BCBP Solutions Platform Team
+        name: BCBP Solutions
     description: |-
         Manages per-tenant entitlement sets for the XpertPMS commercial domain.
 
@@ -486,6 +486,7 @@ info:
 paths:
     /api/v1/internal/tenants/{id}/entitlements:
         get:
+            description: 'ENT-I1: reads Valkey cache then snapshot; no recompute, no I-17 call. Admitted by x-service-token or mTLS principal.'
             parameters:
                 - description: Tenant UUID
                   in: path
@@ -538,6 +539,7 @@ paths:
                 - internal
     /api/v1/internal/tenants/{id}/entitlements/recompute:
         post:
+            description: 'ENT-I1b: triggers the 5-step recompute; cause is always manual_recompute; body ignored. Admitted by x-service-token or mTLS principal.'
             parameters:
                 - description: Tenant UUID
                   in: path
@@ -607,6 +609,10 @@ paths:
                                 type: string
                             type: array
                         type: object
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: List all cached plan codes
             tags:
                 - plans
@@ -638,6 +644,10 @@ paths:
                     description: Service Unavailable
                     schema:
                         $ref: '#/definitions/ProblemDetails'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Refresh a plan definition from IAM and warm local cache
             tags:
                 - plans
@@ -666,11 +676,16 @@ paths:
                         $ref: '#/definitions/http.ShortfallPageResponse'
                 "400":
                     $ref: '#/responses/BadRequest'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: List quota shortfalls across tenants (ENT-O6)
             tags:
                 - shortfalls
     /api/v1/operator/tenants/{id}/entitlements:
         get:
+            description: Operator read of any tenant's effective set; read-only, no recompute, no audit entry (HLD §11.4).
             parameters:
                 - description: Tenant UUID
                   in: path
@@ -685,6 +700,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/http.EffectiveSetResponse'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Get effective entitlement set (operator)
             tags:
                 - entitlements
@@ -710,6 +729,10 @@ paths:
                     $ref: '#/responses/BadRequest'
                 "404":
                     $ref: '#/responses/NotFound'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: List quota addon packs
             tags:
                 - addons
@@ -742,6 +765,10 @@ paths:
                     description: Request Entity Too Large
                     schema:
                         $ref: '#/definitions/ProblemDetails'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Grant a quota addon pack
             tags:
                 - addons
@@ -774,6 +801,10 @@ paths:
                     $ref: '#/responses/BadRequest'
                 "404":
                     $ref: '#/responses/NotFound'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Remove a quota addon pack
             tags:
                 - addons
@@ -801,6 +832,10 @@ paths:
                         type: array
                 "400":
                     $ref: '#/responses/BadRequest'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: List quota drawdown records
             tags:
                 - addons
@@ -828,6 +863,10 @@ paths:
                         type: array
                 "400":
                     $ref: '#/responses/BadRequest'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: List one tenant's quota shortfalls
             tags:
                 - shortfalls
@@ -851,6 +890,10 @@ paths:
                         type: array
                 "400":
                     $ref: '#/responses/BadRequest'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: List active overrides for a tenant
             tags:
                 - overrides
@@ -872,6 +915,10 @@ paths:
                     description: No Content
                 "404":
                     $ref: '#/responses/NotFound'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Remove a limit override
             tags:
                 - overrides
@@ -897,6 +944,10 @@ paths:
                         $ref: '#/definitions/http.OverrideResponse'
                 "404":
                     $ref: '#/responses/NotFound'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Get a single active override
             tags:
                 - overrides
@@ -934,6 +985,10 @@ paths:
                     description: Request Entity Too Large
                     schema:
                         $ref: '#/definitions/ProblemDetails'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Set or update a limit override
             tags:
                 - overrides
@@ -962,6 +1017,10 @@ paths:
                         type: array
                 "400":
                     $ref: '#/responses/BadRequest'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Get override history for a limit key
             tags:
                 - overrides
@@ -983,6 +1042,10 @@ paths:
                         items:
                             $ref: '#/definitions/http.TrialOverrideResponse'
                         type: array
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: List trial-scoped limit overrides
             tags:
                 - trial
@@ -1004,6 +1067,10 @@ paths:
                     description: No Content
                 "404":
                     $ref: '#/responses/NotFound'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Remove a trial-scoped limit override
             tags:
                 - trial
@@ -1041,6 +1108,10 @@ paths:
                     description: Request Entity Too Large
                     schema:
                         $ref: '#/definitions/ProblemDetails'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Set a trial-scoped limit override
             tags:
                 - trial
@@ -1057,6 +1128,10 @@ paths:
                     description: No Content
                 "404":
                     $ref: '#/responses/NotFound'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Purge all trial data for a tenant
             tags:
                 - trial
@@ -1077,6 +1152,10 @@ paths:
                         $ref: '#/definitions/http.TrialAssignmentResponse'
                 "404":
                     $ref: '#/responses/NotFound'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Get the current trial profile assignment
             tags:
                 - trial
@@ -1109,6 +1188,10 @@ paths:
                     description: Request Entity Too Large
                     schema:
                         $ref: '#/definitions/ProblemDetails'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Assign or update a trial profile
             tags:
                 - trial
@@ -1156,11 +1239,16 @@ paths:
                     description: Request Entity Too Large
                     schema:
                         $ref: '#/definitions/ProblemDetails'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Review or resolve a quota shortfall (ENT-O7)
             tags:
                 - shortfalls
     /api/v1/tenants/{id}/entitlements:
         get:
+            description: 'ENT-T1: x-tenant-id must equal :id (tenantAdminRequired); role tenant_owner or tenant_admin.'
             parameters:
                 - description: Tenant UUID
                   in: path
@@ -1175,6 +1263,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/http.EffectiveSetResponse'
+            security:
+                - UserID: []
+                - TenantID: []
+                - TenantRoles: []
             summary: Get effective entitlement set (tenant)
             tags:
                 - entitlements

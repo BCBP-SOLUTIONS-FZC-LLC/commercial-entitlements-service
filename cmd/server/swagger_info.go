@@ -23,7 +23,7 @@
 // @description
 // @description    Every mutation echoes `record_version` for optimistic-locking (CONC-1).
 //
-// @contact.name   BCBP Solutions Platform Team
+// @contact.name   BCBP Solutions
 // @contact.email  sharmila.dayalan@bcbpsolutions.com
 //
 // @license.name   Proprietary
@@ -54,6 +54,9 @@
 // @tag.name         entitlements
 // @tag.description  Effective entitlement set — read and recompute (ENT-I1, ENT-T1)
 //
+// @tag.name         operator
+// @tag.description  Platform operator reads — effective set (read-only, no audit entry)
+//
 // @tag.name         overrides
 // @tag.description  Operator manual limit overrides (ENT-O1, ENT-O2)
 //
@@ -68,4 +71,7 @@
 //
 // @tag.name         plans
 // @tag.description  Plan catalog read-through and cache refresh
+//
+// @tag.name         infra
+// @tag.description  Health probes and observability (unauthenticated)
 package main

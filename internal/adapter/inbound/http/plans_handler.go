@@ -57,6 +57,9 @@ func (h *PlansHandler) GetCurrentPlan(c *gin.Context) {
 //	@Tags		plans
 //	@Produce	json,application/problem+json
 //	@Success	200	{object}	map[string][]string
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/plans [get]
 func (h *PlansHandler) ListPlans(c *gin.Context) {
 	codes, err := h.catalogSvc.ListPlans(c.Request.Context())
@@ -82,6 +85,9 @@ func (h *PlansHandler) ListPlans(c *gin.Context) {
 //	@Failure	404			{object}	problem.Problem
 //	@Failure	413			{object}	problem.Problem
 //	@Failure	503			{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/plans/{planCode}/refresh [post]
 func (h *PlansHandler) RefreshCatalog(c *gin.Context) {
 	planCode := c.Param("planCode")

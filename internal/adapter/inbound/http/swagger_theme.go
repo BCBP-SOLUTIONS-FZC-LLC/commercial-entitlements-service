@@ -52,10 +52,19 @@ body, .swagger-ui { background: #000 !important; font-family: "Poppins", sans-se
   color: #e879f9 !important; -webkit-text-fill-color: #e879f9 !important; display: inline-block !important;
   font-family: monospace !important; font-size: .85rem !important; padding: 3px 10px !important; margin: .5rem 0 !important;
 }
+/* doc.json URL */
+.swagger-ui .info .url { color: #9ca3af !important; font-size: .8rem !important; }
+
+/* Contact & license */
+.swagger-ui .info__contact, .swagger-ui .info__license { margin-top: .5rem !important; }
 .swagger-ui .info__contact a {
-  background: linear-gradient(to right,#8426b0,#bd0283); -webkit-background-clip: text !important;
-  -webkit-text-fill-color: transparent !important; background-clip: text !important; font-weight: 600 !important;
+  background: linear-gradient(to right,#8426b0,#bd0283);
+  -webkit-background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  background-clip: text !important;
+  font-weight: 600 !important;
 }
+.swagger-ui .info__license a { color: #9ca3af !important; -webkit-text-fill-color: #9ca3af !important; }
 .swagger-ui .info p, .swagger-ui .info li, .swagger-ui .info h1, .swagger-ui .info h3 { color: #d1d5db !important; }
 .swagger-ui .info a { color: #bd0283 !important; }
 .swagger-ui .info code { background: #0d0d0d !important; color: #e879f9 !important; }

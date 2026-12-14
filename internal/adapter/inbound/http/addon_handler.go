@@ -33,6 +33,9 @@ func NewAddonHandler(addonSvc port.AddonService) *AddonHandler {
 //	@Success	200	{array}		AddonResponse
 //	@Failure	400	{object}	problem.Problem
 //	@Failure	404	{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons [get]
 func (h *AddonHandler) List(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -59,6 +62,9 @@ func (h *AddonHandler) List(c *gin.Context) {
 //	@Success	201		{object}	AddonResponse
 //	@Failure	400		{object}	problem.Problem
 //	@Failure	413		{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons [post]
 func (h *AddonHandler) Add(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -97,6 +103,9 @@ func (h *AddonHandler) Add(c *gin.Context) {
 //	@Success	204
 //	@Failure	400		{object}	problem.Problem
 //	@Failure	404		{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons/{addonId} [delete]
 func (h *AddonHandler) Remove(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -138,6 +147,9 @@ func (h *AddonHandler) Remove(c *gin.Context) {
 //	@Param		limit_key	query		string	false	"Filter by limit key"
 //	@Success	200			{array}		DrawdownResponse
 //	@Failure	400			{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons/drawdowns [get]
 func (h *AddonHandler) ListDrawdowns(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

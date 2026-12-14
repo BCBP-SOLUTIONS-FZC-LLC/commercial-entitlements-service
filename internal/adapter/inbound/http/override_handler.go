@@ -31,6 +31,9 @@ func NewOverrideHandler(overrideSvc port.OverrideService) *OverrideHandler {
 //	@Param		id	path		string	true	"Tenant UUID"
 //	@Success	200	{array}		OverrideResponse
 //	@Failure	400	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides [get]
 func (h *OverrideHandler) List(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -55,6 +58,9 @@ func (h *OverrideHandler) List(c *gin.Context) {
 //	@Param		limitKey	path		string	true	"Limit key (e.g. llm_token_quota_monthly)"
 //	@Success	200			{object}	OverrideResponse
 //	@Failure	404			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey} [get]
 func (h *OverrideHandler) Get(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -79,6 +85,9 @@ func (h *OverrideHandler) Get(c *gin.Context) {
 //	@Success	200			{object}	OverrideResponse
 //	@Failure	400			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Failure	413			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey} [put]
 func (h *OverrideHandler) Set(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -119,6 +128,9 @@ func (h *OverrideHandler) Set(c *gin.Context) {
 //	@Param		limitKey	path	string	true	"Limit key"
 //	@Success	204
 //	@Failure	404	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey} [delete]
 func (h *OverrideHandler) Remove(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -158,6 +170,9 @@ func (h *OverrideHandler) Remove(c *gin.Context) {
 //	@Param		limitKey	path		string	true	"Limit key"
 //	@Success	200			{array}		OverrideHistoryResponse
 //	@Failure	400			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/overrides/{limitKey}/history [get]
 func (h *OverrideHandler) History(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

@@ -46,8 +46,8 @@
     <cve>CVE-2026-46558</cve>
   </suppress>
   <suppress until="2027-06-15Z">
-    <notes>False positive. These CVEs (CVE-2019-18218, CVE-2014-9653, CVE-2007-1536) target the C `file`/libmagic library. gabriel-vasile/mimetype is a pure Go MIME-type detection library with no dependency on the C libmagic library; the CPE match is by name similarity only. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/github\.com/gabriel\-vasile/mimetype@.*$</packageUrl>
+    <notes>In the module graph only; not compiled into commercial-entitlements (cmd/server, cmd/reconciler, cmd/worker, cmd/migrate, cmd/expiry, cmd/catalog-refresh) or any of its tests. modernc.org/file is a pure-Go port of the C `file`/libmagic library pulled in transitively by tool dependencies (via modernc.org/sqlite). CVEs target the upstream C `file`/libmagic library; the CPE match is by name (cpe:2.3:a:file:file and cpe:2.3:a:file_project:file). Owner: Commercial Team (commercial-entitlements).</notes>
+    <packageUrl regex="true">^pkg:golang/modernc\.org/file@.*$</packageUrl>
     <cve>CVE-2019-18218</cve>
     <cve>CVE-2014-9653</cve>
     <cve>CVE-2007-1536</cve>
@@ -83,5 +83,100 @@
     <notes>In the module graph only; not compiled into commercial-entitlements or any of its tests. sigs.k8s.io/yaml is pulled in by github.com/swaggo/swag (a code-generation tool dependency). CVE-2022-3064 targets go-yaml v2 unsafe deserialisation; the scanner matches by CPE name. Owner: Commercial Team (commercial-entitlements).</notes>
     <packageUrl regex="true">^pkg:golang/sigs\.k8s\.io/yaml@.*$</packageUrl>
     <cve>CVE-2022-3064</cve>
+  </suppress>
+  <suppress until="2027-06-15Z">
+    <notes>In the module graph only; not compiled into commercial-entitlements or any of its tests. xanzy/go-gitlab is a Go API client for GitLab pulled in transitively by tool dependencies. All CVEs target the GitLab server application (Rails), not this Go client library; the CPE matches are cpe:2.3:a:gitlab:gitlab, cpe:2.3:a:go:go, and cpe:2.3:a:go-git_project:go-git — none of which describe this package. Owner: Commercial Team (commercial-entitlements).</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/xanzy/go\-gitlab@.*$</packageUrl>
+    <cve>CVE-2018-20229</cve>
+    <cve>CVE-2023-5226</cve>
+    <cve>CVE-2025-1677</cve>
+    <cve>CVE-2020-11505</cve>
+    <cve>CVE-2019-10640</cve>
+    <cve>CVE-2021-22189</cve>
+    <cve>CVE-2022-2326</cve>
+    <cve>CVE-2025-4979</cve>
+    <cve>CVE-2020-13274</cve>
+    <cve>CVE-2022-2428</cve>
+    <cve>CVE-2019-9218</cve>
+    <cve>CVE-2019-9217</cve>
+    <cve>CVE-2018-15472</cve>
+    <cve>CVE-2026-45022</cve>
+    <cve>CVE-2017-12426</cve>
+    <cve>CVE-2019-15575</cve>
+    <cve>CVE-2019-15576</cve>
+    <cve>CVE-2019-9220</cve>
+    <cve>CVE-2017-0919</cve>
+    <cve>CVE-2019-9223</cve>
+    <cve>CVE-2019-9222</cve>
+    <cve>CVE-2022-3060</cve>
+    <cve>CVE-2024-45409</cve>
+    <cve>CVE-2026-129252</cve>
+    <cve>CVE-2023-3917</cve>
+    <cve>CVE-2022-4037</cve>
+    <cve>CVE-2020-13296</cve>
+    <cve>CVE-2018-14364</cve>
+    <cve>CVE-2019-13003</cve>
+    <cve>CVE-2022-3613</cve>
+    <cve>CVE-2017-0921</cve>
+    <cve>CVE-2018-8971</cve>
+    <cve>CVE-2019-9485</cve>
+    <cve>CVE-2022-4138</cve>
+    <cve>CVE-2022-3283</cve>
+    <cve>CVE-2018-17455</cve>
+    <cve>CVE-2019-10113</cve>
+    <cve>CVE-2019-10112</cve>
+    <cve>CVE-2019-10114</cve>
+    <cve>CVE-2018-17451</cve>
+    <cve>CVE-2018-17452</cve>
+    <cve>CVE-2022-3031</cve>
+    <cve>CVE-2018-17449</cve>
+    <cve>CVE-2019-6797</cve>
+    <cve>CVE-2018-19856</cve>
+    <cve>CVE-2019-15589</cve>
+    <cve>CVE-2020-13306</cve>
+    <cve>CVE-2026-14814</cve>
+    <cve>CVE-2020-13309</cve>
+    <cve>CVE-2020-10954</cve>
+    <cve>CVE-2020-13302</cve>
+    <cve>CVE-2023-3904</cve>
+    <cve>CVE-2020-13304</cve>
+    <cve>CVE-2025-21613</cve>
+    <cve>CVE-2023-0756</cve>
+    <cve>CVE-2025-21614</cve>
+    <cve>CVE-2019-5486</cve>
+    <cve>CVE-2021-39913</cve>
+    <cve>CVE-2025-10858</cve>
+    <cve>CVE-2021-39908</cve>
+    <cve>CVE-2020-13315</cve>
+    <cve>CVE-2018-14603</cve>
+    <cve>CVE-2019-9174</cve>
+    <cve>CVE-2018-14602</cve>
+    <cve>CVE-2020-13321</cve>
+    <cve>CVE-2019-15736</cve>
+    <cve>CVE-2022-2931</cve>
+    <cve>CVE-2021-39937</cve>
+    <cve>CVE-2026-41506</cve>
+    <cve>CVE-2019-6240</cve>
+    <cve>CVE-2020-7968</cve>
+    <cve>CVE-2020-13340</cve>
+    <cve>CVE-2026-45570</cve>
+    <cve>CVE-2020-10087</cve>
+  </suppress>
+  <suppress until="2027-06-15Z">
+    <notes>In the module graph only; not compiled into commercial-entitlements or any of its tests. xen0n/gosmopolitan is a golangci-lint linter plugin for i18n/l10n checks. CVE-2011-1763 targets the Xen hypervisor; the CPE match is cpe:2.3:a:xen:xen by name only. Owner: Commercial Team (commercial-entitlements).</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/xen0n/gosmopolitan@.*$</packageUrl>
+    <cve>CVE-2011-1763</cve>
+  </suppress>
+  <suppress until="2027-06-15Z">
+    <notes>In the module graph only; not compiled into commercial-entitlements or any of its tests. go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc is an OpenTelemetry Go instrumentation library pulled in transitively by tool dependencies. CVEs target the C gRPC library (cpe:2.3:a:grpc:grpc); the CPE match is by name only — this is a Go package with no relation to the C gRPC implementation. Owner: Commercial Team (commercial-entitlements).</notes>
+    <packageUrl regex="true">^pkg:golang/go\.opentelemetry\.io/contrib/instrumentation/google\.golang\.org/grpc/otelgrpc@.*$</packageUrl>
+    <cve>CVE-2023-44487</cve>
+    <cve>CVE-2017-8359</cve>
+    <cve>CVE-2023-33953</cve>
+    <cve>CVE-2026-33186</cve>
+    <cve>CVE-2020-7768</cve>
+    <cve>CVE-2017-7861</cve>
+    <cve>CVE-2017-9431</cve>
+    <cve>CVE-2017-7860</cve>
   </suppress>
 </suppressions>

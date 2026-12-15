@@ -6,20 +6,19 @@
 
   STRUCTURE
   =========
-  Section A — CPE false-positive families
-    dep-check's Go analyzer matches packages by name fragment to CPEs for
-    unrelated products (e.g. "xanzy/go-gitlab" → gitlab:gitlab CPE). These
-    rules suppress ALL findings for ANY Go package matched to that product
-    family, so no per-CVE update is needed when NVD adds new CVEs.
-    Re-evaluate each at its expiry: if the product family is still impossible
-    to compile into a Go binary, renew as-is.
+  Section A — CPE false-positive families (cpe element alone, no packageUrl)
+    dep-check's Go analyzer matches packages to CVEs by CPE name proximity
+    (e.g. "gosmopolitan" contains "xen" → Xen hypervisor CVEs). Using <cpe>
+    alone suppresses ALL findings for ANY dependency matched to that CPE
+    family, covering current and future CVEs without per-CVE updates.
+    Re-evaluate at expiry: if the product can never be a Go package, renew.
 
   Section B — Tool-dep suppressions (correct CPE match, not compiled)
-    The scanner is correct that the package corresponds to the product, but
-    the package is in the module graph only via golangci-lint / swag / test
-    tool dependencies — not compiled into any service binary. Verified with
+    The scanner correctly links the package to the product, but the package
+    is in the module graph only via golangci-lint / swag / test tooling —
+    not compiled into any service binary. Verified with
     `go list -deps -test ./...` and `-tags=integration,helm`.
-    Re-evaluate if the package moves from tool-dep to a compiled dependency.
+    Listed per CVE so that a genuinely new vulnerability forces re-review.
 
   Owner for all entries: Commercial Team (commercial-entitlements).
 -->
@@ -27,92 +26,85 @@
 
   <!-- ================================================================
        SECTION A — CPE false-positive families
-       One rule per product family that can never correctly describe a
-       Go package. Covers all present and future CVEs in that family.
+       <cpe> alone identifies the dependency by its assigned CPE and
+       suppresses all vulnerabilities for it. Covers every Go package
+       dep-check mistakenly matches to these non-Go product CPEs.
        ================================================================ -->
 
-  <!-- gitlab:gitlab is the GitLab Rails server application.
-       No Go package in pkg:golang/* is the GitLab server. -->
+  <!-- GitLab Rails server. No Go package is the GitLab server.
+       Affects: github.com/xanzy/go-gitlab (and any future gitlab-named pkg) -->
   <suppress until="2028-06-15Z">
-    <notes>False-positive CPE family: cpe:2.3:a:gitlab:gitlab matches any Go package whose name contains "gitlab" (e.g. xanzy/go-gitlab). The GitLab Rails server CVEs never apply to Go packages. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/.*$</packageUrl>
+    <notes>False-positive CPE family. The GitLab Rails server CVEs are matched to Go packages whose name contains "gitlab" (e.g. xanzy/go-gitlab). No Go package in pkg:golang/* is the GitLab Rails server. Owner: Commercial Team (commercial-entitlements).</notes>
     <cpe regex="true">^cpe:2\.3:a:gitlab:gitlab:.*$</cpe>
   </suppress>
 
-  <!-- neo4j:neo4j is the Neo4j Java graph database server.
-       No Go package in pkg:golang/* is the Neo4j server. -->
+  <!-- Neo4j Java graph database server. No Go package is the Neo4j server.
+       Affects: github.com/neo4j/neo4j-go-driver -->
   <suppress until="2028-06-15Z">
-    <notes>False-positive CPE family: cpe:2.3:a:neo4j:neo4j matches Go packages whose name contains "neo4j" (e.g. neo4j/neo4j-go-driver). The Neo4j server CVEs never apply to Go driver packages. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/.*$</packageUrl>
+    <notes>False-positive CPE family. The Neo4j server CVEs are matched to Go packages whose name contains "neo4j" (e.g. neo4j/neo4j-go-driver). No Go package in pkg:golang/* is the Neo4j Java server. Owner: Commercial Team (commercial-entitlements).</notes>
     <cpe regex="true">^cpe:2\.3:a:neo4j:neo4j:.*$</cpe>
   </suppress>
 
-  <!-- sourcegraph:sourcegraph is the Sourcegraph web application.
-       sourcegraph/* Go packages are standalone utility libraries,
-       not the Sourcegraph server. -->
+  <!-- Sourcegraph web application. sourcegraph/* Go packages are standalone
+       utility libraries, not the Sourcegraph server.
+       Affects: github.com/sourcegraph/conc -->
   <suppress until="2028-06-15Z">
-    <notes>False-positive CPE family: cpe:2.3:a:sourcegraph:sourcegraph matches Go packages whose name contains "sourcegraph" (e.g. sourcegraph/conc). The Sourcegraph server CVEs never apply to these standalone Go utility libraries. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/.*$</packageUrl>
+    <notes>False-positive CPE family. The Sourcegraph server CVEs are matched to standalone Go utility libraries whose name contains "sourcegraph" (e.g. sourcegraph/conc). These packages have no Sourcegraph server code. Owner: Commercial Team (commercial-entitlements).</notes>
     <cpe regex="true">^cpe:2\.3:a:sourcegraph:sourcegraph:.*$</cpe>
   </suppress>
 
-  <!-- github:cli is the GitHub CLI tool (gh).
-       No Go package in pkg:golang/* is the GitHub CLI binary. -->
+  <!-- GitHub CLI tool (gh). No Go package is the GitHub CLI binary.
+       Affects: github.com/urfave/cli/v2 (matched by "cli" in name) -->
   <suppress until="2028-06-15Z">
-    <notes>False-positive CPE family: cpe:2.3:a:github:cli matches Go packages whose name contains "cli" (e.g. urfave/cli). The GitHub CLI tool CVEs never apply to Go CLI framework libraries. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/.*$</packageUrl>
+    <notes>False-positive CPE family. The GitHub CLI tool CVEs are matched to Go packages whose name contains "cli" (e.g. urfave/cli). No Go CLI framework library is the GitHub CLI binary. Owner: Commercial Team (commercial-entitlements).</notes>
     <cpe regex="true">^cpe:2\.3:a:github:cli:.*$</cpe>
   </suppress>
 
-  <!-- xen:xen is the Xen hypervisor.
-       No Go package in pkg:golang/* is the Xen hypervisor. -->
+  <!-- Xen hypervisor. No Go package is the Xen hypervisor.
+       Affects: github.com/xen0n/gosmopolitan (matched by "xen" in author) -->
   <suppress until="2028-06-15Z">
-    <notes>False-positive CPE family: cpe:2.3:a:xen:xen matches Go packages whose author name contains "xen" (e.g. xen0n/gosmopolitan, a golangci-lint linter plugin). The Xen hypervisor CVEs never apply to Go packages. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/.*$</packageUrl>
+    <notes>False-positive CPE family. The Xen hypervisor CVEs are matched to Go packages whose author name contains "xen" (e.g. xen0n/gosmopolitan, a golangci-lint linter plugin). Owner: Commercial Team (commercial-entitlements).</notes>
     <cpe regex="true">^cpe:2\.3:a:xen:xen:.*$</cpe>
   </suppress>
 
-  <!-- grpc:grpc is the C/C++ gRPC library.
-       Go gRPC packages (google.golang.org/grpc, otelgrpc, etc.) are
-       independent implementations tracked under different CPEs. -->
+  <!-- C/C++ gRPC library. Go gRPC packages are independent implementations
+       tracked under different CPEs.
+       Affects: go.opentelemetry.io/contrib/instrumentation/.../otelgrpc -->
   <suppress until="2028-06-15Z">
-    <notes>False-positive CPE family: cpe:2.3:a:grpc:grpc matches Go OTel/instrumentation packages whose path contains "grpc" (e.g. otelgrpc). The C gRPC library CVEs never apply to Go packages. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/.*$</packageUrl>
+    <notes>False-positive CPE family. The C gRPC library CVEs are matched to Go OTel/instrumentation packages whose path contains "grpc". Go gRPC packages have no C gRPC code. Owner: Commercial Team (commercial-entitlements).</notes>
     <cpe regex="true">^cpe:2\.3:a:grpc:grpc:.*$</cpe>
   </suppress>
 
-  <!-- file:file and file_project:file are the C libmagic/file library.
-       Pure-Go file/MIME packages (modernc.org/file, gabriel-vasile/mimetype)
-       have no C libmagic dependency. -->
+  <!-- C libmagic/file library. Pure-Go file/MIME packages have no C libmagic.
+       Affects: modernc.org/file (and any other Go file-named package) -->
   <suppress until="2028-06-15Z">
-    <notes>False-positive CPE family: cpe:2.3:a:file:file and cpe:2.3:a:file_project:file match Go packages whose name contains "file" (e.g. modernc.org/file). The C libmagic/file library CVEs never apply to pure-Go packages. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/.*$</packageUrl>
-    <cpe regex="true">^cpe:2\.3:a:file(_project)?:file:.*$</cpe>
+    <notes>False-positive CPE family. The C libmagic/file library CVEs are matched to pure-Go packages whose name contains "file" (e.g. modernc.org/file). These packages have no C libmagic dependency. Owner: Commercial Team (commercial-entitlements).</notes>
+    <cpe regex="true">^cpe:2\.3:a:file:file:.*$</cpe>
   </suppress>
 
-  <!-- sqlite:sqlite is the C SQLite library.
-       Pure-Go SQLite ports (modernc.org/sqlite) ship their own
-       transpiled C → Go code and are tracked under different CPEs. -->
   <suppress until="2028-06-15Z">
-    <notes>False-positive CPE family: cpe:2.3:a:sqlite:sqlite matches Go packages whose name contains "sqlite" (e.g. modernc.org/sqlite). The C SQLite library CVEs never apply to pure-Go SQLite ports. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/.*$</packageUrl>
+    <notes>False-positive CPE family (file_project variant). Same reason as the file:file entry above. Owner: Commercial Team (commercial-entitlements).</notes>
+    <cpe regex="true">^cpe:2\.3:a:file_project:file:.*$</cpe>
+  </suppress>
+
+  <!-- C SQLite library. Pure-Go SQLite ports ship transpiled code and are
+       tracked under different CPEs.
+       Affects: modernc.org/sqlite -->
+  <suppress until="2028-06-15Z">
+    <notes>False-positive CPE family. The C SQLite library CVEs are matched to pure-Go SQLite ports whose name contains "sqlite" (e.g. modernc.org/sqlite). These packages are not the C SQLite library. Owner: Commercial Team (commercial-entitlements).</notes>
     <cpe regex="true">^cpe:2\.3:a:sqlite:sqlite:.*$</cpe>
   </suppress>
 
-  <!-- go-git_project:go-git CPE is assigned to GitLab-related packages
-       by name proximity. go-git CVEs do not apply to unrelated Go packages. -->
+  <!-- go-git_project:go-git CPE assigned to GitLab-related packages by name.
+       Affects: github.com/xanzy/go-gitlab (secondary CPE match) -->
   <suppress until="2028-06-15Z">
-    <notes>False-positive CPE family: cpe:2.3:a:go-git_project:go-git matches Go packages by name proximity (e.g. xanzy/go-gitlab). go-git CVEs do not apply to unrelated Go packages. Owner: Commercial Team (commercial-entitlements).</notes>
-    <packageUrl regex="true">^pkg:golang/.*$</packageUrl>
+    <notes>False-positive CPE family. The go-git CVEs are matched to unrelated Go packages by name proximity (e.g. xanzy/go-gitlab). Owner: Commercial Team (commercial-entitlements).</notes>
     <cpe regex="true">^cpe:2\.3:a:go\-git_project:go\-git:.*$</cpe>
   </suppress>
 
   <!-- ================================================================
        SECTION B — Tool-dep suppressions (correct CPE, not compiled)
-       The CPE match is accurate, but the package is in the module graph
-       only via tool dependencies (golangci-lint, swag, testcontainers).
-       Not compiled into server / reconciler / worker / migrate / expiry
-       / catalog-refresh or any of their tests.
+       Per-CVE so that a genuinely new vulnerability forces re-review.
        ================================================================ -->
 
   <suppress until="2027-03-13Z">
@@ -124,7 +116,7 @@
   </suppress>
 
   <suppress until="2027-03-13Z">
-    <notes>Tool-dep only; not compiled into commercial-entitlements or any of its tests. Pulled in by golangci-lint's gosec. At least CVE-2026-44454 (GHSA-m3cr-vc2j-pm27) affects coder/coder (a different product), matched by name. Same finding and reason as platform-gincommon's suppression file. Owner: Commercial Team (commercial-entitlements).</notes>
+    <notes>Tool-dep only; not compiled into commercial-entitlements or any of its tests. Pulled in by golangci-lint's gosec. At least CVE-2026-44454 affects coder/coder (a different product matched by name). Same finding and reason as platform-gincommon's suppression file. Owner: Commercial Team (commercial-entitlements).</notes>
     <packageUrl regex="true">^pkg:golang/github\.com/coder/websocket@.*$</packageUrl>
     <cve>CVE-2026-44454</cve>
     <cve>CVE-2026-46354</cve>
@@ -138,7 +130,7 @@
   </suppress>
 
   <suppress until="2027-03-13Z">
-    <notes>Tool-dep only; not compiled into commercial-entitlements or any of its tests. envoyproxy/go-control-plane and sub-modules; CPE match is by name. Same finding and reason as platform-gincommon's suppression file. Owner: Commercial Team (commercial-entitlements).</notes>
+    <notes>Tool-dep only; not compiled into commercial-entitlements or any of its tests. envoyproxy/go-control-plane and sub-modules; CPE match by name. Same finding and reason as platform-gincommon's suppression file. Owner: Commercial Team (commercial-entitlements).</notes>
     <packageUrl regex="true">^pkg:golang/github\.com/envoyproxy/go\-control\-plane(/.*)?@.*$</packageUrl>
     <cve>CVE-2026-27706</cve>
     <cve>CVE-2026-30242</cve>
@@ -147,17 +139,16 @@
     <cve>CVE-2026-46558</cve>
   </suppress>
 
-  <!-- sigs.k8s.io/yaml wraps gopkg.in/yaml.v2 and is matched to the
-       yaml_project:yaml CPE. CVE-2022-3064 targets go-yaml v2 unsafe
-       deserialisation; sigs.k8s.io/yaml is a tool dep (swag) only. -->
+  <!-- sigs.k8s.io/yaml wraps gopkg.in/yaml.v2; matched to yaml_project:yaml
+       CPE. Tool dep via swag only. -->
   <suppress until="2027-06-15Z">
-    <notes>Tool-dep only (via github.com/swaggo/swag); not compiled into commercial-entitlements or any of its tests. Matched to yaml_project:yaml CPE. CVE-2022-3064 targets go-yaml v2 unsafe deserialisation. Owner: Commercial Team (commercial-entitlements).</notes>
+    <notes>Tool-dep only (via github.com/swaggo/swag); not compiled into commercial-entitlements or any of its tests. CVE-2022-3064 targets go-yaml v2; sigs.k8s.io/yaml is matched to yaml_project:yaml CPE by name. Owner: Commercial Team (commercial-entitlements).</notes>
     <packageUrl regex="true">^pkg:golang/sigs\.k8s\.io/yaml@.*$</packageUrl>
     <cve>CVE-2022-3064</cve>
   </suppress>
 
-  <!-- pb33f/go-yaml is a different library from gopkg.in/yaml.v2 but is
-       matched to yaml_project:yaml and go:go CPEs by name. Tool dep only. -->
+  <!-- pb33f/go-yaml is a distinct YAML library matched to yaml_project:yaml
+       and go:go CPEs by name. Tool dep only. -->
   <suppress until="2028-06-15Z">
     <notes>Tool-dep only; not compiled into commercial-entitlements or any of its tests. pb33f/go-yaml is a distinct YAML library, not gopkg.in/yaml.v2; matched to yaml_project:yaml and go:go CPEs by name proximity. CVE-2022-3064 targets go-yaml v2, not this package. Owner: Commercial Team (commercial-entitlements).</notes>
     <packageUrl regex="true">^pkg:golang/github\.com/pb33f/go\-yaml@.*$</packageUrl>

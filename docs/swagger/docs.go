@@ -687,11 +687,6 @@ const docTemplate = `{
                         }
                     }
                 },
-                "security": [
-                    {
-                        "ServiceToken": []
-                    }
-                ],
                 "summary": "Get effective entitlement set (internal)",
                 "tags": [
                     "internal"
@@ -742,11 +737,6 @@ const docTemplate = `{
                         "$ref": "#/responses/Forbidden"
                     }
                 },
-                "security": [
-                    {
-                        "ServiceToken": []
-                    }
-                ],
                 "summary": "Record a quota drawdown (internal)",
                 "tags": [
                     "internal"
@@ -786,11 +776,6 @@ const docTemplate = `{
                         }
                     }
                 },
-                "security": [
-                    {
-                        "ServiceToken": []
-                    }
-                ],
                 "summary": "Force recompute entitlement set",
                 "tags": [
                     "internal"
@@ -839,11 +824,6 @@ const docTemplate = `{
                         }
                     }
                 },
-                "security": [
-                    {
-                        "ServiceToken": []
-                    }
-                ],
                 "summary": "Get plan definition for the tenant's current plan (internal)",
                 "tags": [
                     "internal"

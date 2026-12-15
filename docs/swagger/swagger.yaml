@@ -501,8 +501,6 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/http.EffectiveSetResponse'
-            security:
-                - ServiceToken: []
             summary: Get effective entitlement set (internal)
             tags:
                 - internal
@@ -536,8 +534,6 @@ paths:
                     $ref: '#/responses/Unauthorized'
                 "403":
                     $ref: '#/responses/Forbidden'
-            security:
-                - ServiceToken: []
             summary: Record a quota drawdown (internal)
             tags:
                 - internal
@@ -564,8 +560,6 @@ paths:
                     description: Service Unavailable
                     schema:
                         $ref: '#/definitions/ProblemDetails'
-            security:
-                - ServiceToken: []
             summary: Force recompute entitlement set
             tags:
                 - internal
@@ -598,8 +592,6 @@ paths:
                     description: Service Unavailable
                     schema:
                         $ref: '#/definitions/ProblemDetails'
-            security:
-                - ServiceToken: []
             summary: Get plan definition for the tenant's current plan (internal)
             tags:
                 - internal

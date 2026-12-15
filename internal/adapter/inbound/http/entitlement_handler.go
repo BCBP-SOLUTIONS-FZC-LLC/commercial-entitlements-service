@@ -28,7 +28,6 @@ func NewEntitlementHandler(effectSvc port.EffectiveSetService) *EntitlementHandl
 //	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
 //	@Success		200		{object}	EffectiveSetResponse
-//	@Security		ServiceToken
 //	@Router			/api/v1/internal/tenants/{id}/entitlements [get]
 func (h *EntitlementHandler) GetEffectiveSetInternal(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -97,7 +96,6 @@ func (h *EntitlementHandler) GetEffectiveSetOperator(c *gin.Context) {
 //	@Success		200		{object}	EffectiveSetResponse
 //	@Failure		404		{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Failure		503		{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
-//	@Security		ServiceToken
 //	@Router			/api/v1/internal/tenants/{id}/entitlements/recompute [post]
 func (h *EntitlementHandler) Recompute(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

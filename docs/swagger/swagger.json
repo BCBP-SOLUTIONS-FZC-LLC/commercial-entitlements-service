@@ -682,11 +682,6 @@
             }
           }
         },
-        "security": [
-          {
-            "ServiceToken": []
-          }
-        ],
         "summary": "Get effective entitlement set (internal)",
         "tags": [
           "internal"
@@ -737,11 +732,6 @@
             "$ref": "#/responses/Forbidden"
           }
         },
-        "security": [
-          {
-            "ServiceToken": []
-          }
-        ],
         "summary": "Record a quota drawdown (internal)",
         "tags": [
           "internal"
@@ -781,11 +771,6 @@
             }
           }
         },
-        "security": [
-          {
-            "ServiceToken": []
-          }
-        ],
         "summary": "Force recompute entitlement set",
         "tags": [
           "internal"
@@ -834,11 +819,6 @@
             }
           }
         },
-        "security": [
-          {
-            "ServiceToken": []
-          }
-        ],
         "summary": "Get plan definition for the tenant's current plan (internal)",
         "tags": [
           "internal"

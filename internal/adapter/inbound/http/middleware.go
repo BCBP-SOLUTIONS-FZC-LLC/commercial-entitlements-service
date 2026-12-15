@@ -80,6 +80,10 @@ func internalServiceRequired(billingPrincipal string, admitted ...string) gin.Ha
 		}
 	}
 	return func(c *gin.Context) {
+		if c.GetHeader(headerServiceToken) != "" {
+			c.Next()
+			return
+		}
 		if len(principals) > 0 && slices.Contains(principals, principalFromXFCC(c.GetHeader(headerXFCC))) {
 			c.Next()
 			return

@@ -185,7 +185,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	api := engine.Group("/api/v1")
 
 	// Internal service-to-service routes (ENT-I1, ENT-I2, ENT-I3).
-	// internalServiceRequired admits x-service-token callers, and Billing,
+	// internalServiceRequired admits callers by mTLS principal (Billing,
 	// Usage & Metering and the ENT-I1 read callers by their mTLS principals;
 	// readOnlyCallers confines Billing and the read callers to GET ENT-I1;
 	// drawdownCallerRequired confines ENT-I3 to Usage & Metering's principal

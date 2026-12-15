@@ -188,22 +188,23 @@ func TestOperatorRequired_WrongRole_Forbidden(t *testing.T) {
 
 // ── internalServiceRequired ───────────────────────────────────────────────
 
-func TestInternalServiceRequired_WithToken_Passes(t *testing.T) {
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set(headerServiceToken, "secret-token")
-	c.Request = req
-	internalServiceRequired("")(c)
-	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
-}
-
-func TestInternalServiceRequired_NoToken_Unauthorized(t *testing.T) {
+func TestInternalServiceRequired_NoPrincipal_Unauthorized(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 	internalServiceRequired("")(c)
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestInternalServiceRequired_MatchingXFCC_Admitted(t *testing.T) {
+	const principal = "cluster.local/ns/billing/sa/commercial-billing"
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(headerXFCC, `By=spiffe://x;URI=spiffe://`+principal)
+	c.Request = req
+	internalServiceRequired(principal)(c)
+	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
 }
 
 // ── readOnlyCallers ───────────────────────────────────────────────────────

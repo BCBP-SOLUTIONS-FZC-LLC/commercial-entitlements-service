@@ -23,7 +23,7 @@ func NewEntitlementHandler(effectSvc port.EffectiveSetService) *EntitlementHandl
 // Called by internal services to retrieve the latest effective set.
 //
 //	@Summary		Get effective entitlement set (internal)
-//	@Description	ENT-I1: reads Valkey cache then snapshot; no recompute, no I-17 call. Admitted by x-service-token or mTLS principal.
+//	@Description	ENT-I1: reads Valkey cache then snapshot; no recompute, no I-17 call. Admitted by mTLS principal (X-Forwarded-Client-Cert).
 //	@Tags			internal
 //	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
@@ -90,7 +90,7 @@ func (h *EntitlementHandler) GetEffectiveSetOperator(c *gin.Context) {
 // Triggers a full recomputation of the tenant's effective set.
 //
 //	@Summary		Force recompute entitlement set
-//	@Description	ENT-I1b: triggers the 5-step recompute; cause is always manual_recompute; body ignored. Admitted by x-service-token or mTLS principal.
+//	@Description	ENT-I1b: triggers the 5-step recompute; cause is always manual_recompute; body ignored. Admitted by mTLS principal (X-Forwarded-Client-Cert).
 //	@Tags			internal
 //	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"

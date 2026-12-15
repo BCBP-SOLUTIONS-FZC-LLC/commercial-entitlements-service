@@ -1,9 +1,8 @@
 package http
 
-// Internal gate (LLD §5.1/§5.2 as built): a caller is admitted by
-// x-service-token or by an admitted mTLS principal; without either → 401
-// before anything is processed. Billing stays confined to GET ENT-I1
-// (readOnlyCallers).
+// Internal gate (LLD §5.1/§5.2 as built): a caller is admitted only by an
+// admitted mTLS principal (X-Forwarded-Client-Cert); without one → 401 before
+// anything is processed. Billing stays confined to GET ENT-I1 (readOnlyCallers).
 
 import (
 	"net/http"
@@ -47,18 +46,16 @@ func internalENTI1(t *testing.T, svc *countingEffectiveSvc, headers map[string]s
 	return w
 }
 
-// (c) token + both identity headers → admitted as before.
-func TestInternalGate_TokenAndIdentity_Admitted(t *testing.T) {
+// Billing principal alone (no other identity headers) → admitted on ENT-I1.
+func TestInternalGate_BillingPrincipal_Admitted(t *testing.T) {
 	svc := &countingEffectiveSvc{fakeEffectiveSvc: &fakeEffectiveSvc{}}
-	w := internalENTI1(t, svc, map[string]string{
-		headerServiceToken: "qa", "x-user-id": uuid.NewString(), "x-tenant-id": uuid.NewString(),
-	})
+	w := internalENTI1(t, svc, map[string]string{headerXFCC: billingXFCC})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, 1, svc.getCalls)
 }
 
-// Identity headers alone (no token, no Billing principal) are still not a service caller.
-func TestInternalGate_IdentityOnly_NoTokenNoPrincipal_401_ServiceNotCalled(t *testing.T) {
+// Identity headers alone (no XFCC, no admitted principal) → 401, service not called.
+func TestInternalGate_IdentityOnly_NoPrincipal_401_ServiceNotCalled(t *testing.T) {
 	svc := &countingEffectiveSvc{fakeEffectiveSvc: &fakeEffectiveSvc{}}
 	w := internalENTI1(t, svc, map[string]string{"x-user-id": uuid.NewString(), "x-tenant-id": uuid.NewString()})
 	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())

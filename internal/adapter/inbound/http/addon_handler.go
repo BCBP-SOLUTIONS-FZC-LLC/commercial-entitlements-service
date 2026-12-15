@@ -184,7 +184,7 @@ func (h *AddonHandler) ListDrawdowns(c *gin.Context) {
 //	@Param		body	body		RecordDrawdownBody	true	"Drawdown request"
 //	@Success	201		{object}	DrawdownResponse
 //	@Failure	400		{object}	problem.Problem
-//	@Failure	401		{object}	problem.Problem	"No x-service-token and no admitted mTLS principal"
+//	@Failure	401		{object}	problem.Problem	"No admitted mTLS principal (X-Forwarded-Client-Cert)"
 //	@Failure	403		{object}	problem.Problem	"Caller is not commercial-usage-metering (UM-OQ-3)"
 //	@Security	ServiceToken
 //	@Router		/api/v1/internal/tenants/{id}/entitlements/drawdown [post]

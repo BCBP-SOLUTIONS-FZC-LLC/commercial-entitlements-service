@@ -16,7 +16,7 @@ import (
 )
 
 // B-2 (F-1, F-2, BL-OQ-28): Billing calls ENT-I1 with its mesh identity and
-// the CD-19 headers, never x-service-token / x-service-name.
+// the CD-19 headers, never x-service-name.
 
 const testBillingPrincipal = "cluster.local/ns/billing/sa/commercial-billing"
 
@@ -108,16 +108,6 @@ func TestBillingPrincipal_Disabled_NotAdmitted(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-// x-service-token callers keep full internal access.
-func TestServiceTokenCaller_InternalRoutes_Unaffected(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/"+uuid.NewString()+"/plans/current", nil)
-	req.Header.Set(headerServiceToken, "t")
-	w := httptest.NewRecorder()
-	billingRouter().Handler().ServeHTTP(w, req)
-	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
-	assert.NotEqual(t, http.StatusForbidden, w.Code)
-}
-
 func TestPrincipalFromXFCC(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                           "",
@@ -192,19 +182,25 @@ func TestENTI1_ErrorCodesOnTheWire(t *testing.T) {
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
 		PlansHandler:       NewPlansHandler(&fakeCatalogSvc{}),
 		Postgres:           &fakePinger{}, Cache: &fakePinger{}, Outbox: &fakePinger{},
+		BillingPrincipal: testBillingPrincipal,
 	})
 	tenant := uuid.NewString()
 	for _, tc := range []struct {
 		method, path string
+		xfcc         string
 		status       int
 		code         string
 	}{
-		{http.MethodGet, "/api/v1/internal/tenants/" + tenant + "/entitlements", http.StatusNotFound, "NOT_FOUND"},
-		{http.MethodGet, "/api/v1/internal/tenants/" + tenant + "/entitlementz", http.StatusNotFound, "ROUTE_NOT_FOUND"},
-		{http.MethodPost, "/api/v1/internal/tenants/" + tenant + "/entitlements", http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED"},
+		// GET ENT-I1 with billing XFCC → 404 NOT_FOUND (no snapshot).
+		{http.MethodGet, "/api/v1/internal/tenants/" + tenant + "/entitlements", billingXFCC, http.StatusNotFound, "NOT_FOUND"},
+		// Unknown path and wrong method hit global handlers — no auth required.
+		{http.MethodGet, "/api/v1/internal/tenants/" + tenant + "/entitlementz", "", http.StatusNotFound, "ROUTE_NOT_FOUND"},
+		{http.MethodPost, "/api/v1/internal/tenants/" + tenant + "/entitlements", "", http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED"},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
-		req.Header.Set(headerServiceToken, "t")
+		if tc.xfcc != "" {
+			req.Header.Set(headerXFCC, tc.xfcc)
+		}
 		w := httptest.NewRecorder()
 		r.Handler().ServeHTTP(w, req)
 		require.Equal(t, tc.status, w.Code, tc.path)

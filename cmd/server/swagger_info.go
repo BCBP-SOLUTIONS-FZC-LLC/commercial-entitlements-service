@@ -31,11 +31,6 @@
 // @host      localhost:8080
 // @BasePath  /
 //
-// @securityDefinitions.apikey ServiceToken
-// @in                         header
-// @name                       x-service-token
-// @description                In-mesh service token for internal routes (/api/v1/internal/*). Any non-empty value is accepted in dev (presence-only check); in staging/prod the value is validated at the ingress by Istio mTLS — the service itself only checks that the header is non-empty. Use any string (e.g. "test") when calling from Swagger UI in dev.
-//
 // @securityDefinitions.apikey UserID
 // @in                         header
 // @name                       x-user-id
@@ -55,7 +50,7 @@
 // Four groups mirror the three route prefixes plus health probes.
 //
 // @tag.name         internal
-// @tag.description  In-mesh service-to-service routes — no JWT, admitted by x-service-token or mTLS principal. ENT-I1 (GET effective set), ENT-I1b (POST recompute), ENT-I2 (GET plan), ENT-I3 (POST drawdown).
+// @tag.description  In-mesh service-to-service routes — no JWT, admitted by mTLS principal (X-Forwarded-Client-Cert). ENT-I1 (GET effective set), ENT-I1b (POST recompute), ENT-I2 (GET plan), ENT-I3 (POST drawdown).
 //
 // @tag.name         tenant
 // @tag.description  Tenant-scoped routes — JWT required, x-tenant-roles: tenant_owner or tenant_admin, x-tenant-id must equal :id. ENT-T1 (GET effective set).

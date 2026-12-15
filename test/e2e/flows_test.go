@@ -141,16 +141,16 @@ func TestP7Flow006_OverrideRoundTrip(t *testing.T) {
 }
 
 // Test Case ID:      P7-FLOW-007
-// Feature:           Missing service token on internal route
-// Scenario:          Internal route called without x-service-token header
+// Feature:           Internal route requires admitted mTLS principal
+// Scenario:          Internal route called without X-Forwarded-Client-Cert
 // Expected Result:   401 Unauthorized
-func TestP7Flow007_InternalRouteRequiresServiceToken(t *testing.T) {
+func TestP7Flow007_InternalRouteRequiresMTLSPrincipal(t *testing.T) {
 	e := newE2EEnv(t)
 	code, _, _ := e.do(t, reqOpts{
 		method:  http.MethodGet,
 		path:    tenantPath(e.tenantID, "/entitlements"),
-		headers: map[string]string{}, // no service token
+		headers: map[string]string{}, // no XFCC
 	})
 	assert.Equal(t, http.StatusUnauthorized, code,
-		"P7-FLOW-007: missing service token must return 401")
+		"P7-FLOW-007: missing mTLS principal must return 401")
 }

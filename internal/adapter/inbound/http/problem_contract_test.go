@@ -42,6 +42,7 @@ func problemRouter(eff port.EffectiveSetService, ov *fakeOverrideSvc, ready Ping
 		TrialHandler:       NewTrialHandler(&fakeTrialSvc{}),
 		PlansHandler:       NewPlansHandler(&fakeCatalogSvc{}),
 		Postgres:           ready, Cache: &fakePinger{}, Outbox: &fakePinger{},
+		BillingPrincipal: testBillingPrincipal,
 	})
 }
 
@@ -62,7 +63,8 @@ func TestProblemContract(t *testing.T) {
 	operator := map[string]string{"x-user-id": uuid.NewString(), "x-tenant-id": tenant, "x-tenant-roles": "platform_operator"}
 	member := map[string]string{"x-user-id": uuid.NewString(), "x-tenant-id": tenant, "x-tenant-roles": "tenant_member"}
 	admin := map[string]string{"x-user-id": uuid.NewString(), "x-tenant-id": tenant, "x-tenant-roles": "tenant_admin"}
-	service := map[string]string{"x-service-token": "t"}
+	// billing XFCC: admitted to GET ENT-I1 only (read-only caller).
+	service := map[string]string{headerXFCC: billingXFCC}
 	override := "/api/v1/operator/tenants/" + tenant + "/entitlements/overrides/tender_limit"
 	internal := "/api/v1/internal/tenants/" + tenant + "/entitlements"
 
@@ -81,9 +83,10 @@ func TestProblemContract(t *testing.T) {
 			status: 404, code: "NOT_FOUND", typeSuffix: "/entitlements/snapshot-not-found"},
 		{name: "404 tenant route carries tenantId", method: http.MethodGet, path: "/api/v1/tenants/" + tenant + "/entitlements", headers: admin,
 			status: 404, code: "NOT_FOUND", typeSuffix: "/entitlements/snapshot-not-found", tenantID: tenant},
-		{name: "404 unknown route", method: http.MethodGet, path: internal + "z", headers: service,
+		// Unknown path and wrong method hit global handlers — no auth required.
+		{name: "404 unknown route", method: http.MethodGet, path: internal + "z",
 			status: 404, code: "ROUTE_NOT_FOUND", typeSuffix: "/platform/not-found"},
-		{name: "405 method", method: http.MethodPatch, path: internal, headers: service,
+		{name: "405 method", method: http.MethodPatch, path: internal,
 			status: 405, code: "METHOD_NOT_ALLOWED", typeSuffix: "/platform/method-not-allowed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

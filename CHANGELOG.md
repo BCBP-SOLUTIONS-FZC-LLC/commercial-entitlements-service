@@ -6,6 +6,13 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed — platform libs bump, OWASP dependency-check gate, Swagger alignment, seed improvements (2026-12-14)
+
+- **Go dependencies** bumped to latest compatible versions (`go mod tidy`); Go toolchain remains 1.27.5.
+- **OWASP Dependency-Check** CI gate added (`.github/workflows/validate-dependencies.yml`, `.github/scripts/dependency-check.sh`): blocks on CVSS ≥ 7.0; suppressions via `config/dependency-check-suppressions.xml` with mandatory reason, owner and expiry. Complements the existing Trivy and govulncheck gates (which remain primary). False-positive suppressions added for `gabriel-vasile/mimetype` (libmagic CPE name match; pure-Go library), `modernc.org/sqlite` (SQLite C library CVEs; tool-only, not compiled into the service) and `sigs.k8s.io/yaml` (CVE-2022-3064; swag tool dep only).
+- **Swagger** UI and OpenAPI spec aligned with the org-membership standard: tags consolidated to `internal / tenant / operator / infra`; infra-tag routes added; `ServiceToken` security definition added for internal routes. `make swag` regenerated.
+- **Seed script** (`scripts/seed-master.sh`) expanded with full manual API testing coverage for all existing routes.
+
 ### Added — `GET /api/v1/operator/tenants/:id/entitlements` operator effective-set read (HLD §11.4)
 
 - Adds `GetEffectiveSetOperator` handler and registers `GET /api/v1/operator/tenants/:id/entitlements` on the operator route group (`operatorRequired` + `tenantIDGate`). Returns the same `EffectiveSetResponse` as ENT-I1 and ENT-T1 — computed limits, feature flags, trial profile, addon balance — in a single call. Closes the gap between HLD §11.4 (which listed this route in the IAM gateway catalogue) and LLD rev 1.50 (which silently dropped it without marking it as a target). Auth: `platform_operator` in `x-tenant-roles`; RLS bound from `:id` via `tenantIDGate`; read-only, no audit entry. Swagger docs regenerated. Tests: 200, 404 (snapshot not found), `custom_branding` on the wire (C-COM-6 coverage).

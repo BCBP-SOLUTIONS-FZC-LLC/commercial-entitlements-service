@@ -45,4 +45,43 @@
     <cve>CVE-2026-30244</cve>
     <cve>CVE-2026-46558</cve>
   </suppress>
+  <suppress until="2027-06-15Z">
+    <notes>False positive. These CVEs (CVE-2019-18218, CVE-2014-9653, CVE-2007-1536) target the C `file`/libmagic library. gabriel-vasile/mimetype is a pure Go MIME-type detection library with no dependency on the C libmagic library; the CPE match is by name similarity only. Owner: Commercial Team (commercial-entitlements).</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/gabriel\-vasile/mimetype@.*$</packageUrl>
+    <cve>CVE-2019-18218</cve>
+    <cve>CVE-2014-9653</cve>
+    <cve>CVE-2007-1536</cve>
+  </suppress>
+  <suppress until="2027-06-15Z">
+    <notes>In the module graph only; not compiled into commercial-entitlements (cmd/server, cmd/reconciler, cmd/worker, cmd/migrate, cmd/expiry, cmd/catalog-refresh) or any of its tests. modernc.org/sqlite is a pure-Go SQLite port pulled in transitively by tool dependencies. The CVEs target the upstream SQLite C library; the CPE match is by name. Owner: Commercial Team (commercial-entitlements).</notes>
+    <packageUrl regex="true">^pkg:golang/modernc\.org/sqlite@.*$</packageUrl>
+    <cve>CVE-2018-20506</cve>
+    <cve>CVE-2018-20505</cve>
+    <cve>CVE-2018-20346</cve>
+    <cve>CVE-2023-7104</cve>
+    <cve>CVE-2026-119586</cve>
+    <cve>CVE-2026-11824</cve>
+    <cve>CVE-2025-6965</cve>
+    <cve>CVE-2017-10989</cve>
+    <cve>CVE-2015-3414</cve>
+    <cve>CVE-2026-119373</cve>
+    <cve>CVE-2026-119374</cve>
+    <cve>CVE-2026-119379</cve>
+    <cve>CVE-2020-11655</cve>
+    <cve>CVE-2018-8740</cve>
+    <cve>CVE-2022-35737</cve>
+    <cve>CVE-2020-11656</cve>
+    <cve>CVE-2015-3717</cve>
+    <cve>CVE-2015-5895</cve>
+    <cve>CVE-2019-19646</cve>
+    <cve>CVE-2020-13630</cve>
+    <cve>CVE-2025-70873</cve>
+    <cve>CVE-2015-3416</cve>
+    <cve>CVE-2015-3415</cve>
+  </suppress>
+  <suppress until="2027-06-15Z">
+    <notes>In the module graph only; not compiled into commercial-entitlements or any of its tests. sigs.k8s.io/yaml is pulled in by github.com/swaggo/swag (a code-generation tool dependency). CVE-2022-3064 targets go-yaml v2 unsafe deserialisation; the scanner matches by CPE name. Owner: Commercial Team (commercial-entitlements).</notes>
+    <packageUrl regex="true">^pkg:golang/sigs\.k8s\.io/yaml@.*$</packageUrl>
+    <cve>CVE-2022-3064</cve>
+  </suppress>
 </suppressions>

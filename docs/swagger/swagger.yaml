@@ -486,7 +486,7 @@ info:
 paths:
     /api/v1/internal/tenants/{id}/entitlements:
         get:
-            description: 'ENT-I1: reads Valkey cache then snapshot; no recompute, no I-17 call. Admitted by x-service-token or mTLS principal.'
+            description: 'ENT-I1: reads Valkey cache then snapshot; no recompute, no I-17 call. Admitted by mTLS principal (X-Forwarded-Client-Cert).'
             parameters:
                 - description: Tenant UUID
                   in: path
@@ -543,7 +543,7 @@ paths:
                 - internal
     /api/v1/internal/tenants/{id}/entitlements/recompute:
         post:
-            description: 'ENT-I1b: triggers the 5-step recompute; cause is always manual_recompute; body ignored. Admitted by x-service-token or mTLS principal.'
+            description: 'ENT-I1b: triggers the 5-step recompute; cause is always manual_recompute; body ignored. Admitted by mTLS principal (X-Forwarded-Client-Cert).'
             parameters:
                 - description: Tenant UUID
                   in: path
@@ -1380,11 +1380,6 @@ responses:
         schema:
             $ref: '#/definitions/ProblemDetails'
 securityDefinitions:
-    ServiceToken:
-        description: In-mesh service token for internal routes (/api/v1/internal/*). Any non-empty value is accepted in dev (presence-only check); in staging/prod the value is validated at the ingress by Istio mTLS — the service itself only checks that the header is non-empty. Use any string (e.g. "test") when calling from Swagger UI in dev.
-        in: header
-        name: x-service-token
-        type: apiKey
     TenantID:
         description: Tenant UUID injected by the API gateway. Establishes the RLS scope (RLS-6). Required on tenant and operator routes.
         in: header

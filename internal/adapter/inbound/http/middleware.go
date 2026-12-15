@@ -21,8 +21,8 @@ const (
 	// entitlements on ENT-T1.
 	RoleTenantOwner    = "tenant_owner"
 	RoleTenantAdmin    = "tenant_admin"
-	headerServiceToken = "x-service-token"
 	headerServiceName  = "x-service-name"
+	headerServiceToken = "x-service-token"
 	headerXFCC         = "X-Forwarded-Client-Cert"
 	contextKeyTenantID = "tenant_id"
 )
@@ -62,27 +62,16 @@ func tenantAdminRequired() gin.HandlerFunc {
 
 // internalServiceRequired gates service-to-service internal endpoints.
 //
-// A caller is admitted when either:
-//   - it sends x-service-token (a shared secret validated at the ingress/
-//     sidecar layer; here only presence is enforced so the slot is real and
-//     can be hardened without changing handlers); or
-//   - its mTLS principal is billingPrincipal (B-2, F-2, BL-OQ-28). Billing
-//     calls ENT-I1 with its mesh identity and the CD-19 x-user-id /
-//     x-tenant-id / x-tenant-roles headers, never x-service-token. The
-//     principal is the last X-Forwarded-Client-Cert element: on an mTLS
-//     connection the Istio sidecar appends the verified peer certificate's
-//     URI there (APPEND_FORWARD), and Envoy drops the header on a non-mTLS
-//     connection, so with PeerAuthentication STRICT a caller cannot forge it.
-//     readOnlyCallers then confines that caller to GET ENT-I1.
+// A caller is admitted when its mTLS principal matches one of the configured
+// principals: billingPrincipal (B-2, F-2, BL-OQ-28), the Usage & Metering
+// principal (UM-OQ-3), or one of the ENT-I1 read callers. The principal is
+// the last X-Forwarded-Client-Cert URI element: on an mTLS connection the
+// Istio sidecar appends the verified peer certificate's URI there
+// (APPEND_FORWARD), and Envoy drops the header on a non-mTLS connection, so
+// with PeerAuthentication STRICT a caller cannot forge it.
+// readOnlyCallers confines billing and the read callers to GET ENT-I1.
 //
-// Each principal in admitted is admitted the same way: Usage & Metering's
-// (UM-OQ-3), which calls ENT-I1 and ENT-I3 with its mesh identity, and the
-// ENT-I1 read callers (readOnlyCallers confines those to GET ENT-I1).
-//
-// Without a mesh (local dev) the header is caller-controlled, exactly as
-// x-service-token presence is; the Istio AuthorizationPolicy is the
-// authoritative layer in staging and prod. Empty principals are ignored, so
-// with none set principal admission is disabled.
+// Empty principals are ignored; with none set, admission is disabled.
 func internalServiceRequired(billingPrincipal string, admitted ...string) gin.HandlerFunc {
 	principals := make([]string, 0, 1+len(admitted))
 	for _, p := range append([]string{billingPrincipal}, admitted...) {
@@ -91,10 +80,6 @@ func internalServiceRequired(billingPrincipal string, admitted ...string) gin.Ha
 		}
 	}
 	return func(c *gin.Context) {
-		if c.GetHeader(headerServiceToken) != "" {
-			c.Next()
-			return
-		}
 		if len(principals) > 0 && slices.Contains(principals, principalFromXFCC(c.GetHeader(headerXFCC))) {
 			c.Next()
 			return
@@ -104,13 +89,10 @@ func internalServiceRequired(billingPrincipal string, admitted ...string) gin.Ha
 }
 
 // drawdownCallerRequired restricts ENT-I3 (a write) to Usage & Metering's
-// mTLS principal (UM-OQ-3, Entitlements LLD §5.4). internalServiceRequired
-// admits any caller that sends a non-empty x-service-token, so on its own it
-// would let any in-mesh service record a drawdown. When umPrincipal is set,
+// mTLS principal (UM-OQ-3, Entitlements LLD §5.4). When umPrincipal is set,
 // a request whose verified X-Forwarded-Client-Cert principal is not
-// umPrincipal gets 403, whatever token it sends. Empty umPrincipal (local dev,
-// no mesh to forward the header) leaves ENT-I3 admitted as before; Helm sets
-// it only where Istio is enforced.
+// umPrincipal gets 403. Empty umPrincipal leaves ENT-I3 open to any admitted
+// internal caller; Helm sets it only where Istio is enforced.
 func drawdownCallerRequired(umPrincipal string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if umPrincipal == "" || principalFromXFCC(c.GetHeader(headerXFCC)) == umPrincipal {

@@ -466,4 +466,18 @@
     <cve>CVE-2022-3064</cve>
   </suppress>
 
+  <suppress until="2027-06-15Z">
+    <notes>In the module graph only; not compiled into commercial-entitlements or any of its tests. clickhouse/clickhouse-go and clickhouse-go-linter are Go client libraries for ClickHouse. All CVEs target the ClickHouse server application; the CPE match is cpe:2.3:a:clickhouse:clickhouse by name. Owner: Commercial Team (commercial-entitlements).</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/clickhouse/clickhouse\-go.*@.*$</packageUrl>
+    <cve>CVE-2021-43304</cve>
+    <cve>CVE-2021-43305</cve>
+    <cve>CVE-2019-16535</cve>
+    <cve>CVE-2018-14671</cve>
+    <cve>CVE-2019-16536</cve>
+    <cve>CVE-2021-42387</cve>
+    <cve>CVE-2021-42388</cve>
+    <cve>CVE-2026-111497</cve>
+    <cve>CVE-2022-44010</cve>
+  </suppress>
+
 </suppressions>

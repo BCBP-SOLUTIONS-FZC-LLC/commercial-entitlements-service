@@ -21,8 +21,8 @@
 
 | Action | Required | Notes |
 |--------|----------|-------|
-| Read effective set (ENT-I1) | Internal caller (in-mesh mTLS) | No JWT; Billing and the ENT-I1 read callers (AI team, Workflow, Notification) admitted by mTLS principal (`BILLING_CALLER_PRINCIPAL`, `ENT_I1_READ_PRINCIPALS`) and confined to GET ENT-I1; Usage & Metering (`USAGE_METERING_CALLER_PRINCIPAL`) and `x-service-token` callers also admitted |
-| Trigger recompute (ENT-I1b) | Internal caller that is not read-only (`x-service-token`, or Usage & Metering principal) | |
+| Read effective set (ENT-I1) | Internal caller (in-mesh mTLS principal) | No JWT; Billing and the ENT-I1 read callers (AI team, Workflow, Notification) admitted by mTLS principal (`BILLING_CALLER_PRINCIPAL`, `ENT_I1_READ_PRINCIPALS`) and confined to GET ENT-I1; Usage & Metering (`USAGE_METERING_CALLER_PRINCIPAL`) also admitted. `x-service-token` is not checked. |
+| Trigger recompute (ENT-I1b) | Internal caller that is not read-only (Usage & Metering mTLS principal, or any non-read-only admitted principal) | |
 | Set/remove overrides | Gateway identity headers, role `platform_operator` | Recorded in `entitlement_override_history` + AL-5 |
 | Grant/revoke addon | Gateway identity headers, role `platform_operator`; Billing only via `TenantQuotaAddOnChanged` event | Billing HTTP is confined to GET ENT-I1 (B-2) |
 | Record drawdown (ENT-I3) | Usage & Metering principal only when `USAGE_METERING_CALLER_PRINCIPAL` is set (403 otherwise) | Idempotent via request_id |

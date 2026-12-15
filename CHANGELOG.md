@@ -6,11 +6,12 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
-### Changed — platform libs bump, OWASP dependency-check gate, Swagger alignment, seed improvements (2026-12-14)
+### Changed — platform libs bump, OWASP dep-check, mTLS-only gate, Swagger alignment, seed improvements (2026-12-14 – 2026-12-15)
 
-- **Go dependencies** bumped to latest compatible versions (`go mod tidy`); Go toolchain remains 1.27.5.
-- **OWASP Dependency-Check** CI gate added (`.github/workflows/validate-dependencies.yml`, `.github/scripts/dependency-check.sh`): blocks on CVSS ≥ 7.0; suppressions via `config/dependency-check-suppressions.xml` with mandatory reason, owner and expiry. Complements the existing Trivy and govulncheck gates (which remain primary). False-positive suppressions added for `gabriel-vasile/mimetype` (libmagic CPE name match; pure-Go library), `modernc.org/sqlite` (SQLite C library CVEs; tool-only, not compiled into the service) and `sigs.k8s.io/yaml` (CVE-2022-3064; swag tool dep only).
-- **Swagger** UI and OpenAPI spec aligned with the org-membership standard: tags consolidated to `internal / tenant / operator / infra`; infra-tag routes added; `ServiceToken` security definition added for internal routes. `make swag` regenerated.
+- **Go dependencies** bumped to latest compatible versions (`go mod tidy`); Go toolchain remains 1.27.5. Platform libraries: `platform-gincommon/v2` v2.10.2, `platform-events/v2` v2.5.0, `platform-pgcommon/v2` v2.2.1, `platform-audit` v0.1.3.
+- **OWASP Dependency-Check** CI gate added (`.github/workflows/validate-dependencies.yml`, `.github/scripts/dependency-check.sh`): blocks on CVSS ≥ 7.0; suppressions in `config/dependency-check-suppressions.xml` with mandatory reason, owner and expiry (30+ tool-dep false-positive packages suppressed using the same pattern as `commercial-billing`). Complements the existing Trivy and govulncheck gates (which remain primary).
+- **`internalServiceRequired` now admits by mTLS principal only.** The `x-service-token` admission path was removed. Internal routes (`/api/v1/internal/*`) require a valid `X-Forwarded-Client-Cert` mTLS principal matching `BILLING_CALLER_PRINCIPAL`, `USAGE_METERING_CALLER_PRINCIPAL`, or `ENT_I1_READ_PRINCIPALS`; requests without a matching XFCC get `401`. The `headerServiceToken` constant and `ServiceToken` Swagger security definition were also removed. Local-dev callers that previously used `x-service-token` must now supply a matching XFCC or disable principal enforcement via empty env vars.
+- **Swagger** UI and OpenAPI spec aligned with the org-membership standard: tags consolidated to `internal / tenant / operator / infra`; `infra` tag routes added (`InfraHandler` with health/readiness/metrics probe endpoints); `@Security ServiceToken` annotations removed from all internal-route handlers; `swagger.json` now deterministically sorted (python `sort_keys=True` normalisation added to `make swag` to prevent platform-dependent key-order differences). Swagger UI serves with `X-Frame-Options: DENY`, CSP, and optional `Authorization: Bearer` gate (`DOCS_AUTH_TOKEN`).
 - **Seed script** (`scripts/seed-master.sh`) expanded with full manual API testing coverage for all existing routes.
 
 ### Added — `GET /api/v1/operator/tenants/:id/entitlements` operator effective-set read (HLD §11.4)

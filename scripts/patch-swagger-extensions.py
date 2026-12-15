@@ -31,7 +31,7 @@ TAGS = [
     {
         "name": "internal",
         "description": (
-            "In-mesh service-to-service routes — no JWT, admitted by x-service-token or mTLS principal. "
+            "In-mesh service-to-service routes — no JWT, admitted by mTLS principal (X-Forwarded-Client-Cert). "
             "ENT-I1 (GET effective set), ENT-I1b (POST recompute), "
             "ENT-I2 (GET plan definition), ENT-I3 (POST drawdown)."
         ),

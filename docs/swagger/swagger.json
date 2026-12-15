@@ -2130,7 +2130,7 @@
   "swagger": "2.0",
   "tags": [
     {
-      "description": "In-mesh service-to-service routes \u2014 no JWT, admitted by x-service-token or mTLS principal. ENT-I1 (GET effective set), ENT-I1b (POST recompute), ENT-I2 (GET plan definition), ENT-I3 (POST drawdown).",
+      "description": "In-mesh service-to-service routes \u2014 no JWT, admitted by mTLS principal (X-Forwarded-Client-Cert). ENT-I1 (GET effective set), ENT-I1b (POST recompute), ENT-I2 (GET plan definition), ENT-I3 (POST drawdown).",
       "name": "internal"
     },
     {

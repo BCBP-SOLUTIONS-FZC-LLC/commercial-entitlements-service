@@ -687,6 +687,11 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "ServiceToken": []
+                    }
+                ],
                 "summary": "Get effective entitlement set (internal)",
                 "tags": [
                     "internal"
@@ -737,6 +742,11 @@ const docTemplate = `{
                         "$ref": "#/responses/Forbidden"
                     }
                 },
+                "security": [
+                    {
+                        "ServiceToken": []
+                    }
+                ],
                 "summary": "Record a quota drawdown (internal)",
                 "tags": [
                     "internal"
@@ -776,6 +786,11 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "ServiceToken": []
+                    }
+                ],
                 "summary": "Force recompute entitlement set",
                 "tags": [
                     "internal"
@@ -824,6 +839,11 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "ServiceToken": []
+                    }
+                ],
                 "summary": "Get plan definition for the tenant's current plan (internal)",
                 "tags": [
                     "internal"
@@ -2114,20 +2134,26 @@ const docTemplate = `{
     },
     "schemes": {{ marshal .Schemes }},
     "securityDefinitions": {
+        "ServiceToken": {
+            "description": "In-mesh service token for internal routes (/api/v1/internal/*). Any non-empty value is accepted in dev (presence-only check); in staging/prod the value is validated at the ingress by Istio mTLS — the service itself only checks that the header is non-empty. Use any string (e.g. \"test\") when calling from Swagger UI in dev.",
+            "in": "header",
+            "name": "x-service-token",
+            "type": "apiKey"
+        },
         "TenantID": {
-            "description": "Tenant UUID injected by the API gateway. Establishes the RLS scope (RLS-6).",
+            "description": "Tenant UUID injected by the API gateway. Establishes the RLS scope (RLS-6). Required on tenant and operator routes.",
             "in": "header",
             "name": "x-tenant-id",
             "type": "apiKey"
         },
         "TenantRoles": {
-            "description": "Comma-separated role list. Operator routes require ` + "`" + `platform_operator` + "`" + `; tenant routes require ` + "`" + `tenant_owner` + "`" + ` or ` + "`" + `tenant_admin` + "`" + `.",
+            "description": "Comma-separated role list injected by the API gateway. Operator routes require ` + "`" + `platform_operator` + "`" + `; tenant routes require ` + "`" + `tenant_owner` + "`" + ` or ` + "`" + `tenant_admin` + "`" + `.",
             "in": "header",
             "name": "x-tenant-roles",
             "type": "apiKey"
         },
         "UserID": {
-            "description": "Authenticated user UUID injected by the API gateway.",
+            "description": "Authenticated user UUID injected by the API gateway. Required on tenant and operator routes.",
             "in": "header",
             "name": "x-user-id",
             "type": "apiKey"

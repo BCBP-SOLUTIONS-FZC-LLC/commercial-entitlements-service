@@ -33,6 +33,7 @@ func NewPlansHandler(catalogSvc port.CatalogService) *PlansHandler {
 //	@Failure	400			{object}	problem.Problem
 //	@Failure	404			{object}	problem.Problem
 //	@Failure	503			{object}	problem.Problem
+//	@Security	ServiceToken
 //	@Router		/api/v1/internal/tenants/{id}/plans/current [get]
 func (h *PlansHandler) GetCurrentPlan(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

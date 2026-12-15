@@ -13,17 +13,16 @@
 
 ### Internal routes — `/api/v1/internal/tenants/:id/`
 
-Called by in-mesh services. No JWT. `internalServiceRequired` admits a request that sends any `x-service-token`, or whose mTLS principal (last `X-Forwarded-Client-Cert` URI) is one of `BILLING_CALLER_PRINCIPAL`, `USAGE_METERING_CALLER_PRINCIPAL`, `ENT_I1_READ_PRINCIPALS` (else 401). Istio AuthorizationPolicy + NetworkPolicy are the authoritative layers in staging/prod.
+Called by in-mesh services. No JWT. `internalServiceRequired` admits a request whose mTLS principal (last `X-Forwarded-Client-Cert` URI) is one of `BILLING_CALLER_PRINCIPAL`, `USAGE_METERING_CALLER_PRINCIPAL`, `ENT_I1_READ_PRINCIPALS` (else 401). **`x-service-token` is not checked** — it was removed in favour of mTLS-only admission. Istio AuthorizationPolicy + NetworkPolicy are the authoritative layers in staging/prod.
 
 | Caller | Principal (Helm) | May call |
 |---|---|---|
-| Billing (B-2) | `cluster.local/ns/billing/sa/commercial-billing` (`billingCaller`), or `x-service-name: commercial-billing` | GET ENT-I1 only (`readOnlyCallers`, 403 elsewhere) |
+| Billing (B-2) | `cluster.local/ns/billing/sa/commercial-billing` (`billingCaller`) | GET ENT-I1 only (`readOnlyCallers`, 403 elsewhere) |
 | AI team Retrieval & Generation (C-1) | `cluster.local/ns/llm-rag/sa/llm-retrieval-generation` (`readCallers.llm-retrieval-generation`; namespace `llm-rag` pending Platform PL-11 — `tender-app` was withdrawn) | GET ENT-I1 only |
 | Notification Router + Dispatcher (C-COM-3) | `cluster.local/ns/notification/sa/notification-router`, `…/notification-dispatcher` (`readCallers`; pod labels confirmed by Notification) | GET ENT-I1 only |
 | Workflow Execution API (W-4) | `cluster.local/ns/workflow-app/sa/workflow-execution-service-api` | GET ENT-I1 only |
 | Workflow Definition (W-3) | `cluster.local/ns/workflow-app/sa/workflow-definition-service` | GET ENT-I1 only |
-| Usage & Metering (UM-OQ-3) | `cluster.local/ns/commercial/sa/commercial-usage-metering` (`usageMeteringCaller`, Istio envs only) | ENT-I1, ENT-I3 (and, not being read-only, the other internal routes) |
-| Other `x-service-token` callers (`existingCallerNamespaces`) | — | internal routes except ENT-I3 when the UM principal is set (`drawdownCallerRequired` → 403) |
+| Usage & Metering (UM-OQ-3) | `cluster.local/ns/commercial/sa/commercial-usage-metering` (`usageMeteringCaller`, Istio envs only) | ENT-I1, ENT-I3 (and other internal routes) |
 
 **ENT-I1 / ENT-T1 never compute and never call I-17:** `GetEffectiveSet` reads Valkey `ent:tenant:{id}` then the latest snapshot; no snapshot → `404` with `errorCode: NOT_FOUND` (domain `snapshot_not_found`). An unknown path is `404 ROUTE_NOT_FOUND` (wrong method `405 METHOD_NOT_ALLOWED`) — callers must tell them apart.
 

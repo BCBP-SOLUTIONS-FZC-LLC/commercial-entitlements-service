@@ -49,13 +49,14 @@ func newBindingEnv(t *testing.T) *bindingEnv {
 		WithLogger(port.NopLogger{})
 	catalogSvc := service.NewCatalogService(refundIAM{}, nil, nil).WithLogger(port.NopLogger{})
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
-		GinConfig:          gincommon.Config{ServiceName: "commercial-entitlements-binding", Domain: "commercial", Environment: "test"},
-		EntitlementHandler: httpadapter.NewEntitlementHandler(effectSvc),
-		OverrideHandler:    httpadapter.NewOverrideHandler(service.NewOverrideService(pgadapter.NewOverrideRepository(appPool), effectSvc, tx)),
-		AddonHandler:       httpadapter.NewAddonHandler(addonSvc),
-		ShortfallHandler:   httpadapter.NewShortfallHandler(addonSvc),
-		TrialHandler:       httpadapter.NewTrialHandler(service.NewTrialService(pgadapter.NewTrialRepository(appPool), effectSvc, tx)),
-		PlansHandler:       httpadapter.NewPlansHandler(catalogSvc),
+		GinConfig:              gincommon.Config{ServiceName: "commercial-entitlements-binding", Domain: "commercial", Environment: "test"},
+		EntitlementHandler:     httpadapter.NewEntitlementHandler(effectSvc),
+		OverrideHandler:        httpadapter.NewOverrideHandler(service.NewOverrideService(pgadapter.NewOverrideRepository(appPool), effectSvc, tx)),
+		AddonHandler:           httpadapter.NewAddonHandler(addonSvc),
+		ShortfallHandler:       httpadapter.NewShortfallHandler(addonSvc),
+		TrialHandler:           httpadapter.NewTrialHandler(service.NewTrialService(pgadapter.NewTrialRepository(appPool), effectSvc, tx)),
+		PlansHandler:           httpadapter.NewPlansHandler(catalogSvc),
+		UsageMeteringPrincipal: "cluster.local/ns/commercial/sa/commercial-usage-metering",
 	})
 	srv := httptest.NewServer(router.Handler())
 	t.Cleanup(srv.Close)
@@ -104,7 +105,9 @@ func (e *bindingEnv) call(t *testing.T, method, path string, body any) (int, []b
 	req, err := http.NewRequestWithContext(context.Background(), method, e.srv.URL+path, r)
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-service-token", "dev")
+	req.Header.Set("X-Forwarded-Client-Cert",
+		`By=spiffe://cluster.local/ns/commercial/sa/commercial-entitlements;`+
+			`Hash=test;Subject="";URI=spiffe://cluster.local/ns/commercial/sa/commercial-usage-metering`)
 	req.Header.Set("x-request-id", uuid.NewString())
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)

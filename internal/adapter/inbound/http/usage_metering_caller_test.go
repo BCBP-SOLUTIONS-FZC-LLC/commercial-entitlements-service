@@ -39,16 +39,13 @@ func umRouter(umPrincipal string) *Router {
 	})
 }
 
-func drawdownRequest(xfcc, token string) *http.Request {
+func drawdownRequest(xfcc string) *http.Request {
 	body := `{"request_id":"` + uuid.NewString() + `","limit_key":"llm_token_quota_monthly","tokens":100}`
 	req := httptest.NewRequest(http.MethodPost,
 		"/api/v1/internal/tenants/"+uuid.NewString()+"/entitlements/drawdown", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if xfcc != "" {
 		req.Header.Set(headerXFCC, xfcc)
-	}
-	if token != "" {
-		req.Header.Set(headerServiceToken, token)
 	}
 	return req
 }
@@ -60,52 +57,42 @@ func serve(r *Router, req *http.Request) *httptest.ResponseRecorder {
 }
 
 func TestENTI3_UsageMeteringPrincipal_Admitted(t *testing.T) {
-	for name, token := range map[string]string{"principal only": "", "principal and token": "t"} {
-		w := serve(umRouter(testUMPrincipal), drawdownRequest(umXFCC, token))
-		assert.NotEqual(t, http.StatusUnauthorized, w.Code, name)
-		assert.NotEqual(t, http.StatusForbidden, w.Code, name)
-	}
+	w := serve(umRouter(testUMPrincipal), drawdownRequest(umXFCC))
+	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
+	assert.NotEqual(t, http.StatusForbidden, w.Code)
 }
 
-// The UM-OQ-3 "done when": a caller without the principal gets 403 on ENT-I3,
-// even when it sends x-service-token.
-func TestENTI3_TokenWithoutPrincipal_403(t *testing.T) {
-	w := serve(umRouter(testUMPrincipal), drawdownRequest("", "t"))
-	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+// UM-OQ-3: a caller with no XFCC is not admitted at all (401).
+func TestENTI3_NoXFCC_401(t *testing.T) {
+	w := serve(umRouter(testUMPrincipal), drawdownRequest(""))
+	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
 }
 
-func TestENTI3_OtherPrincipalWithToken_403(t *testing.T) {
-	w := serve(umRouter(testUMPrincipal), drawdownRequest(otherCommercialXFCC, "t"))
-	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+// UM-OQ-3: an XFCC that is not in the admitted list is rejected before ENT-I3 (401).
+func TestENTI3_UnadmittedPrincipal_401(t *testing.T) {
+	w := serve(umRouter(testUMPrincipal), drawdownRequest(otherCommercialXFCC))
+	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
 }
 
 // Only the last (verified) XFCC element counts.
 func TestENTI3_ForgedEarlierElement_403(t *testing.T) {
 	xfcc := `URI=spiffe://cluster.local/ns/commercial/sa/commercial-usage-metering,` + otherCommercialXFCC
-	w := serve(umRouter(testUMPrincipal), drawdownRequest(xfcc, "t"))
-	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	w := serve(umRouter(testUMPrincipal), drawdownRequest(xfcc))
+	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
 }
 
-func TestENTI3_NoPrincipalNoToken_401(t *testing.T) {
-	w := serve(umRouter(testUMPrincipal), drawdownRequest("", ""))
+func TestENTI3_NoXFCC_NoPrincipal_401(t *testing.T) {
+	w := serve(umRouter(testUMPrincipal), drawdownRequest(""))
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
 // Billing stays confined to GET ENT-I1 (readOnlyCallers runs first).
 func TestENTI3_BillingPrincipal_403(t *testing.T) {
-	w := serve(umRouter(testUMPrincipal), drawdownRequest(billingXFCC, ""))
+	w := serve(umRouter(testUMPrincipal), drawdownRequest(billingXFCC))
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
-// Unset principal (local dev, no mesh): ENT-I3 keeps its previous admission.
-func TestENTI3_PrincipalUnset_TokenAdmitted(t *testing.T) {
-	w := serve(umRouter(""), drawdownRequest("", "t"))
-	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
-	assert.NotEqual(t, http.StatusForbidden, w.Code)
-}
-
-// Usage & Metering's principal also reads ENT-I1 without a token; the ENT-I3
-// restriction does not spill onto other internal routes for token callers.
+// Usage & Metering's principal also reads ENT-I1 and other internal routes.
 func TestUsageMeteringPrincipal_OtherInternalRoutes(t *testing.T) {
 	r := umRouter(testUMPrincipal)
 	tenant := uuid.NewString()
@@ -115,7 +102,7 @@ func TestUsageMeteringPrincipal_OtherInternalRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusOK, serve(r, req).Code)
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/"+tenant+"/plans/current", nil)
-	req.Header.Set(headerServiceToken, "t")
+	req.Header.Set(headerXFCC, umXFCC)
 	w := serve(r, req)
 	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
 	assert.NotEqual(t, http.StatusForbidden, w.Code)
@@ -127,27 +114,24 @@ func TestENTI3_EncodedSlash_NotRouted(t *testing.T) {
 	for _, um := range []string{testUMPrincipal, ""} {
 		req := httptest.NewRequest(http.MethodPost,
 			"/api/v1/internal/tenants/"+uuid.NewString()+"/entitlements%2Fdrawdown", strings.NewReader(`{}`))
-		req.Header.Set(headerServiceToken, "t")
-		req.Header.Set(headerXFCC, otherCommercialXFCC)
+		// No-route cases hit the global NoRoute handler — no auth required.
 		assert.Equal(t, http.StatusNotFound, serve(umRouter(um), req).Code, "principal %q", um)
 	}
 }
 
 // A known route with an unsupported method answers 405 as a problem (the
-// P7-ERR-003 e2e case); an unknown path, including an encoded-slash variant
-// of ENT-I3, still answers 404.
+// P7-ERR-003 e2e case); an unknown path still answers 404. Both hit global
+// handlers — no auth required.
 func TestRouter_MethodNotAllowed(t *testing.T) {
 	r := umRouter(testUMPrincipal)
 	tenant := uuid.NewString()
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/internal/tenants/"+tenant+"/entitlements", nil)
-	req.Header.Set(headerServiceToken, "t")
 	w := serve(r, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 	assert.Contains(t, w.Header().Get("Content-Type"), "application/problem+json")
 	assert.Contains(t, w.Header().Get("Allow"), http.MethodGet)
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/internal/tenants/"+tenant+"/no-such-route", nil)
-	req.Header.Set(headerServiceToken, "t")
 	assert.Equal(t, http.StatusNotFound, serve(r, req).Code)
 }

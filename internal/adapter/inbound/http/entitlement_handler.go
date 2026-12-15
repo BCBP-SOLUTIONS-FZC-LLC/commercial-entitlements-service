@@ -23,7 +23,8 @@ func NewEntitlementHandler(effectSvc port.EffectiveSetService) *EntitlementHandl
 // Called by internal services to retrieve the latest effective set.
 //
 //	@Summary		Get effective entitlement set (internal)
-//	@Tags			entitlements
+//	@Description	ENT-I1: reads Valkey cache then snapshot; no recompute, no I-17 call. Admitted by mTLS principal (X-Forwarded-Client-Cert).
+//	@Tags			internal
 //	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
 //	@Success		200		{object}	EffectiveSetResponse
@@ -42,10 +43,14 @@ func (h *EntitlementHandler) GetEffectiveSetInternal(c *gin.Context) {
 // Called by the tenant's own authenticated session.
 //
 //	@Summary		Get effective entitlement set (tenant)
-//	@Tags			entitlements
+//	@Description	ENT-T1: x-tenant-id must equal :id (tenantAdminRequired); role tenant_owner or tenant_admin.
+//	@Tags			tenant
 //	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
 //	@Success		200		{object}	EffectiveSetResponse
+//	@Security		UserID
+//	@Security		TenantID
+//	@Security		TenantRoles
 //	@Router			/api/v1/tenants/{id}/entitlements [get]
 func (h *EntitlementHandler) GetEffectiveSetTenant(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -61,10 +66,14 @@ func (h *EntitlementHandler) GetEffectiveSetTenant(c *gin.Context) {
 // Allows a platform operator to read a tenant's current effective set.
 //
 //	@Summary		Get effective entitlement set (operator)
-//	@Tags			entitlements
+//	@Description	Operator read of any tenant's effective set; read-only, no recompute, no audit entry (HLD §11.4).
+//	@Tags			operator
 //	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
 //	@Success		200		{object}	EffectiveSetResponse
+//	@Security		UserID
+//	@Security		TenantID
+//	@Security		TenantRoles
 //	@Router			/api/v1/operator/tenants/{id}/entitlements [get]
 func (h *EntitlementHandler) GetEffectiveSetOperator(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -80,7 +89,8 @@ func (h *EntitlementHandler) GetEffectiveSetOperator(c *gin.Context) {
 // Triggers a full recomputation of the tenant's effective set.
 //
 //	@Summary		Force recompute entitlement set
-//	@Tags			entitlements
+//	@Description	ENT-I1b: triggers the 5-step recompute; cause is always manual_recompute; body ignored. Admitted by mTLS principal (X-Forwarded-Client-Cert).
+//	@Tags			internal
 //	@Produce		json,application/problem+json
 //	@Param			id		path	string	true	"Tenant UUID"
 //	@Success		200		{object}	EffectiveSetResponse

@@ -653,7 +653,7 @@ const docTemplate = `{
     "info": {
         "contact": {
             "email": "sharmila.dayalan@bcbpsolutions.com",
-            "name": "BCBP Solutions Platform Team"
+            "name": "BCBP Solutions"
         },
         "description": "{{escape .Description}}",
         "license": {
@@ -665,6 +665,7 @@ const docTemplate = `{
     "paths": {
         "/api/v1/internal/tenants/{id}/entitlements": {
             "get": {
+                "description": "ENT-I1: reads Valkey cache then snapshot; no recompute, no I-17 call. Admitted by mTLS principal (X-Forwarded-Client-Cert).",
                 "parameters": [
                     {
                         "description": "Tenant UUID",
@@ -688,7 +689,7 @@ const docTemplate = `{
                 },
                 "summary": "Get effective entitlement set (internal)",
                 "tags": [
-                    "entitlements"
+                    "internal"
                 ]
             }
         },
@@ -744,6 +745,7 @@ const docTemplate = `{
         },
         "/api/v1/internal/tenants/{id}/entitlements/recompute": {
             "post": {
+                "description": "ENT-I1b: triggers the 5-step recompute; cause is always manual_recompute; body ignored. Admitted by mTLS principal (X-Forwarded-Client-Cert).",
                 "parameters": [
                     {
                         "description": "Tenant UUID",
@@ -776,7 +778,7 @@ const docTemplate = `{
                 },
                 "summary": "Force recompute entitlement set",
                 "tags": [
-                    "entitlements"
+                    "internal"
                 ]
             }
         },
@@ -848,9 +850,20 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "List all cached plan codes",
                 "tags": [
-                    "plans"
+                    "operator"
                 ]
             }
         },
@@ -895,9 +908,20 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Refresh a plan definition from IAM and warm local cache",
                 "tags": [
-                    "plans"
+                    "operator"
                 ]
             }
         },
@@ -938,14 +962,26 @@ const docTemplate = `{
                         "$ref": "#/responses/BadRequest"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "List quota shortfalls across tenants (ENT-O6)",
                 "tags": [
-                    "shortfalls"
+                    "operator"
                 ]
             }
         },
         "/api/v1/operator/tenants/{id}/entitlements": {
             "get": {
+                "description": "Operator read of any tenant's effective set; read-only, no recompute, no audit entry (HLD §11.4).",
                 "parameters": [
                     {
                         "description": "Tenant UUID",
@@ -967,9 +1003,20 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Get effective entitlement set (operator)",
                 "tags": [
-                    "entitlements"
+                    "operator"
                 ]
             }
         },
@@ -1005,9 +1052,20 @@ const docTemplate = `{
                         "$ref": "#/responses/NotFound"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "List quota addon packs",
                 "tags": [
-                    "addons"
+                    "operator"
                 ]
             },
             "post": {
@@ -1053,9 +1111,20 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Grant a quota addon pack",
                 "tags": [
-                    "addons"
+                    "operator"
                 ]
             }
         },
@@ -1094,9 +1163,20 @@ const docTemplate = `{
                         "$ref": "#/responses/BadRequest"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "List quota drawdown records",
                 "tags": [
-                    "addons"
+                    "operator"
                 ]
             }
         },
@@ -1135,9 +1215,20 @@ const docTemplate = `{
                         "$ref": "#/responses/BadRequest"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "List one tenant's quota shortfalls",
                 "tags": [
-                    "shortfalls"
+                    "operator"
                 ]
             }
         },
@@ -1184,9 +1275,20 @@ const docTemplate = `{
                         "$ref": "#/responses/NotFound"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Remove a quota addon pack",
                 "tags": [
-                    "addons"
+                    "operator"
                 ]
             }
         },
@@ -1219,9 +1321,20 @@ const docTemplate = `{
                         "$ref": "#/responses/BadRequest"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "List active overrides for a tenant",
                 "tags": [
-                    "overrides"
+                    "operator"
                 ]
             }
         },
@@ -1251,9 +1364,20 @@ const docTemplate = `{
                         "$ref": "#/responses/NotFound"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Remove a limit override",
                 "tags": [
-                    "overrides"
+                    "operator"
                 ]
             },
             "get": {
@@ -1288,9 +1412,20 @@ const docTemplate = `{
                         "$ref": "#/responses/NotFound"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Get a single active override",
                 "tags": [
-                    "overrides"
+                    "operator"
                 ]
             },
             "put": {
@@ -1343,9 +1478,20 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Set or update a limit override",
                 "tags": [
-                    "overrides"
+                    "operator"
                 ]
             }
         },
@@ -1385,9 +1531,20 @@ const docTemplate = `{
                         "$ref": "#/responses/BadRequest"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Get override history for a limit key",
                 "tags": [
-                    "overrides"
+                    "operator"
                 ]
             }
         },
@@ -1417,9 +1574,20 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "List trial-scoped limit overrides",
                 "tags": [
-                    "trial"
+                    "operator"
                 ]
             }
         },
@@ -1449,9 +1617,20 @@ const docTemplate = `{
                         "$ref": "#/responses/NotFound"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Remove a trial-scoped limit override",
                 "tags": [
-                    "trial"
+                    "operator"
                 ]
             },
             "put": {
@@ -1504,9 +1683,20 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Set a trial-scoped limit override",
                 "tags": [
-                    "trial"
+                    "operator"
                 ]
             }
         },
@@ -1529,9 +1719,20 @@ const docTemplate = `{
                         "$ref": "#/responses/NotFound"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Purge all trial data for a tenant",
                 "tags": [
-                    "trial"
+                    "operator"
                 ]
             },
             "get": {
@@ -1559,9 +1760,20 @@ const docTemplate = `{
                         "$ref": "#/responses/NotFound"
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Get the current trial profile assignment",
                 "tags": [
-                    "trial"
+                    "operator"
                 ]
             },
             "put": {
@@ -1607,9 +1819,20 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Assign or update a trial profile",
                 "tags": [
-                    "trial"
+                    "operator"
                 ]
             }
         },
@@ -1677,14 +1900,26 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Review or resolve a quota shortfall (ENT-O7)",
                 "tags": [
-                    "shortfalls"
+                    "operator"
                 ]
             }
         },
         "/api/v1/tenants/{id}/entitlements": {
             "get": {
+                "description": "ENT-T1: x-tenant-id must equal :id (tenantAdminRequired); role tenant_owner or tenant_admin.",
                 "parameters": [
                     {
                         "description": "Tenant UUID",
@@ -1706,9 +1941,123 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ],
                 "summary": "Get effective entitlement set (tenant)",
                 "tags": [
-                    "entitlements"
+                    "tenant"
+                ]
+            }
+        },
+        "/asyncapi.yaml": {
+            "get": {
+                "description": "Returns the embedded AsyncAPI 3.0 specification for all events produced and consumed by this service. Always available — not gated by DOCS_ENABLED.",
+                "produces": [
+                    "application/yaml"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "AsyncAPI YAML",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "summary": "AsyncAPI spec (YAML)",
+                "tags": [
+                    "infra"
+                ]
+            }
+        },
+        "/healthz": {
+            "get": {
+                "description": "Always returns 200 {\"status\":\"ok\"}. Kubernetes liveness probe — not wired to any dependency; use /readyz for dependency health.",
+                "produces": [
+                    "application/json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "{\"status\":\"ok\"}",
+                        "schema": {
+                            "additionalProperties": {
+                                "type": "string"
+                            },
+                            "type": "object"
+                        }
+                    }
+                },
+                "summary": "Liveness probe",
+                "tags": [
+                    "infra"
+                ]
+            }
+        },
+        "/livez": {
+            "get": {
+                "description": "Returns 200 when all registered liveness checks pass (e.g. the AL-5 audit runner is alive). Returns 503 when any check fails.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "{\"status\":\"ok\"}",
+                        "schema": {
+                            "additionalProperties": {
+                                "type": "string"
+                            },
+                            "type": "object"
+                        }
+                    },
+                    "503": {
+                        "description": "liveness check failed",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
+                    }
+                },
+                "summary": "Liveness deep check",
+                "tags": [
+                    "infra"
+                ]
+            }
+        },
+        "/readyz": {
+            "get": {
+                "description": "Returns 200 when Postgres, Valkey and all SQS consumers are healthy. Returns 503 NOT_READY with a \"dependency\" extension field naming the failing check when any dependency is unhealthy.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "{\"status\":\"ok\"}",
+                        "schema": {
+                            "additionalProperties": {
+                                "type": "string"
+                            },
+                            "type": "object"
+                        }
+                    },
+                    "503": {
+                        "description": "dependency unhealthy — extension field names the check",
+                        "schema": {
+                            "$ref": "#/definitions/ProblemDetails"
+                        }
+                    }
+                },
+                "summary": "Readiness probe",
+                "tags": [
+                    "infra"
                 ]
             }
         }
@@ -1766,19 +2115,19 @@ const docTemplate = `{
     "schemes": {{ marshal .Schemes }},
     "securityDefinitions": {
         "TenantID": {
-            "description": "Tenant UUID injected by the API gateway. Establishes the RLS scope (RLS-6).",
+            "description": "Tenant UUID injected by the API gateway. Establishes the RLS scope (RLS-6). Required on tenant and operator routes.",
             "in": "header",
             "name": "x-tenant-id",
             "type": "apiKey"
         },
         "TenantRoles": {
-            "description": "Comma-separated role list. Operator routes require ` + "`" + `platform_operator` + "`" + `; internal routes require ` + "`" + `iam-system` + "`" + `.",
+            "description": "Comma-separated role list injected by the API gateway. Operator routes require ` + "`" + `platform_operator` + "`" + `; tenant routes require ` + "`" + `tenant_owner` + "`" + ` or ` + "`" + `tenant_admin` + "`" + `.",
             "in": "header",
             "name": "x-tenant-roles",
             "type": "apiKey"
         },
         "UserID": {
-            "description": "Authenticated user UUID. Use ` + "`" + `iam-system` + "`" + ` for in-mesh service calls on ` + "`" + `/api/v1/internal/*` + "`" + `.",
+            "description": "Authenticated user UUID injected by the API gateway. Required on tenant and operator routes.",
             "in": "header",
             "name": "x-user-id",
             "type": "apiKey"
@@ -1787,43 +2136,19 @@ const docTemplate = `{
     "swagger": "2.0",
     "tags": [
         {
-            "description": "In-mesh service-to-service routes. ENT-I1: GET/POST /api/v1/internal/tenants/:id/entitlements, ENT-I2: GET .../plans/current, ENT-I3: POST .../entitlements/drawdown.",
+            "description": "In-mesh service-to-service routes — no JWT, admitted by mTLS principal (X-Forwarded-Client-Cert). ENT-I1 (GET effective set), ENT-I1b (POST recompute), ENT-I2 (GET plan definition), ENT-I3 (POST drawdown).",
             "name": "internal"
         },
         {
-            "description": "Tenant-scoped read routes (JWT required). ENT-T1: GET /api/v1/tenants/:id/entitlements.",
+            "description": "Tenant-scoped routes — JWT required, x-tenant-roles: tenant_owner or tenant_admin, x-tenant-id must equal :id. ENT-T1: GET /api/v1/tenants/:id/entitlements.",
             "name": "tenant"
         },
         {
-            "description": "Platform operator routes (platform_operator role). ENT-O1..O7: manual overrides, trial profiles, quota addons, shortfall resolution, plan catalog management.",
+            "description": "Platform operator routes — JWT required, x-tenant-roles: platform_operator. Covers effective set read · overrides (ENT-O1/O2) · trial profile (ENT-O3/O4) · addon packs (ENT-O5) · shortfalls (ENT-O6/O7) · plan catalog.",
             "name": "operator"
         },
         {
-            "description": "Manual entitlement override management. ENT-O2: GET/PUT/DELETE /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey.",
-            "name": "overrides"
-        },
-        {
-            "description": "Quota addon pack management. ENT-O5: GET/POST/DELETE /api/v1/operator/tenants/:id/entitlements/addons.",
-            "name": "addons"
-        },
-        {
-            "description": "Quota shortfalls (ENT-D11). ENT-O6: GET /operator/quota-addon-shortfalls (all tenants) and GET .../entitlements/addons/shortfalls (one tenant); ENT-O7: PATCH .../quota-addon-shortfalls/:shortfall_id.",
-            "name": "shortfalls"
-        },
-        {
-            "description": "Trial profile and override management. ENT-O3: PUT/GET/DELETE .../trial-profile, ENT-O4: PUT/GET/DELETE .../trial-overrides/:limitKey.",
-            "name": "trial"
-        },
-        {
-            "description": "Plan catalog. GET /api/v1/operator/plans, POST .../plans/:planCode/refresh.",
-            "name": "plans"
-        },
-        {
-            "description": "Entitlement snapshot reads and recompute triggers.",
-            "name": "entitlements"
-        },
-        {
-            "description": "Health checks and operational endpoints (unauthenticated).",
+            "description": "Health probes and observability — unauthenticated. GET /healthz · /readyz · /livez · /asyncapi.yaml.",
             "name": "infra"
         }
     ]

@@ -23,7 +23,7 @@
 // @description
 // @description    Every mutation echoes `record_version` for optimistic-locking (CONC-1).
 //
-// @contact.name   BCBP Solutions Platform Team
+// @contact.name   BCBP Solutions
 // @contact.email  sharmila.dayalan@bcbpsolutions.com
 //
 // @license.name   Proprietary
@@ -31,41 +31,33 @@
 // @host      localhost:8080
 // @BasePath  /
 //
-// @securityDefinitions.apikey TenantID
-// @in                         header
-// @name                       x-tenant-id
-// @description                Tenant UUID injected by the API gateway. Establishes the RLS scope (RLS-6).
-//
 // @securityDefinitions.apikey UserID
 // @in                         header
 // @name                       x-user-id
-// @description                Authenticated user UUID. Use `iam-system` for in-mesh service calls on `/api/v1/internal/*`.
+// @description                Authenticated user UUID injected by the API gateway. Required on tenant and operator routes.
+//
+// @securityDefinitions.apikey TenantID
+// @in                         header
+// @name                       x-tenant-id
+// @description                Tenant UUID injected by the API gateway. Establishes the RLS scope (RLS-6). Required on tenant and operator routes.
 //
 // @securityDefinitions.apikey TenantRoles
 // @in                         header
 // @name                       x-tenant-roles
-// @description                Comma-separated role list. Operator routes require `platform_operator`; internal routes require `iam-system`.
+// @description                Comma-separated role list injected by the API gateway. Operator routes require `platform_operator`; tenant routes require `tenant_owner` or `tenant_admin`.
 //
 // Tag order defines the display order in Swagger UI (tagsSorter: identity function in swagger_initializer.js).
+// Four groups mirror the three route prefixes plus health probes.
 //
 // @tag.name         internal
-// @tag.description  In-mesh service-to-service calls (ENT-I1..ENT-I3)
+// @tag.description  In-mesh service-to-service routes — no JWT, admitted by mTLS principal (X-Forwarded-Client-Cert). ENT-I1 (GET effective set), ENT-I1b (POST recompute), ENT-I2 (GET plan), ENT-I3 (POST drawdown).
 //
-// @tag.name         entitlements
-// @tag.description  Effective entitlement set — read and recompute (ENT-I1, ENT-T1)
+// @tag.name         tenant
+// @tag.description  Tenant-scoped routes — JWT required, x-tenant-roles: tenant_owner or tenant_admin, x-tenant-id must equal :id. ENT-T1 (GET effective set).
 //
-// @tag.name         overrides
-// @tag.description  Operator manual limit overrides (ENT-O1, ENT-O2)
+// @tag.name         operator
+// @tag.description  Platform operator routes — JWT required, x-tenant-roles: platform_operator. Effective set read · overrides (ENT-O1/O2) · trial profile (ENT-O3/O4) · addon packs (ENT-O5) · shortfalls (ENT-O6/O7) · plan catalog.
 //
-// @tag.name         addons
-// @tag.description  Quota addon packs and drawdown recording (ENT-O5, ENT-I3)
-//
-// @tag.name         shortfalls
-// @tag.description  Quota shortfall raise and resolution (ENT-O6, ENT-O7)
-//
-// @tag.name         trial
-// @tag.description  Trial profile assignment and trial-scoped overrides (ENT-O3, ENT-O4)
-//
-// @tag.name         plans
-// @tag.description  Plan catalog read-through and cache refresh
+// @tag.name         infra
+// @tag.description  Health probes and observability — unauthenticated. GET /healthz · /readyz · /livez · /asyncapi.yaml.
 package main

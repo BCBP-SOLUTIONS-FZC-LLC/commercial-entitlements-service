@@ -8,7 +8,7 @@
 //   - Postgres 19 testcontainer per test (own schema migration)
 //   - Full real Postgres-backed services (snapshot, addon, override, trial repos)
 //   - Fake outbound clients: IAM client, Valkey cache, Temporal starter
-//   - Internal routes use x-service-token header (no JWT needed)
+//   - Internal routes admitted by X-Forwarded-Client-Cert (mTLS principal)
 //   - Health/readiness routes need no auth
 //   - Operator routes use gincommon header format (x-user-id, x-tenant-id,
 //     x-tenant-roles) — ProtectedMiddlewares validates format, not crypto
@@ -44,7 +44,9 @@ import (
 func init() { gin.SetMode(gin.TestMode) }
 
 const (
-	e2eServiceToken = "e2e-internal-token"
+	e2eUMPrincipal = "cluster.local/ns/commercial/sa/commercial-usage-metering"
+	e2eUMXFCC      = `By=spiffe://cluster.local/ns/commercial/sa/commercial-entitlements;` +
+		`Hash=e2e;Subject="";URI=spiffe://` + e2eUMPrincipal
 	e2eOperatorRole = "platform_operator"
 )
 
@@ -151,13 +153,14 @@ func buildE2ERouter(appPool *pgcommon.Pool, _ uuid.UUID) *httpadapter.Router {
 	}
 
 	return httpadapter.NewRouter(httpadapter.RouterConfig{
-		GinConfig:          ginCfg,
-		EntitlementHandler: httpadapter.NewEntitlementHandler(effectSvc),
-		OverrideHandler:    httpadapter.NewOverrideHandler(overrideSvc),
-		AddonHandler:       httpadapter.NewAddonHandler(addonSvc),
-		ShortfallHandler:   httpadapter.NewShortfallHandler(addonSvc),
-		TrialHandler:       httpadapter.NewTrialHandler(trialSvc),
-		PlansHandler:       httpadapter.NewPlansHandler(catalogSvc),
+		GinConfig:              ginCfg,
+		EntitlementHandler:     httpadapter.NewEntitlementHandler(effectSvc),
+		OverrideHandler:        httpadapter.NewOverrideHandler(overrideSvc),
+		AddonHandler:           httpadapter.NewAddonHandler(addonSvc),
+		ShortfallHandler:       httpadapter.NewShortfallHandler(addonSvc),
+		TrialHandler:           httpadapter.NewTrialHandler(trialSvc),
+		PlansHandler:           httpadapter.NewPlansHandler(catalogSvc),
+		UsageMeteringPrincipal: e2eUMPrincipal,
 	})
 }
 
@@ -199,9 +202,9 @@ func unmarshalBody(t *testing.T, body []byte, v any) {
 	require.NoError(t, json.Unmarshal(body, v))
 }
 
-// serviceHeaders returns headers for internal service routes.
+// serviceHeaders returns headers for internal service routes (UM mTLS principal).
 func serviceHeaders() map[string]string {
-	return map[string]string{"x-service-token": e2eServiceToken}
+	return map[string]string{"X-Forwarded-Client-Cert": e2eUMXFCC}
 }
 
 // operatorHeaders returns gincommon identity headers for operator routes.

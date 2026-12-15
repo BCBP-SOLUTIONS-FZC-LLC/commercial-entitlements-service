@@ -49,12 +49,15 @@ func parseShortfallStatus(c *gin.Context, def []domain.ShortfallStatus) ([]domai
 // one tenant's shortfalls, newest first.
 //
 //	@Summary	List one tenant's quota shortfalls
-//	@Tags		shortfalls
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		id		path		string	true	"Tenant UUID"
 //	@Param		status	query		string	false	"Filter by status (open, under_review, resolved)"
 //	@Success	200		{array}		ShortfallResponse
 //	@Failure	400		{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons/shortfalls [get]
 func (h *ShortfallHandler) List(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -80,13 +83,16 @@ func (h *ShortfallHandler) List(c *gin.Context) {
 // previous page.
 //
 //	@Summary	List quota shortfalls across tenants (ENT-O6)
-//	@Tags		shortfalls
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		status	query		string	false	"open (default), under_review or resolved"
 //	@Param		limit	query		int		false	"Page size, 1..200 (default 50)"
 //	@Param		cursor	query		string	false	"next_cursor from the previous page"
 //	@Success	200		{object}	ShortfallPageResponse
 //	@Failure	400		{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/quota-addon-shortfalls [get]
 func (h *ShortfallHandler) ListAllTenants(c *gin.Context) {
 	statuses, ok := parseShortfallStatus(c, []domain.ShortfallStatus{domain.ShortfallStatusOpen})
@@ -172,7 +178,7 @@ func parseIfMatch(h string) (int64, bool) {
 // shortfall_already_resolved, which also makes a retried resolve safe.
 //
 //	@Summary	Review or resolve a quota shortfall (ENT-O7)
-//	@Tags		shortfalls
+//	@Tags		operator
 //	@Accept		json
 //	@Produce	json,application/problem+json
 //	@Param		id				path		string					true	"Tenant UUID"
@@ -184,6 +190,9 @@ func parseIfMatch(h string) (int64, bool) {
 //	@Failure	404				{object}	problem.Problem
 //	@Failure	409				{object}	problem.Problem
 //	@Failure	413				{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/quota-addon-shortfalls/{shortfall_id} [patch]
 func (h *ShortfallHandler) Resolve(c *gin.Context) {
 	shortfallID, err := uuid.Parse(c.Param("shortfall_id"))

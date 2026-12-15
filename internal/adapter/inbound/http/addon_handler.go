@@ -27,12 +27,15 @@ func NewAddonHandler(addonSvc port.AddonService) *AddonHandler {
 // List handles GET /api/v1/operator/tenants/:id/entitlements/addons (ENT-O5).
 //
 //	@Summary	List quota addon packs
-//	@Tags		addons
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		id	path		string	true	"Tenant UUID"
 //	@Success	200	{array}		AddonResponse
 //	@Failure	400	{object}	problem.Problem
 //	@Failure	404	{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons [get]
 func (h *AddonHandler) List(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -51,7 +54,7 @@ func (h *AddonHandler) List(c *gin.Context) {
 // Add handles POST /api/v1/operator/tenants/:id/entitlements/addons.
 //
 //	@Summary	Grant a quota addon pack
-//	@Tags		addons
+//	@Tags		operator
 //	@Accept		json
 //	@Produce	json,application/problem+json
 //	@Param		id		path		string			true	"Tenant UUID"
@@ -59,6 +62,9 @@ func (h *AddonHandler) List(c *gin.Context) {
 //	@Success	201		{object}	AddonResponse
 //	@Failure	400		{object}	problem.Problem
 //	@Failure	413		{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons [post]
 func (h *AddonHandler) Add(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -89,7 +95,7 @@ func (h *AddonHandler) Add(c *gin.Context) {
 // Remove handles DELETE /api/v1/operator/tenants/:id/entitlements/addons/:addonId.
 //
 //	@Summary	Remove a quota addon pack
-//	@Tags		addons
+//	@Tags		operator
 //	@Accept		json
 //	@Param		id		path	string							true	"Tenant UUID"
 //	@Param		addonId	path	string							true	"Addon UUID"
@@ -97,6 +103,9 @@ func (h *AddonHandler) Add(c *gin.Context) {
 //	@Success	204
 //	@Failure	400		{object}	problem.Problem
 //	@Failure	404		{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons/{addonId} [delete]
 func (h *AddonHandler) Remove(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -132,12 +141,15 @@ func (h *AddonHandler) Remove(c *gin.Context) {
 // ListDrawdowns handles GET /api/v1/operator/tenants/:id/entitlements/addons/drawdowns.
 //
 //	@Summary	List quota drawdown records
-//	@Tags		addons
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		id			path		string	true	"Tenant UUID"
 //	@Param		limit_key	query		string	false	"Filter by limit key"
 //	@Success	200			{array}		DrawdownResponse
 //	@Failure	400			{object}	problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/addons/drawdowns [get]
 func (h *AddonHandler) ListDrawdowns(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -172,7 +184,7 @@ func (h *AddonHandler) ListDrawdowns(c *gin.Context) {
 //	@Param		body	body		RecordDrawdownBody	true	"Drawdown request"
 //	@Success	201		{object}	DrawdownResponse
 //	@Failure	400		{object}	problem.Problem
-//	@Failure	401		{object}	problem.Problem	"No x-service-token and no admitted mTLS principal"
+//	@Failure	401		{object}	problem.Problem	"No admitted mTLS principal (X-Forwarded-Client-Cert)"
 //	@Failure	403		{object}	problem.Problem	"Caller is not commercial-usage-metering (UM-OQ-3)"
 //	@Router		/api/v1/internal/tenants/{id}/entitlements/drawdown [post]
 func (h *AddonHandler) RecordDrawdownInternal(c *gin.Context) {

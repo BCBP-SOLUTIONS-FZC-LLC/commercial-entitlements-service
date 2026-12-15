@@ -25,7 +25,7 @@ func NewTrialHandler(trialSvc port.TrialService) *TrialHandler {
 // AssignProfile handles PUT /api/v1/operator/tenants/:id/entitlements/trial-profile (ENT-O3).
 //
 //	@Summary	Assign or update a trial profile
-//	@Tags		trial
+//	@Tags		operator
 //	@Accept		json
 //	@Produce	json,application/problem+json
 //	@Param		id		path		string					true	"Tenant UUID"
@@ -33,6 +33,9 @@ func NewTrialHandler(trialSvc port.TrialService) *TrialHandler {
 //	@Success	200		{object}	TrialAssignmentResponse
 //	@Failure	400		{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Failure	413		{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-profile [put]
 func (h *TrialHandler) AssignProfile(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -64,7 +67,7 @@ func (h *TrialHandler) AssignProfile(c *gin.Context) {
 // SetOverride handles PUT /api/v1/operator/tenants/:id/entitlements/trial-overrides/:limitKey (ENT-O4).
 //
 //	@Summary	Set a trial-scoped limit override
-//	@Tags		trial
+//	@Tags		operator
 //	@Accept		json
 //	@Produce	json,application/problem+json
 //	@Param		id			path		string					true	"Tenant UUID"
@@ -73,6 +76,9 @@ func (h *TrialHandler) AssignProfile(c *gin.Context) {
 //	@Success	200			{object}	TrialOverrideResponse
 //	@Failure	400			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
 //	@Failure	413			{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-overrides/{limitKey} [put]
 func (h *TrialHandler) SetOverride(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -106,11 +112,14 @@ func (h *TrialHandler) SetOverride(c *gin.Context) {
 // RemoveOverride handles DELETE /api/v1/operator/tenants/:id/entitlements/trial-overrides/:limitKey.
 //
 //	@Summary	Remove a trial-scoped limit override
-//	@Tags		trial
+//	@Tags		operator
 //	@Param		id			path	string	true	"Tenant UUID"
 //	@Param		limitKey	path	string	true	"Limit key"
 //	@Success	204
 //	@Failure	404	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-overrides/{limitKey} [delete]
 func (h *TrialHandler) RemoveOverride(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -131,11 +140,14 @@ func (h *TrialHandler) RemoveOverride(c *gin.Context) {
 // GetAssignment handles GET /api/v1/operator/tenants/:id/entitlements/trial-profile.
 //
 //	@Summary	Get the current trial profile assignment
-//	@Tags		trial
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		id	path		string	true	"Tenant UUID"
 //	@Success	200	{object}	TrialAssignmentResponse
 //	@Failure	404	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-profile [get]
 func (h *TrialHandler) GetAssignment(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -151,10 +163,13 @@ func (h *TrialHandler) GetAssignment(c *gin.Context) {
 // Removes all trial data (assignment + overrides) for the tenant.
 //
 //	@Summary	Purge all trial data for a tenant
-//	@Tags		trial
+//	@Tags		operator
 //	@Param		id	path	string	true	"Tenant UUID"
 //	@Success	204
 //	@Failure	404	{object}	github_com_BCBP-SOLUTIONS-FZC-LLC_platform-gincommon_v2_pkg_problem.Problem
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-profile [delete]
 func (h *TrialHandler) PurgeTrial(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
@@ -168,10 +183,13 @@ func (h *TrialHandler) PurgeTrial(c *gin.Context) {
 // ListOverrides handles GET /api/v1/operator/tenants/:id/entitlements/trial-overrides.
 //
 //	@Summary	List trial-scoped limit overrides
-//	@Tags		trial
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		id	path		string	true	"Tenant UUID"
 //	@Success	200	{array}		TrialOverrideResponse
+//	@Security	UserID
+//	@Security	TenantID
+//	@Security	TenantRoles
 //	@Router		/api/v1/operator/tenants/{id}/entitlements/trial-overrides [get]
 func (h *TrialHandler) ListOverrides(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)

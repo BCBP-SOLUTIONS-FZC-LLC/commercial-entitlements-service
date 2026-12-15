@@ -166,18 +166,18 @@ commercial-entitlements/
 
 ```go
 require (
-    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2   v2.8.0
-    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2      v2.4.0
-    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2    v2.1.0
-    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit          v0.1.2
+    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2   v2.10.2
+    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2      v2.5.0
+    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2    v2.2.1
+    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit          v0.1.3
     go.temporal.io/sdk                                         v1.52.0
 )
 ```
-Go `1.27.4` (`go.mod`).
+Go `1.27.5` (`go.mod`).
 
 **`platform-audit` (outbox mode):** AL-5 Audit Log entries are enqueued by `auditoutbox.Enqueuer` into `pending_audit_entries` on the business transaction (`port.AuditRecorder`, injected by `postgres.TxRunner.WithAuditRecorder`) and delivered at-least-once by `auditoutbox.Runner` in `cmd/server` on the **app pool** (`pending_audit_entries` has no RLS; 000012 grants the app role UPDATE/DELETE, which `NewRunner` checks; `CheckEnqueueAccess` at startup). `auditrecorder.LoadConfig`: `AUDIT_LOG_BASE_URL` (unset → delivery disabled, entries still enqueued), `AUDIT_LOG_TIMEOUT_MS` (5000); client `SourceService` `commercial-entitlements`, `CallerDomain: audit.CallerDomainCommercial`, system actor `audit.CommercialSystemActor()`. The reconciler wires only the enqueuer (`wireAuditRecorder`) for `addon-expiry` and `override-expiry`; the server's runner delivers. `postgres.MigrateSchema` runs `auditoutbox.ApplySchema` after `outbox.ApplySchema`.
 
-**`platform-gincommon` integration:** `NewRouter` chains `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s). `gincommon.ProtectedMiddlewares` (`RequireAuth`: gateway identity headers `x-user-id` + `x-tenant-id`, no JWT parsing; + request context) applies to the `/api/v1/tenants/:id` (ENT-T1) and `/api/v1/operator` groups; the `/api/v1/internal` group uses `internalServiceRequired` + `readOnlyCallers` (mesh identity / `x-service-token`, no JWT). `ServiceName` from `APP_NAME` (default `commercial-entitlements`). `/metrics` on `METRICS_PORT` (9090) via `gincommon.MetricsHandler()`.
+**`platform-gincommon` integration:** `NewRouter` chains `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s). `gincommon.ProtectedMiddlewares` (`RequireAuth`: gateway identity headers `x-user-id` + `x-tenant-id`, no JWT parsing; + request context) applies to the `/api/v1/tenants/:id` (ENT-T1) and `/api/v1/operator` groups; the `/api/v1/internal` group uses `internalServiceRequired` + `readOnlyCallers` (mTLS principal only via X-Forwarded-Client-Cert, no JWT, no `x-service-token`). `ServiceName` from `APP_NAME` (default `commercial-entitlements`). `/metrics` on `METRICS_PORT` (9090) via `gincommon.MetricsHandler()`.
 
 **`platform-pgcommon` integration:**
 - `NewPool` + `ConfigFromEnv`. `GUCProvider = postgres.TenantGUCProvider` — binds the tenant recorded by `port.WithTenantID` as `app.tenant_id` **transaction-locally** (`SET LOCAL`) on every checkout; `tenantIDGate` and every tenant-taking service method record it; `RunInTx`/repositories bind a joined inbox tx (`bindTenant`). Never session-scoped (RLS-1/RLS-6).

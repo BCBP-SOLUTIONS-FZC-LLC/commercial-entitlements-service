@@ -31,71 +31,33 @@ TAGS = [
     {
         "name": "internal",
         "description": (
-            "In-mesh service-to-service routes. "
-            "ENT-I1: GET/POST /api/v1/internal/tenants/:id/entitlements, "
-            "ENT-I2: GET .../plans/current, "
-            "ENT-I3: POST .../entitlements/drawdown."
+            "In-mesh service-to-service routes — no JWT, admitted by mTLS principal (X-Forwarded-Client-Cert). "
+            "ENT-I1 (GET effective set), ENT-I1b (POST recompute), "
+            "ENT-I2 (GET plan definition), ENT-I3 (POST drawdown)."
         ),
     },
     {
         "name": "tenant",
         "description": (
-            "Tenant-scoped read routes (JWT required). "
+            "Tenant-scoped routes — JWT required, x-tenant-roles: tenant_owner or tenant_admin, "
+            "x-tenant-id must equal :id. "
             "ENT-T1: GET /api/v1/tenants/:id/entitlements."
         ),
     },
     {
         "name": "operator",
         "description": (
-            "Platform operator routes (platform_operator role). "
-            "ENT-O1..O7: manual overrides, trial profiles, quota addons, shortfall resolution, "
-            "plan catalog management."
+            "Platform operator routes — JWT required, x-tenant-roles: platform_operator. "
+            "Covers effective set read · overrides (ENT-O1/O2) · trial profile (ENT-O3/O4) · "
+            "addon packs (ENT-O5) · shortfalls (ENT-O6/O7) · plan catalog."
         ),
-    },
-    {
-        "name": "overrides",
-        "description": (
-            "Manual entitlement override management. "
-            "ENT-O2: GET/PUT/DELETE /api/v1/operator/tenants/:id/entitlements/overrides/:limitKey."
-        ),
-    },
-    {
-        "name": "addons",
-        "description": (
-            "Quota addon pack management. "
-            "ENT-O5: GET/POST/DELETE /api/v1/operator/tenants/:id/entitlements/addons."
-        ),
-    },
-    {
-        "name": "shortfalls",
-        "description": (
-            "Quota shortfalls (ENT-D11). ENT-O6: GET /operator/quota-addon-shortfalls (all tenants) "
-            "and GET .../entitlements/addons/shortfalls (one tenant); "
-            "ENT-O7: PATCH .../quota-addon-shortfalls/:shortfall_id."
-        ),
-    },
-    {
-        "name": "trial",
-        "description": (
-            "Trial profile and override management. "
-            "ENT-O3: PUT/GET/DELETE .../trial-profile, "
-            "ENT-O4: PUT/GET/DELETE .../trial-overrides/:limitKey."
-        ),
-    },
-    {
-        "name": "plans",
-        "description": (
-            "Plan catalog. "
-            "GET /api/v1/operator/plans, POST .../plans/:planCode/refresh."
-        ),
-    },
-    {
-        "name": "entitlements",
-        "description": "Entitlement snapshot reads and recompute triggers.",
     },
     {
         "name": "infra",
-        "description": "Health checks and operational endpoints (unauthenticated).",
+        "description": (
+            "Health probes and observability — unauthenticated. "
+            "GET /healthz · /readyz · /livez · /asyncapi.yaml."
+        ),
     },
 ]
 

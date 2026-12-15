@@ -176,16 +176,6 @@ func TestGetEntitlements_Internal_NoServiceToken_401(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-func TestGetEntitlements_Internal_WrongServiceToken_401(t *testing.T) {
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set(headerServiceToken, "wrong-but-present-token")
-	c.Request = req
-	internalServiceRequired("")(c)
-	assert.NotEqual(t, http.StatusUnauthorized, w.Code, "internalServiceRequired only checks presence, any token passes")
-}
-
 func TestGetEntitlements_TenantIDMismatch_403(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)

@@ -2,11 +2,12 @@
 #
 # Parallel flow:
 #
-#   validate-test ──────┐
-#   build-image ────────┤──► trivy ──────┐
-#                       │   smoke ───────┤──► pr-summary (PR events only)
-#                       └────────────────┤──► push       (pushes to main only, needs quality too)
-#   validate-quality ───────────────────┘
+#   validate-test ──────────┐
+#   build-image ────────────┤──► trivy ──────┐
+#                           │   smoke ───────┤──► pr-summary (PR events only)
+#                           └────────────────┤──► push       (pushes to main only, needs quality too)
+#   validate-quality ───────────────────────┘
+#   validate-dependencies ──────────────────┘
 #
 # build-image lints the Dockerfile (Hadolint + .dockerignore check) as its
 # first steps, before the expensive build — a lint failure never starts the
@@ -55,6 +56,16 @@ jobs:
   validate-quality:
     name: Validate / Quality
     uses: ./.github/workflows/validate-quality.yml
+    secrets: inherit
+
+  # ── runs in parallel with validate-test + validate-quality + build-image ─
+  # OWASP Dependency-Check: second-opinion CVE scan (CVSS >= 7.0 blocks).
+  # Trivy + govulncheck remain the primary gates; this catches CVEs that
+  # Trivy's Go binary scanner may miss via the full module-graph analysis.
+  # Needs NVD_API_KEY secret; without it the job fails by design.
+  validate-dependencies:
+    name: Validate / Dependencies
+    uses: ./.github/workflows/validate-dependencies.yml
     secrets: inherit
 
   # ── runs in parallel with validate-test + validate-quality ───────────────
@@ -248,7 +259,7 @@ jobs:
   pr-summary:
     name: PR summary
     runs-on: ubuntu-latest
-    needs: [validate-test, validate-quality, build-image, trivy, smoke]
+    needs: [validate-test, validate-quality, validate-dependencies, build-image, trivy, smoke]
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     timeout-minutes: 5
     permissions:
@@ -276,7 +287,7 @@ jobs:
   push:
     name: Push image → GHCR
     runs-on: ubuntu-latest
-    needs: [validate-test, trivy, smoke, validate-quality]
+    needs: [validate-test, trivy, smoke, validate-quality, validate-dependencies]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     timeout-minutes: 25
     permissions:

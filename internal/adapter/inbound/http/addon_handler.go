@@ -27,7 +27,7 @@ func NewAddonHandler(addonSvc port.AddonService) *AddonHandler {
 // List handles GET /api/v1/operator/tenants/:id/entitlements/addons (ENT-O5).
 //
 //	@Summary	List quota addon packs
-//	@Tags		addons
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		id	path		string	true	"Tenant UUID"
 //	@Success	200	{array}		AddonResponse
@@ -54,7 +54,7 @@ func (h *AddonHandler) List(c *gin.Context) {
 // Add handles POST /api/v1/operator/tenants/:id/entitlements/addons.
 //
 //	@Summary	Grant a quota addon pack
-//	@Tags		addons
+//	@Tags		operator
 //	@Accept		json
 //	@Produce	json,application/problem+json
 //	@Param		id		path		string			true	"Tenant UUID"
@@ -95,7 +95,7 @@ func (h *AddonHandler) Add(c *gin.Context) {
 // Remove handles DELETE /api/v1/operator/tenants/:id/entitlements/addons/:addonId.
 //
 //	@Summary	Remove a quota addon pack
-//	@Tags		addons
+//	@Tags		operator
 //	@Accept		json
 //	@Param		id		path	string							true	"Tenant UUID"
 //	@Param		addonId	path	string							true	"Addon UUID"
@@ -141,7 +141,7 @@ func (h *AddonHandler) Remove(c *gin.Context) {
 // ListDrawdowns handles GET /api/v1/operator/tenants/:id/entitlements/addons/drawdowns.
 //
 //	@Summary	List quota drawdown records
-//	@Tags		addons
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		id			path		string	true	"Tenant UUID"
 //	@Param		limit_key	query		string	false	"Filter by limit key"

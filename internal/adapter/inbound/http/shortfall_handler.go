@@ -49,7 +49,7 @@ func parseShortfallStatus(c *gin.Context, def []domain.ShortfallStatus) ([]domai
 // one tenant's shortfalls, newest first.
 //
 //	@Summary	List one tenant's quota shortfalls
-//	@Tags		shortfalls
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		id		path		string	true	"Tenant UUID"
 //	@Param		status	query		string	false	"Filter by status (open, under_review, resolved)"
@@ -83,7 +83,7 @@ func (h *ShortfallHandler) List(c *gin.Context) {
 // previous page.
 //
 //	@Summary	List quota shortfalls across tenants (ENT-O6)
-//	@Tags		shortfalls
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		status	query		string	false	"open (default), under_review or resolved"
 //	@Param		limit	query		int		false	"Page size, 1..200 (default 50)"
@@ -178,7 +178,7 @@ func parseIfMatch(h string) (int64, bool) {
 // shortfall_already_resolved, which also makes a retried resolve safe.
 //
 //	@Summary	Review or resolve a quota shortfall (ENT-O7)
-//	@Tags		shortfalls
+//	@Tags		operator
 //	@Accept		json
 //	@Produce	json,application/problem+json
 //	@Param		id				path		string					true	"Tenant UUID"

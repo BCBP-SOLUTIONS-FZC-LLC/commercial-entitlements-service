@@ -54,7 +54,7 @@ func (h *PlansHandler) GetCurrentPlan(c *gin.Context) {
 // ListPlans handles GET /api/v1/operator/plans — lists all plan codes cached locally.
 //
 //	@Summary	List all cached plan codes
-//	@Tags		plans
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Success	200	{object}	map[string][]string
 //	@Security	UserID
@@ -77,7 +77,7 @@ func (h *PlansHandler) ListPlans(c *gin.Context) {
 // re-fetches the plan from IAM and warms the local cache.
 //
 //	@Summary	Refresh a plan definition from IAM and warm local cache
-//	@Tags		plans
+//	@Tags		operator
 //	@Produce	json,application/problem+json
 //	@Param		planCode	path		string	true	"Plan code"
 //	@Success	200			{object}	PlanResponse

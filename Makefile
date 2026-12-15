@@ -595,6 +595,7 @@ swag:
 	  --parseInternal
 	@python3 scripts/patch-swagger-extensions.py
 	@$(GO) run ./tools/swaggerproblem
+	@python3 -c "import json,pathlib; p=pathlib.Path('docs/swagger/swagger.json'); p.write_text(json.dumps(json.loads(p.read_text()),indent=2,sort_keys=True)+'\n')"
 	@echo "Swagger docs written to docs/swagger/"
 
 .PHONY: swag-check

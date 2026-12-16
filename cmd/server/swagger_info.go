@@ -31,6 +31,11 @@
 // @host      localhost:8080
 // @BasePath  /
 //
+// @securityDefinitions.apikey XFCC
+// @in                         header
+// @name                       X-Forwarded-Client-Cert
+// @description                mTLS client certificate forwarded by the Istio sidecar. Required on internal routes (/api/v1/internal/*). Format: "By=spiffe://...;URI=spiffe://<your-principal>". In local dev set BILLING_CALLER_PRINCIPAL or USAGE_METERING_CALLER_PRINCIPAL in .env and pass the matching URI value here.
+//
 // @securityDefinitions.apikey UserID
 // @in                         header
 // @name                       x-user-id

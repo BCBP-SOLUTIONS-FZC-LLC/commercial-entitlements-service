@@ -687,6 +687,11 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "XFCC": []
+                    }
+                ],
                 "summary": "Get effective entitlement set (internal)",
                 "tags": [
                     "internal"
@@ -737,6 +742,11 @@ const docTemplate = `{
                         "$ref": "#/responses/Forbidden"
                     }
                 },
+                "security": [
+                    {
+                        "XFCC": []
+                    }
+                ],
                 "summary": "Record a quota drawdown (internal)",
                 "tags": [
                     "internal"
@@ -776,6 +786,11 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "XFCC": []
+                    }
+                ],
                 "summary": "Force recompute entitlement set",
                 "tags": [
                     "internal"
@@ -824,6 +839,11 @@ const docTemplate = `{
                         }
                     }
                 },
+                "security": [
+                    {
+                        "XFCC": []
+                    }
+                ],
                 "summary": "Get plan definition for the tenant's current plan (internal)",
                 "tags": [
                     "internal"
@@ -2130,6 +2150,12 @@ const docTemplate = `{
             "description": "Authenticated user UUID injected by the API gateway. Required on tenant and operator routes.",
             "in": "header",
             "name": "x-user-id",
+            "type": "apiKey"
+        },
+        "XFCC": {
+            "description": "mTLS client certificate forwarded by the Istio sidecar. Required on internal routes (/api/v1/internal/*). Format: \"By=spiffe://...;URI=spiffe://<your-principal>\". In local dev set BILLING_CALLER_PRINCIPAL or USAGE_METERING_CALLER_PRINCIPAL in .env and pass the matching URI value here.",
+            "in": "header",
+            "name": "X-Forwarded-Client-Cert",
             "type": "apiKey"
         }
     },

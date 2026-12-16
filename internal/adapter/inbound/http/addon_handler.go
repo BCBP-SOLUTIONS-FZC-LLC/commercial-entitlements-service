@@ -186,6 +186,7 @@ func (h *AddonHandler) ListDrawdowns(c *gin.Context) {
 //	@Failure	400		{object}	problem.Problem
 //	@Failure	401		{object}	problem.Problem	"No admitted mTLS principal (X-Forwarded-Client-Cert)"
 //	@Failure	403		{object}	problem.Problem	"Caller is not commercial-usage-metering (UM-OQ-3)"
+//	@Security	XFCC
 //	@Router		/api/v1/internal/tenants/{id}/entitlements/drawdown [post]
 func (h *AddonHandler) RecordDrawdownInternal(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
